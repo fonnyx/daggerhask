@@ -1049,13 +1049,18 @@ blink world inp g
     refuse s = if inBlink inp then say s g else g
     -- Dodging teaches something. Hurrying along an empty road does not, or it
     -- would be the quickest way to gain levels.
-    learn | inDanger world g = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+    learn | inDanger world g = study
           | otherwise = id
     (x, y, z) = blinkTo world inp g
 
--- | Pay for a spell and learn from it.
+-- | Learn from a spell well used.
+study :: Game -> Game
+study = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+
+-- | Pay for a spell and learn from it. Bolts teach nothing until they hit
+-- something; see 'moveShots'.
 spend :: Spell -> Game -> Game
-spend s g = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+spend s g = (if s `elem` [Firebolt, Frostbind] then id else study)
   (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost s }) g { gCast = Just 0 })
 
 setMark :: Game -> Game
@@ -1417,9 +1422,9 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
     go g s
       | shLife s <= 0 || stopsBolt world g x y z = g
       | shMine s, i : _ <- struckAt lv g x y z, any warded (take 1 (drop i (mobsHere g))) =
-          say "The ironbound drinks your spell."
+          study $ say "The ironbound drinks your spell."
             (setMobs [ if j == i then m { mbCharged = True, mbState = if mbState m == Calm then Hunting else mbState m } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g)
-      | shMine s, i : _ <- struckAt lv g x y z = case shSpell s of
+      | shMine s, i : _ <- struckAt lv g x y z = study $ case shSpell s of
           Firebolt -> damageMob i dmg g'
           Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
           _ -> g  -- the others are not thrown

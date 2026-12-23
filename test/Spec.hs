@@ -63,6 +63,7 @@ tests =
     , ("blink: has its own cooldown, and leaves the readied spell alone", blinkApart)
     , ("blink: holding the key repeats it, and waits quietly when it cannot", blinkRepeats)
     , ("blink: teaches only while something is hunting the player", blinkTeaches)
+    , ("casting: bolts teach only by hitting a living enemy", boltsTeach)
     , ("true sight: shows nearby living creatures, while it lasts", sightShows)
     , ("true sight: holds back magicka until cast again", sightHolds)
     , ("recall: goes back to a mark, whatever kind of place it is in", recallReturns)
@@ -259,7 +260,7 @@ frozen m = case mbState m of Frozen _ -> True; _ -> False
 blink :: Float -> Float -> Game -> Game
 blink f s = step world 0.01 noInput { inBlink = True, inForward = f, inStrafe = s }
 
-blinkAims, blinkDodges, blinkStops, blinkApart, blinkRepeats, blinkTeaches :: Bool
+blinkAims, blinkDodges, blinkStops, blinkApart, blinkRepeats, blinkTeaches, boltsTeach :: Bool
 blinkAims = and
   [ abs (plX p - plX p0 - 6 * sin a) < 0.15 && abs (plZ p - plZ p0 - 6 * cos a) < 0.15 && plYaw p == plYaw p0 && abs (plY p - lvFloor (wWilds world) (plX p) (plZ p)) < 0.1
   | yaw <- [0, 1.2, -2.5], (f, s, turn) <- [(0, 0, 0), (1, 0, 0), (-1, 0, pi), (0, 1, pi / 2), (0, -1, -(pi / 2)), (1, 1, pi / 4), (-1, -1, -(3 * pi / 4))]
@@ -311,6 +312,18 @@ blinkRepeats = blinks road == 4 && far (last road) > 24
 
 blinkTeaches = learnt [] == 0 && learnt [(LGhoul, 0, -9, Dead)] == 0 && learnt [(LGhoul, 0, -9, Hunting)] > 0
   where learnt ms = let g = onRoad 9 ms; g' = blink 1 0 g in if gBlink g' > 0 then plDestruction (gPlayer g') - plDestruction (gPlayer g) else -1
+
+boltsTeach = and
+  [ taught s [] == [0] && taught s [(LGhoul, 0, 5, Dead)] == [0] && taught s [(LGhoul, 6, 5, Striking 99)] == [0]
+    -- Nothing at the moment of casting, and then all at once.
+    && (case taught s [(l, 0, 5, Striking 99)] of [a, b] -> a == 0 && b > 0; _ -> False)
+  | s <- [Firebolt, Frostbind], l <- [LGhoul, LIronbound] ]
+  where
+    -- Every amount learnt by some moment of a bolt's flight.
+    taught s ms = let g = onRoad 9 ms; g0 = g { gPlayer = (gPlayer g) { plSpell = s } }
+                      flight = take 90 (iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } g0))
+                  in if gCast (head' flight) == Just 0 then S.toList (S.fromList [ plDestruction (gPlayer h) - plDestruction (gPlayer g) | h <- flight ]) else []
+    head' xs = case xs of (h : _) -> h; [] -> start
 
 -- | Cast Recall with plenty of magicka, which sets a mark or opens its menu.
 marking :: Game -> Game

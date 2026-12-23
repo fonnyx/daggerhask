@@ -91,12 +91,12 @@ come in iron, steel and silver, and share one skill.
 
 ## Spells
 
-You know every spell from the start, and they share the Destruction skill. The
-first mark beside the gauges shows which is readied, and dims when you lack the
-magicka for it. The second is for Blink, which has a key of its own, and also dims
-until you can blink again. You can cast once a second at most, and blink once a
-second besides. Magicka refills quickly when nothing is hunting you, and barely at
-all when something is.
+You know every spell from the start, and they share the Destruction skill. Bolts
+improve it only by hitting an enemy. The first mark beside the gauges shows which
+is readied, and dims when you lack the magicka for it. The second is for Blink,
+which has a key of its own, and also dims until you can blink again. You can cast
+once a second at most, and blink once a second besides. Magicka refills quickly
+when nothing is hunting you, and barely at all when something is.
 
 | Spell | Magicka | Effect |
 | --- | --- | --- |
