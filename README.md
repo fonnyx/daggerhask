@@ -35,9 +35,9 @@ sees files that have been `git add`ed.
 | Left click | Swing |
 | Hold right button and drag | Swing in that direction: down hits hardest, up is most accurate |
 | E | Talk, open, enter |
-| 1 to 9 | Choose from a shop or tavern menu |
+| 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
 | Q, H | Firebolt, healing potion (magicka refills quickly when nothing is hunting you) |
-| Tab, M | Character sheet, map |
+| Tab, I, M | Character sheet, inventory, map |
 | F5, F9 | Quicksave, quickload |
 | -, = | Volume down, up |
 | Esc | Close menu, or quit |
@@ -49,6 +49,18 @@ named monster, recover an heirloom, or find someone who went missing. Every job
 has a newly generated crypt at one of three sites in the hills. They grow more
 dangerous, and pay better, as you level and finish more of them. The flame
 mark on the compass and map shows where to go.
+
+## Weapons
+
+You keep every weapon you buy. The inventory numbers them, and the same number
+readies one there or in the middle of a fight, though not in mid-swing. All
+come in iron, steel and silver, and share one skill.
+
+| Weapon | Damage | Handling | Good against | Poor against |
+| --- | --- | --- | --- | --- |
+| Longsword | Slashing | Balanced | Ghouls | Skeletons, mimics |
+| Mace | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers | Ghouls |
+| Dagger | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers |
 
 ## Monsters
 

@@ -26,6 +26,15 @@ scenes world seed =
   , ("tavern", step world 0.01 noInput { inUse = True } (at Wilds (tx + 1.5) tz (-1.57) playing))
   , ("shop", step world 0.01 noInput { inUse = True } (at Wilds (sx - 1.5) sz 1.57 playing))
   , ("sheet", (equip SilverSword Plate playing) { gScreen = Sheet })
+  , ("inventory", carrying [IronSword, IronMace, SteelMace, SilverDagger] playing { gScreen = Inventory })
+  , ("inventory-full", carrying [minBound .. maxBound] playing { gScreen = Inventory })
+  , ("weapon-rack", step world 0.01 noInput { inChoice = Just 2 } (step world 0.01 noInput { inUse = True } (at Wilds (sx - 1.5) sz 1.57 playing)))
+  , ("iron-mace", equip IronMace Clothes crypt)
+  , ("steel-mace", equip SteelMace Leather crypt)
+  , ("silver-mace", equip SilverMace Plate crypt)
+  , ("mace-swing", (equip SteelMace Leather crypt) { gSwing = Just (SwingDown, 0.27) })
+  , ("dagger", equip SteelDagger Leather crypt)
+  , ("dagger-swing", (equip SilverDagger Leather crypt) { gSwing = Just (SwingRight, 0.15) })
   , ("steel", equip SteelSword Leather crypt)
   , ("silver", equip SilverSword Plate crypt)
   , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap })
@@ -62,6 +71,7 @@ scenes world seed =
     settled g = iterate (step world 0.05 noInput) g !! 4
     lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
+    carrying ws g = g { gPlayer = (gPlayer g) { plWeapon = ws !! (length ws `div` 2), plPack = ws } }
     (tx, tz) = portal Tavern
     (sx, sz) = portal Store
     portal s = fromMaybe (256, 256) (listToMaybe [ (ptX p, ptZ p) | p <- lvPortals (wWilds world), ptService p == s ])

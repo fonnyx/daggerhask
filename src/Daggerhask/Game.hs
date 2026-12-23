@@ -3,7 +3,7 @@
 module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Input (..), noInput, newGame, readSave, step, castTime, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
@@ -19,7 +19,7 @@ import Text.Read (readMaybe)
 import Daggerhask.Dungeon (CryptSpec (..), Goal (..), buildCrypt)
 import Daggerhask.Noise (ffloor, hash, hashI)
 import Daggerhask.Overworld (Site (..), buildWilds, siteAt, sites)
-import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..), monsters)
+import Daggerhask.Sprites (Look (..), Material (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
 import Daggerhask.World
 
 -- | Static levels, rebuilt from the seed rather than saved.
@@ -49,7 +49,8 @@ data Player = Player
   { plX, plY, plZ, plYaw, plPitch, plVelY, plBob :: !Float
   , plHealth, plMaxHealth, plFatigue, plMaxFatigue, plMagicka, plMaxMagicka :: !Float
   , plGold, plPotions :: !Int
-  , plWeapon :: !Weapon
+  , plWeapon :: !Weapon    -- ^ the one in hand
+  , plPack :: [Weapon]     -- ^ weapons owned, oldest first; see 'carried'
   , plArmour :: !Armour
   , plBlade, plAthletics, plDestruction :: !Float  -- ^ skills, rising with use
   } deriving (Eq, Show, Read)
@@ -69,7 +70,7 @@ data Item = Item { itLoot :: !Loot, itX, itZ :: !Float } deriving (Eq, Show, Rea
 -- | Openness (0..1) and whether it is heading open.
 data DoorState = DoorState !Float !Bool deriving (Eq, Show, Read)
 
-data Screen = Title | Playing | Sheet | Automap | Talk String String (Maybe Service) | Slain | Victory
+data Screen = Title | Playing | Sheet | Inventory | Automap | Talk String String (Maybe Service) | Slain | Victory
   deriving (Eq, Show, Read)
 
 data Quest = Unasked | Seeking | Recovered | Rewarded deriving (Eq, Ord, Show, Read)
@@ -110,19 +111,19 @@ data Input = Input
   , inTurn, inLook :: !Float           -- ^ radians this step
   , inRun, inJump, inUse, inCast, inDrink :: !Bool
   , inSwing :: Maybe SwingDir
-  , inSheet, inMap, inBack :: !Bool
-  , inChoice :: Maybe Int
+  , inSheet, inInventory, inMap, inBack :: !Bool
+  , inChoice :: Maybe Int              -- ^ a number key: a menu option, or a weapon to ready
   }
 
 noInput :: Input
-noInput = Input 0 0 0 0 False False False False False Nothing False False False Nothing
+noInput = Input 0 0 0 0 False False False False False Nothing False False False False Nothing
 
 newGame :: World -> Int -> Game
 newGame world seed = Game
   { gSeed = seed, gArea = Wilds
   , gPlayer = Player { plX = x, plY = lvFloor (wWilds world) x z, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
                      , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
-                     , plGold = 20, plPotions = 1, plWeapon = IronSword, plArmour = Clothes, plBlade = 32, plAthletics = 25, plDestruction = 28 }
+                     , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plBlade = 32, plAthletics = 25, plDestruction = 28 }
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing
@@ -150,6 +151,7 @@ readSave :: String -> Maybe Game
 readSave s0 = readMaybe (foldl upgrade s0
   [ ("gCast = ", "Nothing, ", "gLog = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
+  , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ") ])
   where
     -- If a field is missing, put it and its value in front of the next field.
@@ -236,25 +238,87 @@ bodyHeight m = case mbLook m of
   LMimic -> if mbState m == Calm then 0.6 else 1.2
   _ -> 2.1
 
--- | The share of a blade's damage that a creature feels.
-bladeBites :: Weapon -> Look -> Float
-bladeBites w l = if l == LWraith && w /= SilverSword then 0.3 else 1
+data DamageType = Slashing | Bludgeoning | Piercing deriving (Eq, Show, Enum, Bounded)
 
--- | Damage multiplier of a sword, and the share of damage armour lets through.
+damageType :: Weapon -> DamageType
+damageType w = case fst (weaponMake w) of Sword -> Slashing; Mace -> Bludgeoning; Dagger -> Piercing
+
+-- | How much of a type of damage a creature feels: above 1 it is vulnerable.
+weakness :: DamageType -> Look -> Float
+weakness t l = case (l, t) of
+  (LSkeleton, Slashing) -> 0.8; (LSkeleton, Bludgeoning) -> 1.5; (LSkeleton, Piercing) -> 0.5
+  -- Bones too, but inside robes.
+  (LLich, Bludgeoning) -> 1.25; (LLich, Piercing) -> 0.75
+  (LCaller, Bludgeoning) -> 1.25; (LCaller, Piercing) -> 0.75
+  (LGhoul, Slashing) -> 1.25; (LGhoul, Bludgeoning) -> 0.75
+  (LWolf, Piercing) -> 1.3
+  (LMimic, Piercing) -> 1.3; (LMimic, Slashing) -> 0.8
+  _ -> 1
+
+-- | A weapon's multiplier against a creature, and what the player notices.
+weaponBite :: Weapon -> Look -> (Float, Maybe String)
+weaponBite w l
+  | l == LWraith && material /= Silver = (0.3 * weak, Just ("Your " ++ kind ++ " passes through it like smoke."))
+  | weak < 1 = (weak, Just (if l `elem` [LSkeleton, LLich, LCaller] then "Your " ++ kind ++ " glances off the bone." else "Your " ++ kind ++ " does it little harm."))
+  | weak > 1 = (weak, Just (if damageType w == Bludgeoning then "Bones crack under your " ++ kind ++ "." else "Your " ++ kind ++ " bites deep."))
+  | otherwise = (1, Nothing)
+  where
+    (k, material) = weaponMake w
+    kind = map toLower (show k)
+    weak = weakness (damageType w) l
+
+-- | Damage multiplier of a weapon. Maces are slow and heavy, daggers quick
+-- and light; see 'swingTime'.
 weaponPower :: Weapon -> Float
-weaponPower w = case w of IronSword -> 1; SteelSword -> 1.25; SilverSword -> 1.6
+weaponPower w = heft * quality
+  where
+    (kind, material) = weaponMake w
+    heft = case kind of Sword -> 1; Mace -> 1.15; Dagger -> 0.75
+    quality = case material of Iron -> 1; Steel -> 1.25; Silver -> 1.6
+
+-- | Damage of a blow before power and skill: the least, and the spread.
+baseDamage :: (Float, Float)
+baseDamage = (4, 7)
+
+-- | Damage type and range, for menus.
+weaponStats :: Weapon -> String
+weaponStats w = map toLower (show (damageType w)) ++ " " ++ show (scaled least) ++ "-" ++ show (scaled (least + spread))
+  where
+    (least, spread) = baseDamage
+    scaled x = round (x * weaponPower w) :: Int
+
+-- | Every weapon the player has, in the order they are numbered.
+carried :: Player -> [Weapon]
+carried p = plPack p ++ [ plWeapon p | plWeapon p `notElem` plPack p ]
+
+-- | Take a weapon in hand, adding it to the pack if it is new. Any swing of
+-- the last one is abandoned.
+wield :: Weapon -> Game -> Game
+wield w g = onPlayer (\p -> p { plWeapon = w, plPack = carried p ++ [ w | w `notElem` carried p ] }) g { gSwing = Nothing }
+
+-- | Switch to the weapon with some number, if there is one.
+ready :: Int -> Game -> Game
+ready n g = case drop (n - 1) (carried (gPlayer g)) of
+  w : _ | n > 0, w /= plWeapon (gPlayer g) -> say ("You ready the " ++ map toLower (weaponName w) ++ ".") (wield w g)
+  _ -> g
+
+-- | The share of damage armour lets through.
 
 armourLets :: Armour -> Float
 armourLets a = case a of Clothes -> 1; Leather -> 0.85; Chain -> 0.7; Plate -> 0.55
 
 weaponName :: Weapon -> String
-weaponName w = case w of IronSword -> "Iron longsword"; SteelSword -> "Steel longsword"; SilverSword -> "Silver longsword"
+weaponName w = show material ++ " " ++ (case kind of Sword -> "longsword"; Mace -> "mace"; Dagger -> "dagger")
+  where (kind, material) = weaponMake w
 
 armourName :: Armour -> String
 armourName a = case a of Clothes -> "Travelling clothes"; Leather -> "Leather armour"; Chain -> "Chain mail"; Plate -> "Plate armour"
 
 weaponPrice :: Weapon -> Int
-weaponPrice w = case w of IronSword -> 10; SteelSword -> 70; SilverSword -> 180
+weaponPrice w = case w of
+  IronSword -> 10; SteelSword -> 70; SilverSword -> 180
+  IronMace -> 15; SteelMace -> 80; SilverMace -> 200
+  IronDagger -> 8; SteelDagger -> 50; SilverDagger -> 130
 
 armourPrice :: Armour -> Int
 armourPrice a = case a of Clothes -> 5; Leather -> 45; Chain -> 120; Plate -> 260
@@ -319,6 +383,9 @@ step world dt inp g = case gScreen g of
           | otherwise -> g
   Sheet | inSheet inp || inBack inp -> g { gScreen = Playing }
         | otherwise -> g
+  Inventory | inInventory inp || inBack inp -> g { gScreen = Playing }
+            | Just n <- inChoice inp -> ready n g
+            | otherwise -> g
   Automap | inMap inp || inBack inp -> g { gScreen = Playing }
           | otherwise -> g
   Talk _ _ svc
@@ -327,9 +394,13 @@ step world dt inp g = case gScreen g of
     | otherwise -> g
   Playing
     | inSheet inp -> g { gScreen = Sheet }
+    | inInventory inp -> g { gScreen = Inventory }
     | inMap inp -> g { gScreen = Automap }
-    | otherwise -> checkDeath . checkQuarry . pickUp . explore . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
-                     . magic world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt $ g
+    | Just n <- inChoice inp, gSwing g == Nothing -> live (ready n g)
+    | otherwise -> live g
+  where
+    live = checkDeath . checkQuarry . pickUp . explore . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
+         . magic world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt
 
 tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
@@ -458,13 +529,15 @@ choices s g = case s of
   JobOffer -> [("Take the job", const takeJob), ("Hear about another", const (showOffer . passOver)), ("Not today", const id)]
   JobTerms -> [("Get back to it", const id), ("Give up the job", const (say "You give up the job." . closeJob))]
   Store -> [("Healing potion (15 gold)", \_ -> pay 15 (say "You pocket the potion." . onPlayer (\p -> p { plPotions = plPotions p + 1 })))]
-    ++ [ (weaponName w ++ ", +" ++ percent (weaponPower w - 1) ++ " damage (" ++ show (weaponPrice w) ++ " gold)"
-         , \_ -> pay (weaponPrice w) (say ("You buckle on the " ++ map toLower (weaponName w) ++ ".") . onPlayer (\p -> p { plWeapon = w })))
-       | w <- [minBound .. maxBound], w > plWeapon p0 ]
+    ++ [ ("Look at the weapons", \_ h -> h { gScreen = Talk shop "\"Swords for flesh, maces for bone. A dagger's quick, and finds the soft parts.\"" (Just WeaponRack) }) | not (null forSale) ]
     ++ [ (armourName a ++ ", blocks " ++ percent (1 - armourLets a) ++ " (" ++ show (armourPrice a) ++ " gold)"
          , \_ -> pay (armourPrice a) (say ("You put on the " ++ map toLower (armourName a) ++ ".") . onPlayer (\p -> p { plArmour = a })))
        | a <- [minBound .. maxBound], a > plArmour p0 ]
     ++ [leave]
+  -- The player always has a weapon, so this never outgrows the number keys.
+  WeaponRack -> [ (weaponName w ++ ", " ++ weaponStats w ++ " (" ++ show (weaponPrice w) ++ " gold)"
+                  , \_ -> pay (weaponPrice w) (say ("You buckle on the " ++ map toLower (weaponName w) ++ ".") . wield w))
+                | w <- forSale ] ++ [leave]
   Temple -> [("Be healed (" ++ show healCost ++ " gold)", \_ -> pay healCost (say "Warmth spreads through you." . onPlayer (\p -> p { plHealth = plMaxHealth p }))), leave]
   _ -> [leave]
   where
@@ -474,6 +547,10 @@ choices s g = case s of
              | jbState j == Underway -> ("Talk about the job", const (innkeeper (jobPitch j) (Just JobTerms)))
       _ | gQuest g == Rewarded -> ("Ask about work", const showOffer)
         | otherwise -> ("Ask about work", const (innkeeper "\"There'll be work once folk stop fearing the road. See the elder first, out at the crossroads. She's looking for someone with a sword.\"" Nothing))
+    shop = case gScreen g of Talk who _ _ -> who; _ -> ""
+    -- Nothing worse than what the player has of the same kind.
+    forSale = [ w | w <- [minBound .. maxBound], let (kind, material) = weaponMake w
+                  , null [ () | o <- carried p0, let (k, m) = weaponMake o, k == kind, m >= material ] ]
     percent x = show (round (x * 100) :: Int) ++ "%"
     p0 = gPlayer g
     healCost = ceiling ((plMaxHealth p0 - plHealth p0) / 5) :: Int
@@ -497,7 +574,7 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
     rumours =
       [ "\"The Drowned Lantern has beds, west side of the crossroads. Don't ask how it got the name.\""
       , "\"Oswin sells steel and mail across from the tavern. There's silver too, if you've the coin.\""
-      , "\"Skeletons turn a clumsy blade. Take your time, or practise on the rats.\""
+      , "\"A blade just skids off a skeleton. Take a mace to it, and hear it crack.\""
       , "\"A downward chop hits hardest, but it's the easiest to dodge.\""
       , "\"Lights up at the crypt again last night. The elder is beside herself.\""
       , "\"Wolves come down from the hills after dark. You'll hear them before you see them.\""
@@ -653,9 +730,13 @@ magic world inp g = drink (cast g)
 
 -- Combat ---------------------------------------------------------------------
 
-swingTime, impactTime :: Float
-swingTime = 0.42
-impactTime = 0.2
+-- | Seconds a weapon takes to swing.
+swingTime :: Weapon -> Float
+swingTime w = case fst (weaponMake w) of Sword -> 0.42; Mace -> 0.54; Dagger -> 0.3
+
+-- | How far into a swing it lands.
+impactTime :: Weapon -> Float
+impactTime w = swingTime w * 0.476
 
 fight :: World -> Float -> Input -> Game -> Game
 fight world dt inp g = case gSwing g of
@@ -663,11 +744,11 @@ fight world dt inp g = case gSwing g of
               onPlayer (\q -> q { plFatigue = plFatigue q - 2 }) g { gSwing = Just (d, 0) }
           | otherwise -> g
   Just (d, t)
-    | t < impactTime && t' >= impactTime -> strike d next
+    | t < impactTime (plWeapon p) && t' >= impactTime (plWeapon p) -> strike d next
     | otherwise -> next
     where
       t' = t + dt
-      next = g { gSwing = if t' >= swingTime then Nothing else Just (d, t') }
+      next = g { gSwing = if t' >= swingTime (plWeapon p) then Nothing else Just (d, t') }
   where
     p = gPlayer g
     strike d h = case partition inReach (zip [0 :: Int ..] (mobsHere h)) of
@@ -677,11 +758,11 @@ fight world dt inp g = case gSwing g of
             (r1, h1) = roll h; (r2, h2) = roll h1
             (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, 1)
             chance = (plBlade p + 35 + accuracy - armourOf (mbLook m)) / 100
-            bite = bladeBites (plWeapon p) (mbLook m)
-            dmg = (4 + 7 * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150) * bite
-            warn = if bite < 1 then say "Your blade passes through it like smoke." else id
+            (bite, feel) = weaponBite (plWeapon p) (mbLook m)
+            (least, spread) = baseDamage
+            dmg = (least + spread * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150) * bite
         in if r1 < chance
-             then practise plBlade (\v q -> q { plBlade = v }) 0.9 (damageMob i dmg (warn h2))
+             then practise plBlade (\v q -> q { plBlade = v }) 0.9 (damageMob i dmg (maybe id say feel h2))
              else say "You miss." (practise plBlade (\v q -> q { plBlade = v }) 0.2 (rouse i h2))
     inReach (_, m) = mbState m /= Dead && hostile (mbLook m) && distTo p (mbX m) (mbZ m) < 2.7
       && angleOff p (mbX m) (mbZ m) < 0.65 && sightline world g (plX p, plZ p) (mbX m, mbZ m)

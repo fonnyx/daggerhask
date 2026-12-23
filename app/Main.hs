@@ -220,7 +220,7 @@ update ref dt events pressed = do
         _ -> (a, b)) (0, 0) events :: (Float, Float)
       dragging = buttons SDL.ButtonRight && gScreen g == Playing
       clicked = or [ True | SDL.MouseButtonEvent e <- events, SDL.mouseButtonEventMotion e == SDL.Pressed, SDL.mouseButtonEventButton e == SDL.ButtonLeft ]
-      -- Holding the right button turns mouse movement into sword strokes.
+      -- Holding the right button turns mouse movement into strokes.
       (dx, dy) = let (a, b) = ssDrag s in if dragging then (a + mx, b + my) else (0, 0)
       stroke | not dragging || ssSwung s || max (abs dx) (abs dy) < 45 = Nothing
              | abs dx > abs dy = Just (if dx < 0 then SwingLeft else SwingRight)
@@ -234,7 +234,7 @@ update ref dt events pressed = do
         , inRun = held SDL.ScancodeLShift || held SDL.ScancodeRShift, inJump = hit SDL.ScancodeSpace
         , inUse = hit SDL.ScancodeE, inCast = hit SDL.ScancodeQ, inDrink = hit SDL.ScancodeH
         , inSwing = if clicked then Just randomStroke else stroke
-        , inSheet = hit SDL.ScancodeTab, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape
+        , inSheet = hit SDL.ScancodeTab, inInventory = hit SDL.ScancodeI, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape
         , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ] }
       note msg h = h { gLog = take 4 ((3, msg) : gLog h) }
       settle h = moveTo (ssWorld s) h >>= \w -> writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = h, ssDrag = if stroke == Nothing then (dx, dy) else (0, 0), ssSwung = dragging && (ssSwung s || stroke /= Nothing) && gSwing h /= Nothing }

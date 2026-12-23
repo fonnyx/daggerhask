@@ -15,7 +15,7 @@ import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Sound
-import Daggerhask.Sprites (Look (..), Sprite (..), SwingDir (..), Weapon (..), monsters)
+import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
 import Daggerhask.World
 
 main :: IO ()
@@ -51,7 +51,11 @@ main = do
     , ("services: resting until night wakes you at the next nightfall", nightRestWorks)
     , ("shop: gear can be bought once, and only with enough gold", shopWorks)
     , ("shop: every option fits its panel and has a number key", optionsFit)
-    , ("gear: better swords hit harder and better armour blocks more", gearHelps)
+    , ("gear: better weapons hit harder and better armour blocks more", gearHelps)
+    , ("weapons: skeletons fear maces, ghouls swords and wolves daggers", damageTypesMatter)
+    , ("inventory: number keys switch weapons, in the menu and in play", weaponsSwitch)
+    , ("inventory: bought weapons are kept, in order, and none is offered twice", packGrows)
+    , ("inventory: a weapon cannot be swapped mid-swing", swingsCommit)
     , ("sound: every effect is audible, unclipped and free of clicks", null badWaves)
     , ("sound: game events make the right noises", null missingCues)
     , ("sound: sources pan, fade with distance and stay finite", placement)
@@ -155,7 +159,7 @@ facing :: Look -> Float -> Game
 facing l d = g { gMobs = M.insert Crypt [Mob l (plX p) (plZ p + d) 9 0 0 Calm] (gMobs g) }
   where g = inCrypt world start; p = gPlayer g
 
-swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, shopWorks, optionsFit, gearHelps, restWorks, nightRestWorks :: Bool
+swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, shopWorks, optionsFit, gearHelps, damageTypesMatter, weaponsSwitch, packGrows, swingsCommit, restWorks, nightRestWorks :: Bool
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
@@ -188,7 +192,7 @@ wolvesLeave = gone (onRoad 9 pack) && gone (at (onRoad 22 []) { gMobs = M.fromLi
     pack = [(LWolf, 3, 3, Hunting), (LWolf, -3, 3, Hunting)]
     gone g = let gs = waiting 600 g in null (mobsOf LWolf (last gs)) && all ((== 0) . gHurt) gs
     at g = g { gPlayer = (gPlayer g) { plZ = 300, plY = lvFloor (wWilds world) 256 300 } }
-wraithWorks = dealt IronSword * 3 < dealt SilverSword && dealt IronSword > 0 && any ((< 9) . mbHealth) (concatMap cryptMobs burnt)
+wraithWorks = and [ dealt iron * 3 < dealt silver && dealt iron > 0 | (iron, silver) <- [(IronSword, SilverSword), (IronMace, SilverMace), (IronDagger, SilverDagger)] ] && any ((< 9) . mbHealth) (concatMap cryptMobs burnt)
     && minimum (map (plMagicka . gPlayer) (waiting 400 (facing LWraith 1.5))) < 30
   where
     dealt w = let g = facing LWraith 1.5
@@ -264,28 +268,71 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (const True) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noJobs, noGear, strip "gCast = Nothing, " noGear]
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noPack, noJobs, noGear, strip "gCast = Nothing, " noGear]
+    -- Whatever was in hand is kept, beside the sword everyone began with.
+    && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } }))) == Just [IronSword, SilverSword]
   where
-    noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " (show start)
+    noPack = strip "plPack = [IronSword], " (show start)
+    noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
     noGear = strip "plWeapon = IronSword, plArmour = Clothes, " noJobs
     strip field t | take (length field) t == field = drop (length field) t
     strip field (c : t) = c : strip field t
     strip _ [] = []
 
 shopWorks = owned (buy SteelSword 70) == (SteelSword, 0) && owned (buy SteelSword 69) == (IronSword, 69)
-    && length (choices Store (buy SilverSword 500)) == length (choices Store start) - 2
+    && length (choices WeaponRack (buy SilverSword 500)) == length (choices WeaponRack start) - 2
     && plArmour (gPlayer (pick "Plate" 300)) == Plate && plGold (gPlayer (pick "Plate" 300)) == 40
   where
     owned g = (plWeapon (gPlayer g), plGold (gPlayer g))
-    buy = pick . weaponName
-    pick name gold =
-      let g = start { gPlayer = (gPlayer start) { plGold = gold }, gScreen = Talk "" "" (Just Store) }
-          n = length (takeWhile ((/= name) . take (length name) . fst) (choices Store g)) + 1
-      in step world 0.01 noInput { inChoice = Just n } g
-optionsFit = and [ length opts <= 9 && all ((<= 232) . textWidth . ("9. " ++) . fst) opts | s <- [Tavern, Store, Temple], let opts = choices s start ]
+    buy w gold = buyWeapon w (rich gold)
+    pick name gold = choose name (rich gold) { gScreen = Talk "" "" (Just Store) }
+    rich gold = start { gPlayer = (gPlayer start) { plGold = gold } }
+optionsFit = and [ length opts <= 9 && all ((<= 232) . textWidth . ("9. " ++) . fst) opts | s <- [Tavern, Store, WeaponRack, Temple], w <- [minBound .. maxBound], let opts = choices s (armed w start) ]
+
+-- | Go through the store's menus for a weapon.
+buyWeapon :: Weapon -> Game -> Game
+buyWeapon w g = choose (weaponName w) (choose "Look at the weapons" g { gScreen = Talk "" "" (Just Store) })
+
+-- | Holding a weapon, with nothing else in the pack.
+armed :: Weapon -> Game -> Game
+armed w g = g { gPlayer = (gPlayer g) { plWeapon = w, plPack = [w] } }
+
+-- | Average damage of landed blows on a monster that never dies or fights back.
+blow :: Weapon -> Look -> Float
+blow w l = sum hits / max 1 (fromIntegral (length hits))
+  where
+    g = facing l 1.5
+    tough = armed w g { gMobs = M.map (map (\m -> m { mbHealth = 5000, mbState = Striking 9999 })) (gMobs g) }
+    healths = map (sum . map mbHealth . cryptMobs) (swinging 4000 tough)
+    hits = [ a - b | (a, b) <- zip healths (drop 1 healths), a > b ]
+
+damageTypesMatter = blow IronMace LSkeleton > 1.5 * blow IronSword LSkeleton && blow IronSword LSkeleton > blow IronDagger LSkeleton
+    && blow IronSword LGhoul > blow IronMace LGhoul
+    && perSecond IronDagger LWolf > perSecond IronSword LWolf && perSecond IronMace LSkeleton > perSecond IronSword LSkeleton
+    && [ damageType w | w <- [IronSword, IronMace, IronDagger] ] == [Slashing, Bludgeoning, Piercing]
+  where perSecond w l = blow w l / swingTime w
+
+weaponsSwitch = all works [Playing, Inventory] && gScreen opened == Inventory && gScreen (key noInput { inInventory = True } opened) == Playing
+    && map cuSound (cuesBetween world owner (press 2 owner)) == [Equip]
+  where
+    key i = step world 0.01 i
+    opened = key noInput { inInventory = True } owner
+    owner = start { gPlayer = (gPlayer start) { plPack = [IronSword, SteelMace] } }
+    press n = key noInput { inChoice = Just n }
+    works s = map (plWeapon . gPlayer) [mace, press 1 mace, press 3 mace] == [SteelMace, IronSword, SteelMace]
+        && gScreen mace == s && carried (gPlayer mace) == [IronSword, SteelMace]
+      where mace = press 2 owner { gScreen = s }
+packGrows = carried (gPlayer both) == [IronSword, SteelMace, SilverDagger] && plWeapon (gPlayer both) == SilverDagger
+    && null [ () | (t, _) <- choices WeaponRack both, w <- [IronSword, IronMace, SteelMace, IronDagger, SteelDagger, SilverDagger], take (length (weaponName w)) t == weaponName w ]
+    && "Look at the weapons" `notElem` map fst (choices Store start { gPlayer = (gPlayer start) { plPack = [SilverSword, SilverMace, SilverDagger] } })
+    && readSave (show both) == Just both
+  where both = buyWeapon SilverDagger (buyWeapon SteelMace start { gPlayer = (gPlayer start) { plGold = 500 } })
+swingsCommit = plWeapon (gPlayer (step world 0.01 noInput { inChoice = Just 2 } mid)) == IronSword && gSwing mid /= Nothing
+  where mid = step world 0.01 noInput { inSwing = Just SwingUp } start { gPlayer = (gPlayer start) { plPack = [IronSword, IronMace] } }
 
 -- The same dice are rolled each time, so only the gear differs.
-gearHelps = increasing [ dealt w | w <- [minBound .. maxBound] ] && increasing (reverse [ taken a | a <- [minBound .. maxBound] ])
+gearHelps = and [ increasing [ dealt w | m <- [Iron, Steel, Silver], w <- [minBound .. maxBound], weaponMake w == (k, m) ] | k <- [Sword, Mace, Dagger] ]
+    && increasing (reverse [ taken a | a <- [minBound .. maxBound] ])
   where
     increasing xs = and (zipWith (<) xs (drop 1 xs)) && take 1 xs > [0]
     wearing w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }

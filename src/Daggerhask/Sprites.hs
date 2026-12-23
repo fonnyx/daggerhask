@@ -1,7 +1,7 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art.
 module Daggerhask.Sprites
-  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, SwingDir (..), Weapon (..), weaponFrame, weaponFrames, castFrame, castFrames
+  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, weaponFrame, weaponFrames, castFrame, castFrames
   ) where
 
 import qualified Data.Vector as V
@@ -251,25 +251,38 @@ corpse l = render 128 32 (Ell Red 3 50 28 34 4 : map lie (figure l FIdle))
 data SwingDir = SwingDown | SwingUp | SwingLeft | SwingRight
   deriving (Eq, Show, Read, Enum, Bounded)
 
--- | Swords, from worst to best.
-data Weapon = IronSword | SteelSword | SilverSword
+-- | Grouped by kind, each from worst to best. Saved games name these.
+data Weapon
+  = IronSword | SteelSword | SilverSword
+  | IronMace | SteelMace | SilverMace
+  | IronDagger | SteelDagger | SilverDagger
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
+data WeaponKind = Sword | Mace | Dagger deriving (Eq, Show, Enum, Bounded)
+
+data Material = Iron | Steel | Silver deriving (Eq, Ord, Show, Enum, Bounded)
+
+weaponMake :: Weapon -> (WeaponKind, Material)
+weaponMake w = case w of
+  IronSword -> (Sword, Iron); SteelSword -> (Sword, Steel); SilverSword -> (Sword, Silver)
+  IronMace -> (Mace, Iron); SteelMace -> (Mace, Steel); SilverMace -> (Mace, Silver)
+  IronDagger -> (Dagger, Iron); SteelDagger -> (Dagger, Steel); SilverDagger -> (Dagger, Silver)
 
 weaponFrames :: Int
 weaponFrames = 7
 
--- | First-person sword, full screen. 'Nothing' is the resting pose.
+-- | First-person weapon, full screen. 'Nothing' is the resting pose.
 weaponFrame :: Weapon -> Maybe (SwingDir, Int) -> Texture
 weaponFrame w pose = weaponImages V.! fromEnum w V.! case pose of
   Nothing -> 0
   Just (d, i) -> 1 + fromEnum d * weaponFrames + max 0 (min (weaponFrames - 1) i)
 
 weaponImages :: V.Vector (V.Vector Texture)
-weaponImages = V.fromList [ V.fromList (sword w (252, 196) (214, 78) : swings w) | w <- [minBound .. maxBound] ]
+weaponImages = V.fromList [ V.fromList (heldWeapon w (252, 196) (214, 78) : swings w) | w <- [minBound .. maxBound] ]
 
 swings :: Weapon -> [Texture]
 swings w =
-  [ sword w (path hand t) (path tip t)
+  [ heldWeapon w (path hand t) (path tip t)
   | d <- [minBound .. maxBound], let (hand, tip) = keys d
   , i <- [0 .. weaponFrames - 1], let t = fromIntegral i / fromIntegral (weaponFrames - 1) ]
   where
@@ -306,20 +319,38 @@ castImages = V.fromList [ render 160 200 (map (lower d) arm) | d <- [34, 8, 0, 0
       Foliage r b cx cy rx ry -> Foliage r b cx (cy + d) rx ry
       Glow r b cx cy rx ry -> Glow r b cx (cy + d) rx ry
 
-sword :: Weapon -> (Float, Float) -> (Float, Float) -> Texture
-sword weapon (hx, hy) (tx, ty) = render 320 200 $
-  [ Cap Brown 5 (hx + 46) (hy + 62) 21 (hx + ux * 2) (hy + uy * 2 + 6) 11
-  , Bar blade shine (hx + ux * 12) (hy + uy * 12) 6 (hx + ux * (len - 12)) (hy + uy * (len - 12)) 4.4
-  , Bar blade (shine + 1) (hx + ux * (len - 12.5)) (hy + uy * (len - 12.5)) 4.4 tx ty 0.4
-  , Cap Brown 5 (hx - ux * 12) (hy - uy * 12) 4 (hx + ux * 12) (hy + uy * 12) 4
-  , Cap guard 8 (hx + ux * 14 - uy * 15) (hy + uy * 14 + ux * 15) 3 (hx + ux * 14 + uy * 15) (hy + uy * 14 - ux * 15) 3
-  , Ell guard 8 (hx - ux * 14) (hy - uy * 14) 5 5
+-- | A weapon in the right hand, given where the hand is and where the tip of
+-- a sword would be. Shorter weapons stop short of it.
+heldWeapon :: Weapon -> (Float, Float) -> (Float, Float) -> Texture
+heldWeapon weapon (hx, hy) (tx, ty) = render 320 200 $
+  Cap Brown 5 (hx + 46) (hy + 62) 21 (hx + ux * 2) (hy + uy * 2 + 6) 11 : business ++
+  [ Ell trim 8 (hx - ux * 14) (hy - uy * 14) 5 5
   , Cap Skin 6 (hx + 9) (hy + 8) 9 (hx + 2) hy 8 ]
   ++ [ Cap Skin 8 (hx - 7 + ux * k) (hy + 2 + uy * k) 3.6 (hx + 5 + ux * k) (hy - 1 + uy * k) 3.6 | k <- [-6, -1, 4, 9] ]
   where
-    (blade, shine, guard) = case weapon of
-      IronSword -> (Stone, 6, Stone)
-      SteelSword -> (Grey, 8, Gold)
-      SilverSword -> (Sky, 11, Blue)
+    (kind, material) = weaponMake weapon
+    (metal, shine, trim) = case material of
+      Iron -> (Stone, 6, Stone)
+      Steel -> (Grey, 8, Gold)
+      Silver -> (Sky, 11, Blue)
+    business = case kind of
+      Sword -> blade len 6 4.4 ++ [grip, guard 15]
+      Dagger -> blade (len * 0.56) 5 3.4 ++ [grip, guard 10]
+      Mace ->
+        [ bar Brown 6 (-12) 0 3.4 (len * 0.7) 0 3, grip
+        , cap trim 7 (len * 0.56) 0 4.4 (len * 0.6) 0 4.4
+        , cap metal shine (len * 0.66) 0 8 (len * 0.86) 0 8 ]
+        -- Flanges, the middle one facing the viewer.
+        ++ concat [ [ bar metal (shine + b) (len * 0.6) (o * 0.5) 2 (len * 0.7) o r, bar metal (shine + b) (len * 0.7) o r (len * 0.83) o r
+                    , bar metal (shine + b) (len * 0.83) o r (len * 0.92) (o * 0.4) 2 ]
+                  | (o, r, b) <- [(-13, 4, 1), (13, 4, -2), (0, 3, 3)] ]
+        ++ [ cap metal (shine + 1) (len * 0.92) 0 3.4 (len * 0.97) 0 1.4 ]
+    blade l r r' = [ bar metal shine 12 0 r (l - 12) 0 r', bar metal (shine + 1) (l - 12.5) 0 r' l 0 0.4 ]
+    grip = cap Brown 5 (-12) 0 4 12 0 4
+    guard w = cap trim 8 14 (-w) 3 14 w 3
+    -- Shapes placed by distance along the weapon from the hand, and to its side.
+    cap r b a o ra a' o' ra' = let (x, y) = place a o; (x', y') = place a' o' in Cap r b x y ra x' y' ra'
+    bar r b a o ra a' o' ra' = let (x, y) = place a o; (x', y') = place a' o' in Bar r b x y ra x' y' ra'
+    place a o = (hx + ux * a - uy * o, hy + uy * a + ux * o)
     len = max 1 (sqrt ((tx - hx) ^ (2 :: Int) + (ty - hy) ^ (2 :: Int)))
     ux = (tx - hx) / len; uy = (ty - hy) / len

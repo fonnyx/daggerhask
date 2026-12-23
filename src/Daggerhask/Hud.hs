@@ -30,6 +30,7 @@ drawHud world fr g = case gScreen g of
     forM_ (zip [0 ..] (reverse (map snd (gLog g)))) $ \(i, s) -> drawCentered fr (6 + i * 10) gold s
     forM_ (focusName world g) $ \s -> drawCentered fr 112 parchment s
   Sheet -> sheet fr g
+  Inventory -> inventory fr p
   Automap -> automap world fr g
   Talk who s svc -> do
     gauges
@@ -58,7 +59,7 @@ drawHud world fr g = case gScreen g of
     p = gPlayer g
     weapon = case gSwing g of
       Nothing -> blit fr (round (3 * sin (plBob p / 2))) (round (4 + 3 * abs (cos (plBob p / 2)))) (weaponFrame (plWeapon p) Nothing)
-      Just (d, t) -> blit fr 0 0 (weaponFrame (plWeapon p) (Just (d, floor (t / 0.42 * fromIntegral weaponFrames))))
+      Just (d, t) -> blit fr 0 0 (weaponFrame (plWeapon p) (Just (d, floor (t / swingTime (plWeapon p) * fromIntegral weaponFrames))))
     gauges = do
       gauge 8 Red (plHealth p / plMaxHealth p)
       gauge 17 Leaf (plFatigue p / plMaxFatigue p)
@@ -81,8 +82,8 @@ titleCard fr = do
     drawTextShadow fr 150 (88 + i * 9) parchment v
   drawCentered fr 154 gold "Press E to begin"
   where
-    keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, Space", "run, jump"), ("Left button", "swing sword")
-               , ("Right drag", "directed swing"), ("E   Q   H", "use, firebolt, potion"), ("Tab   M   Esc", "character, map, quit"), ("F5   F9   -   =", "save, load, volume") ]
+    keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, Space", "run, jump"), ("Left button", "swing weapon")
+               , ("Right drag", "directed swing"), ("E   Q   H", "use, firebolt, potion"), ("Tab  I  M  Esc", "sheet, pack, map, quit"), ("F5   F9   -   =", "save, load, volume") ]
     -- Double-size lettering drawn by stretching a scratch frame.
     big y s = do
       tmp <- newFrame
@@ -149,10 +150,27 @@ sheet fr g = do
     minutes = floor (gClock g) :: Int
     two n = (if n < 10 then "0" else "") ++ show n
     rows = [ ("Health", of' (plHealth p) (plMaxHealth p)), ("Fatigue", of' (plFatigue p) (plMaxFatigue p)), ("Magicka", of' (plMagicka p) (plMaxMagicka p))
-           , ("Long Blade", pct (plBlade p)), ("Athletics", pct (plAthletics p)), ("Destruction", pct (plDestruction p))
+           , ("Weapon skill", pct (plBlade p)), ("Athletics", pct (plAthletics p)), ("Destruction", pct (plDestruction p))
            , ("Weapon", weaponName (plWeapon p)), ("Armour", armourName (plArmour p))
            , ("Gold", show (plGold p)), ("Healing potions", show (plPotions p))
            , ("Time", "Day " ++ show (minutes `div` 1440 + 1) ++ ", " ++ two (minutes `div` 60 `mod` 24) ++ ":" ++ two (minutes `mod` 60)) ]
+
+-- | Weapons to choose from, then everything else the player has.
+inventory :: Frame -> Player -> IO ()
+inventory fr p = do
+  dimRect fr 0 0 screenW screenH 14
+  panel fr 36 16 248 168
+  drawCentered fr 26 gold "Inventory"
+  forM_ (zip [0 ..] (carried p)) $ \(i, w) -> do
+    let y = 42 + i * 10
+        held = w == plWeapon p
+    when held $ drawTextShadow fr 48 y gold ">"
+    drawTextShadow fr 58 y (if held then gold else parchment) (show (i + 1) ++ ". " ++ weaponName w)
+    drawTextShadow fr 176 y (if held then gold else dimText) (weaponStats w)
+  forM_ (zip [0 ..] [("Armour", armourName (plArmour p)), ("Healing potions", show (plPotions p)), ("Gold", show (plGold p))]) $ \(i, (k, v)) -> do
+    drawTextShadow fr 58 (138 + i * 9) dimText k
+    drawTextShadow fr 176 (138 + i * 9) parchment v
+  drawCentered fr 169 dimText (if length (carried p) > 1 then "[1-" ++ show (length (carried p)) ++ "] Ready a weapon     [I] Close" else "[I] Close")
 
 automap :: World -> Frame -> Game -> IO ()
 automap world fr g = do
