@@ -22,6 +22,8 @@ import Daggerhask.Overworld (arrival, folkOf)
 import Daggerhask.Province hiding (centre)
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
+import Daggerhask.Palette (paletteRGB)
+import Daggerhask.Texture (Texture (..), ripAt, textures)
 import Daggerhask.World
 
 main :: IO ()
@@ -73,6 +75,7 @@ tests =
     , ("casting: a bolt cannot pass a closed door", doorStopsBolt)
     , ("magicka: refills quickly in safety, slowly when hunted", magickaWorks)
     , ("casting: the hand appears, then goes away", castShows)
+    , ("textures: shrunken copies match the original, keep its brightness and have no holes", copiesMatch)
     , ("saves: games saved by older versions still load", oldSaveLoads)
     , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) (start : iced : questDone : map snd (take 2 jobRun)))
     , ("services: resting takes gold, heals and advances to morning", restWorks)
@@ -883,7 +886,7 @@ travelFits = all ((<= 100) . textWidth) (concat [ wrapText 96 (dsName q) ++ [dsK
 
 -- Jobs across the province ----------------------------------------------------
 
-jobsEverywhere, payAtHome, deliveriesPay, oldJobLoads :: Bool
+jobsEverywhere, payAtHome, deliveriesPay, oldJobLoads, copiesMatch :: Bool
 jobsEverywhere = and
   [ length offers == 24 && any (elsewhere t) offers && all (\j -> jbHome j == tnId t && valid t j) offers && and (zipWith (\a b -> jbSite a /= jbSite b || jbSite a < 0) offers (drop 1 offers))
   | t <- towns, let offers = [ jobOnOffer (standing (tavernIn t) afterStory { gJobsOffered = n }) | n <- [0 .. 23] ] ]
@@ -905,6 +908,16 @@ deliveriesPay = not (null carrying') && and
     visit t = useAt world (tavernIn t) (1.5, 0)
     dist (a, b) (c, d) = abs (a - c) + abs (b - d)
     carrying' = [ (i, j, g) | n <- [0 .. 7], let offer = afterStory { gJobsOffered = n }, Deliver i <- [jbGoal (jobOnOffer offer)], let g = choose "Take the job" (choose "Ask about work" (visit home offer)), Just j <- [gJob g] ]
+copiesMatch = all ok textures
+  where
+    ok t = and [ copy t 0 0 x y == tPix t U.! (y * 64 + x) | y <- [0 .. 63], x <- [0 .. 63] ]
+        && U.notElem 0 (tRip t)
+        && and [ abs (bright [ copy t i j x y | y <- [0, 2 ^ j .. 63], x <- [0, 2 ^ i .. 63] ] - bright (U.toList (tPix t))) < 0.03 | i <- [0 .. 6], j <- [0 .. 6] ]
+    copy t i j x y = tRip t U.! (ripAt j y * 128 + ripAt i x)
+    -- Mean brightness, in linear light.
+    bright ps = sum [ lum (paletteRGB U.! fromIntegral p) | p <- ps ] / fromIntegral (length ps) :: Float
+    lum (r, g, b) = 0.21 * lin r + 0.72 * lin g + 0.07 * lin b
+    lin c = (fromIntegral c / 255) ** 2.2
 oldJobLoads = fmap gJob (readSave (strip' (show g))) == Just (gJob g)
   where
     g = afterStory { gJob = Just ((jobOnOffer afterStory) { jbSite = 2, jbHome = 0 }) }

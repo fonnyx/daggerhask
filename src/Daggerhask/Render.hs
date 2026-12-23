@@ -47,7 +47,7 @@ preload a =
   ++ [ mapM_ (\i -> force (weaponFrame w (Swung d i))) [0 .. weaponFrames - 1] | w <- [minBound .. maxBound], d <- [minBound .. maxBound] ]
   ++ [ mapM_ (\w -> force (weaponFrame w pose)) [minBound .. maxBound] | pose <- AtRest : map Guarding [0 .. guardFrames - 1] ]
   where
-    force t = tPix t `seq` pure ()
+    force t = tPix t `seq` tRip t `seq` pure ()
     splitEvery _ [] = []
     splitEvery n xs = let (p, q) = splitAt n xs in p : splitEvery n q
 

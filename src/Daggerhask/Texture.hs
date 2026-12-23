@@ -1,8 +1,9 @@
 -- | Procedural 64x64 wall, floor and terrain textures, and the sky panoramas.
 module Daggerhask.Texture
-  ( Texture (..), mkTexture, Tex (..), textures, SkyKind (..), skyTexture, skyWidth, skyHorizon, hazeOf
+  ( Texture (..), mkTexture, ripAt, Tex (..), textures, SkyKind (..), skyTexture, skyWidth, skyHorizon, hazeOf
   ) where
 
+import Data.Bits (shiftR)
 import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as U
 import Data.Word (Word8)
@@ -11,10 +12,45 @@ import Daggerhask.Noise
 import Daggerhask.Palette
 
 -- | Paletted image. World textures must have power-of-two sides (they wrap).
-data Texture = Texture { tW :: !Int, tH :: !Int, tPix :: !(U.Vector Word8) }
+data Texture = Texture
+  { tW :: !Int, tH :: !Int, tPix :: !(U.Vector Word8)
+  , tRip :: U.Vector Word8  -- ^ Shrunken copies for drawing far away, or empty; see 'withRip'.
+  }
 
 mkTexture :: Int -> Int -> (Int -> Int -> Word8) -> Texture
-mkTexture w h f = Texture w h (U.generate (w * h) (\i -> let (y, x) = i `quotRem` w in f x y))
+mkTexture w h f = Texture w h (U.generate (w * h) (\i -> let (y, x) = i `quotRem` w in f x y)) U.empty
+
+-- | Add copies of a 64x64 texture shrunk separately across and down by every
+-- power of two, so that a roof seen at a slant blurs only the way it is
+-- squashed. They share one 128x128 image, laid out by 'ripAt'.
+withRip :: Texture -> Texture
+withRip t = t { tRip = U.generate (128 * 128) texel }
+  where
+    texel o = let (y, x) = o `quotRem` 128; (i, u) = place 0 x; (j, v) = place 0 y
+              in if i + j == 0 then tPix t U.! (v * 64 + u) else average (u * 2 ^ i) (v * 2 ^ j) (2 ^ i) (2 ^ j)
+    -- Undoes 'ripAt': which copy a row or column belongs to, and where in it.
+    place :: Int -> Int -> (Int, Int)
+    place l a | l == 6 = (6, 0)
+              | a < ripAt (l + 1) 0 = (l, a - ripAt l 0)
+              | otherwise = place (l + 1) a
+    -- Light adds up in linear terms, not in the palette's gamma-coded ones.
+    average :: Int -> Int -> Int -> Int -> Word8
+    average u v w h = nearest (back rs, back gs, back bs)
+      where
+        (rs, gs, bs) = foldl' add (0, 0, 0) [ linear U.! fromIntegral (tPix t U.! (y * 64 + x)) | y <- [v .. v + h - 1], x <- [u .. u + w - 1] ]
+        add (!r, !g, !b) (r', g', b') = (r + r', g + g', b + b')
+        back c = round (255 * (c / fromIntegral (w * h)) ** (1 / 2.2))
+
+-- | Where a texel coordinate falls, along either side of 'tRip', in the copy
+-- shrunk by 2^l (0 to 6).
+ripAt :: Int -> Int -> Int
+ripAt l a = 128 - 128 `shiftR` l + a `shiftR` l
+{-# INLINE ripAt #-}
+
+-- | The palette in linear light.
+linear :: U.Vector (Float, Float, Float)
+linear = U.map (\(r, g, b) -> (f r, f g, f b)) paletteRGB
+  where f c = (fromIntegral c / 255) ** 2.2
 
 data Tex
   = TBrick | TBrickMoss | TFlagstone | TVault
@@ -26,7 +62,7 @@ data Tex
   deriving (Eq, Show, Enum, Bounded)
 
 textures :: V.Vector Texture
-textures = V.fromList [ mkTexture 64 64 (paint t) | t <- [minBound .. maxBound] ]
+textures = V.fromList [ withRip (mkTexture 64 64 (paint t)) | t <- [minBound .. maxBound] ]
 
 grain :: Int -> Int -> Int -> Float
 grain s x y = hash s x y - 0.5

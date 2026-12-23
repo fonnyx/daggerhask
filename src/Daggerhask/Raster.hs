@@ -10,13 +10,14 @@ import Control.Monad (forM_, when)
 import qualified Data.Vector.Storable.Mutable as SM
 import qualified Data.Vector.Unboxed as U
 import qualified Data.Vector.Unboxed.Mutable as UM
-import Data.Bits ((.&.))
+import Data.Bits ((.&.), shiftR)
 import Data.Word (Word8)
+import GHC.Float (castFloatToWord32)
 
 import Daggerhask.Font
 import Daggerhask.Noise (ffloor)
 import Daggerhask.Palette
-import Daggerhask.Texture (Texture (..))
+import Daggerhask.Texture (Texture (..), ripAt)
 
 screenW, screenH :: Int
 screenW = 320
@@ -86,7 +87,7 @@ clipNear vs = concat (zipWith edge vs (drop 1 vs ++ take 1 vs))
         cut = V6 (m x x') (m y y') nearZ (m u u') (m v v') (m l l')
 
 fillTri :: Frame -> Shade -> Texture -> V6 -> V6 -> V6 -> IO ()
-fillTri (Frame cbuf dbuf) (Shade amb fog fnear ffar) (Texture tw th pix)
+fillTri (Frame cbuf dbuf) (Shade amb fog fnear ffar) (Texture tw th pix rip)
         (V6 ax ay az au av al) (V6 bx by bz bu bv bl) (V6 cx cy cz cu cv cl)
   | abs det < 1e-4 = pure ()
   | otherwise = rows (max 0 (up yTop)) 
@@ -134,6 +135,14 @@ fillTri (Frame cbuf dbuf) (Shade amb fog fnear ffar) (Texture tw th pix)
                   (v0 + dx * vx + dy * vy) (l0 + dx * lx + dy * ly)
           rows (y + 1)
 
+    !plain = U.null rip
+    -- Which shrunken copy suits a pixel this many texels across: the power of
+    -- two at or below it, read from the exponent bits. Rounding down keeps
+    -- walls crisp at the cost of a little shimmer.
+    shrink :: Float -> Int
+    shrink f = max 0 (min 6 (fromIntegral (castFloatToWord32 f `shiftR` 23) - 127))
+    {-# INLINE shrink #-}
+
     spanLoop :: Int -> Int -> Float -> Float -> Float -> Float -> IO ()
     spanLoop !i !end !iz !uz !vz !lz
       | i > end = pure ()
@@ -141,9 +150,15 @@ fillTri (Frame cbuf dbuf) (Shade amb fog fnear ffar) (Texture tw th pix)
           old <- UM.unsafeRead dbuf i
           when (iz > old) $ do
             let !z = 1 / iz
-                !tu = ffloor (uz * z) .&. (tw - 1)
-                !tv = ffloor (vz * z) .&. (th - 1)
-                !texel = U.unsafeIndex pix (tv * tw + tu)
+                !u = uz * z; !v = vz * z
+                !tu = ffloor u .&. (tw - 1)
+                !tv = ffloor v .&. (th - 1)
+                -- One texel per pixel would make moire of distant shingles, so
+                -- see how far u and v move from this pixel to the next.
+                !lu = shrink (z * max (abs (ux - u * zx)) (abs (uy - u * zy)))
+                !lv = shrink (z * max (abs (vx - v * zx)) (abs (vy - v * zy)))
+                !texel | plain = U.unsafeIndex pix (tv * tw + tu)
+                       | otherwise = U.unsafeIndex rip (ripAt lv tv * 128 + ripAt lu tu)
             when (texel /= 0) $ do
               let !li = max 0 (min (tableLevels - 1) (truncate (lz * z * lightScale)))
                   !fi = max 0 (min (tableLevels - 1) (truncate ((z - fnear) * fogScale)))
@@ -171,7 +186,7 @@ dimRect fr x y w h level =
 
 -- | Copy an image to the screen, skipping transparent texels.
 blit :: Frame -> Int -> Int -> Texture -> IO ()
-blit fr x0 y0 (Texture w h pix) =
+blit fr x0 y0 (Texture w h pix _) =
   forM_ [max 0 (-y0) .. min h (screenH - y0) - 1] $ \j ->
     forM_ [max 0 (-x0) .. min w (screenW - x0) - 1] $ \i -> do
       let c = U.unsafeIndex pix (j * w + i)
