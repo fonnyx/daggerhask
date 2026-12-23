@@ -219,23 +219,22 @@ renderView assets world fr time g = do
         l = mbLook m
         look | l == LIronbound, Reeling _ <- mbState m = SAgape frame
              | l == LIronbound, mbCharged m, mbState m /= Dead = SCharged frame
-             | l == LSkeleton = warrior
+             | Just a <- actorOf l = acting a
              | otherwise = SMob l frame
         lure | revealed g m = 2
              | fracOf (time / 4 + mbX m) < 0.09 = 1
              | otherwise = 0
         ground = if mbState m == Dead || l == LMimic && mbState m == Calm then afloat (mobAt m) else mbY m
         hover = if l == LWraith && mbState m /= Dead then 0.12 + 0.08 * sin (mbAnim m * 2) else 0
-        rat = l `elem` [LRat, LMimic]
-        (w, h) | l == LSkeleton = (warriorSpan, warriorSpan)
-               | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)
-               | rat = (1.1, 1.1)
+        (w, h) | Just a <- actorOf l = (actorSpan a, actorSpan a)
+               | l == LMimic = (1.1, 1.1)
+               | mbState m == Dead = (2, 0.5)
                | l == LWolf = (2, 1)
                | l == LIronbound = (1.1, 2.2)
                | otherwise = (1, 2)
-        -- Its frames follow the clock of whatever it is doing, so that the blade
-        -- arrives with the blow. Far away, a smaller picture will do.
-        warrior = SWarrior motion (max 0 (min (motionFrames motion - 1) i)) size
+        -- Frames follow the clock of whatever a creature is doing, so that its
+        -- blade or teeth arrive with the blow. Far away, a smaller picture will do.
+        acting a = SActor a motion (max 0 (min (motionFrames motion - 1) i)) size
           where
             (motion, i) = case mbState m of
               Calm -> (Stand, ffloor (time * 3 + mbX m) `mod` motionFrames Stand)
@@ -243,9 +242,10 @@ renderView assets world fr time g = do
               Striking t -> (Swing, ffloor ((0.5 - t) * 12))
               Reeling t -> (Stagger, length (takeWhile (< reelTime - t) [0.08, 0.35, 0.5, 0.9]))
               Dead -> (Fall, ffloor (mbAnim m * 10))
-              _ -> (Walk, ffloor (mbAnim m * 10) `mod` motionFrames Walk)
+              _ -> (Walk, ffloor (mbAnim m * (if a == Rat then 16 else 10)) `mod` motionFrames Walk)
             -- The first that is not much finer than the screen.
-            size = length (takeWhile (> 1.4) (take (warriorSizes - 1) (iterate (/ 2) (away * 256 / warriorSpan / focalY))))
+            size = length (takeWhile (> 1.4) (take (actorSizes - 1) (iterate (/ 2) (away * finest / focalY))))
+            finest = fromIntegral (tW (art assets (SActor a motion 0 0))) / actorSpan a  -- texels to a metre
             away = (mbX m - cX cam) * cSinY cam + (mbZ m - cZ cam) * cCosY cam
         walking = [FWalkA, FIdle, FWalkB, FIdle] !! (ffloor (mbAnim m * 5) `mod` 4)
         frame = case mbState m of

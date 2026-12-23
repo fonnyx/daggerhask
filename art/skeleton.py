@@ -3,9 +3,7 @@
     blender --background --python art/skeleton.py -- [--blend FILE] [--sheet FILE]
 
 --blend saves the scene, and --sheet renders every frame into the sheet that the
-game embeds (see sheet.py). One frame of the timeline is one sprite, and markers
-show where each motion starts. Units are metres; the skeleton faces -Y, towards
-the camera, so +X is on the viewer's right.
+game embeds (see sheet.py). The sword is in its left hand, on the viewer's right.
 """
 import math
 import os
@@ -15,69 +13,11 @@ import bpy
 import numpy as np
 from mathutils import Euler, Matrix, Quaternion, Vector
 
-HERE = os.path.dirname(os.path.abspath(__file__))
-SCENE = "Skeleton warrior"
-
-# Motions in the order of the sheet's rows, with how many frames each has. The
-# game's 'Motion' must agree.
-MOTIONS = [("Stand", 4), ("Walk", 8), ("Raise", 5), ("Swing", 6), ("Stagger", 5), ("Fall", 8)]
-
-
-def V(*a):
-    return Vector(a)
-
-
-def sided(p, s):
-    """A point given for the viewer's right, on side s (1 or -1)."""
-    return V(p[0] * s, p[1], p[2])
-
-
-# Shapes ----------------------------------------------------------------------
-# Each is a list of vertices and one of faces, joined up into meshes later.
-
-def loft(points, radii, segments=12, up=V(0, 1, 0)):
-    """A tube along points; each radius is a number, or (across, along up)."""
-    verts, faces, n = [], [], len(points)
-    for i, p in enumerate(points):
-        along = (points[min(n - 1, i + 1)] - points[max(0, i - 1)]).normalized()
-        side = along.cross(up)
-        side = (side if side.length > 1e-3 else along.cross(V(1, 0, 0))).normalized()
-        other = side.cross(along)
-        a, b = radii[i] if isinstance(radii[i], tuple) else (radii[i], radii[i])
-        for k in range(segments):
-            t = 2 * math.pi * k / segments
-            verts.append(p + side * (a * math.cos(t)) + other * (b * math.sin(t)))
-    for i in range(n - 1):
-        for k in range(segments):
-            q = (k + 1) % segments
-            faces.append((i * segments + k, i * segments + q, (i + 1) * segments + q, (i + 1) * segments + k))
-    faces.append(tuple(reversed(range(segments))))
-    faces.append(tuple((n - 1) * segments + k for k in range(segments)))
-    return verts, faces
-
-
-def ellipsoid(centre, radii, turn=(0, 0, 0), rings=12, segments=18):
-    rot = Euler(turn).to_matrix()
-    verts, faces = [centre + rot @ V(0, 0, radii[2])], []
-    for i in range(1, rings):
-        a = math.pi * i / rings
-        for k in range(segments):
-            b = 2 * math.pi * k / segments
-            verts.append(centre + rot @ V(radii[0] * math.sin(a) * math.cos(b), radii[1] * math.sin(a) * math.sin(b), radii[2] * math.cos(a)))
-    verts.append(centre - rot @ V(0, 0, radii[2]))
-    at = lambda i, k: 1 + (i - 1) * segments + k % segments
-    for k in range(segments):
-        faces.append((0, at(1, k), at(1, k + 1)))
-        faces.append((len(verts) - 1, at(rings - 1, k + 1), at(rings - 1, k)))
-        for i in range(1, rings - 1):
-            faces.append((at(i, k), at(i + 1, k), at(i + 1, k + 1), at(i, k + 1)))
-    return verts, faces
-
-
-def box(centre, half, turn=(0, 0, 0)):
-    rot = Euler(turn).to_matrix()
-    verts = [centre + rot @ V(x * half[0], y * half[1], z * half[2]) for x in (-1, 1) for y in (-1, 1) for z in (-1, 1)]
-    return verts, [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
+# Blender does not look beside the script by itself.
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+import studio
+from studio import MOTIONS, SIDES, V, box, curve, ellipsoid, frame_of, loft, sided, two_bones
 
 
 def shaft(a, b, mid, top, bottom, bow=V(0, 0, 0)):
@@ -87,105 +27,8 @@ def shaft(a, b, mid, top, bottom, bow=V(0, 0, 0)):
     return loft([a.lerp(b, t) + bow * math.sin(math.pi * t) for t, _ in profile], [r for _, r in profile])
 
 
-def curve(points, steps=8):
-    """Catmull-Rom through some points."""
-    ps = [points[0] * 2 - points[1]] + points + [points[-1] * 2 - points[-2]]
-    out = []
-    for i in range(1, len(ps) - 2):
-        a, b, c, d = ps[i - 1:i + 3]
-        for k in range(steps):
-            t = k / steps
-            out.append(((b * 2) + (c - a) * t + (a * 2 - b * 5 + c * 4 - d) * t * t + (b * 3 - a - c * 3 + d) * t ** 3) * .5)
-    return out + [points[-1]]
-
-
-class Builder:
-    def __init__(self, scene):
-        self.scene = scene
-        self.materials = make_materials()
-
-    def mesh(self, name, shapes, material, fuse=0.0, cut=()):
-        """One object from many shapes. fuse melts them into a single skin with
-        voxels of that size, and cut gives ellipsoids to hollow out of it."""
-        verts, faces = [], []
-        for vs, fs in shapes:
-            faces += [tuple(len(verts) + i for i in f) for f in fs]
-            verts += vs
-        me = bpy.data.meshes.new(name)
-        me.from_pydata(verts, [], faces)
-        ob = bpy.data.objects.new(name, me)
-        self.scene.collection.objects.link(ob)
-        extra = []
-        if fuse:
-            m = ob.modifiers.new("Fuse", 'REMESH')
-            m.mode, m.voxel_size = 'VOXEL', fuse
-            m = ob.modifiers.new("Soften", 'SMOOTH')
-            m.factor, m.iterations = .5, 4
-        for i, hole in enumerate(cut):
-            cutter = self.mesh(f"{name} cutter {i}", [ellipsoid(*hole)], material)
-            extra.append(cutter)
-            m = ob.modifiers.new("Cut", 'BOOLEAN')
-            m.operation, m.object, m.solver = 'DIFFERENCE', cutter, 'EXACT'
-        if ob.modifiers:
-            bpy.context.view_layer.update()
-            done = bpy.data.meshes.new_from_object(ob.evaluated_get(bpy.context.evaluated_depsgraph_get()))
-            ob.modifiers.clear()
-            ob.data = done
-            bpy.data.meshes.remove(me)
-            done.name, me = name, done
-        for o in extra:
-            gone = o.data
-            bpy.data.objects.remove(o)
-            bpy.data.meshes.remove(gone)
-        me.materials.clear()
-        me.materials.append(self.materials[material])
-        if cut:
-            me.materials.append(self.materials["Hollow"])
-            for f in me.polygons:
-                for centre, radii, *turn in cut:
-                    q = Euler(turn[0] if turn else (0, 0, 0)).to_matrix().transposed() @ (f.center - centre)
-                    if sum((q[i] / radii[i]) ** 2 for i in range(3)) < 1.06:
-                        f.material_index = 1
-        me.polygons.foreach_set("use_smooth", [material != "Steel"] * len(me.polygons))
-        # Where each vertex was at rest, for textures to hold on to.
-        rest = me.attributes.new("rest", 'FLOAT_VECTOR', 'POINT')
-        rest.data.foreach_set("vector", np.array([v.co for v in me.vertices], dtype=np.float32).ravel())
-        return ob
-
-
 def make_materials():
-    def make(name, dark, light, grime, rough, metal=0.0, scale=14.0):
-        old = bpy.data.materials.get(name)
-        if old:
-            bpy.data.materials.remove(old)
-        m = bpy.data.materials.new(name)
-        m.use_nodes = True
-        nt = m.node_tree
-        n, link = nt.nodes, nt.links.new
-        n.clear()
-        out, bsdf = n.new('ShaderNodeOutputMaterial'), n.new('ShaderNodeBsdfPrincipled')
-        rest, noise, ramp = n.new('ShaderNodeAttribute'), n.new('ShaderNodeTexNoise'), n.new('ShaderNodeValToRGB')
-        rest.attribute_name = "rest"
-        noise.inputs['Scale'].default_value = scale
-        noise.inputs['Detail'].default_value = 3
-        ramp.color_ramp.elements[0].position, ramp.color_ramp.elements[1].position = .36, .62
-        ramp.color_ramp.elements[0].color, ramp.color_ramp.elements[1].color = (*dark, 1), (*light, 1)
-        # Dirt gathers where little light gets in.
-        ao, mix = n.new('ShaderNodeAmbientOcclusion'), n.new('ShaderNodeMix')
-        ao.inputs['Distance'].default_value = .05
-        mix.data_type = 'RGBA'
-        colours = [s for s in mix.inputs if s.type == 'RGBA']
-        colours[0].default_value = (*grime, 1)
-        link(rest.outputs['Vector'], noise.inputs['Vector'])
-        link(noise.outputs[0], ramp.inputs[0])
-        link(ramp.outputs[0], colours[1])
-        link(ao.outputs['AO'], mix.inputs[0])
-        link([s for s in mix.outputs if s.type == 'RGBA'][0], bsdf.inputs['Base Color'])
-        bsdf.inputs['Roughness'].default_value = rough
-        bsdf.inputs['Metallic'].default_value = metal
-        link(bsdf.outputs[0], out.inputs[0])
-        m.diffuse_color = (*light, 1)
-        return m
+    make = studio.material
     return {
         "Bone": make("Bone", (.36, .29, .18), (.66, .58, .42), (.07, .045, .025), .7),
         "Teeth": make("Teeth", (.6, .52, .36), (.8, .74, .58), (.12, .08, .04), .5),
@@ -203,7 +46,6 @@ SHOULDER, ELBOW, WRIST = V(.195, .015, 1.435), V(.235, .045, 1.145), V(.25, -.01
 NAPE = V(0, .01, 1.575)
 FIST = WRIST + V(0, -.012, -.075)       # where a grip passes through the hand
 
-SIDES = [("L", 1), ("R", -1)]           # as the skeleton has them, so L holds the sword
 
 
 def bones():
@@ -340,47 +182,6 @@ def hand(w, s, grip):
 
 # Rig -------------------------------------------------------------------------
 
-def build_rig(scene, parts):
-    arm = bpy.data.armatures.new("Skeleton rig")
-    rig = bpy.data.objects.new("Skeleton rig", arm)
-    scene.collection.objects.link(rig)
-    bpy.context.view_layer.objects.active = rig
-    bpy.ops.object.mode_set(mode='EDIT')
-    for name, parent, head, tail in bones():
-        e = arm.edit_bones.new(name)
-        e.head, e.tail = head, tail
-        if parent:
-            e.parent = arm.edit_bones[parent]
-    bpy.ops.object.mode_set(mode='OBJECT')
-    rig.show_in_front, arm.display_type = True, 'STICK'
-    for bone, ob in parts:
-        # Bones are stiff, so every vertex follows just one.
-        ob.vertex_groups.new(name=bone).add(range(len(ob.data.vertices)), 1, 'REPLACE')
-        ob.modifiers.new("Rig", 'ARMATURE').object = rig
-        ob.parent = rig
-    for p in rig.pose.bones:
-        p.rotation_mode = 'QUATERNION'
-    return rig
-
-
-def frame_of(along, hinge):
-    """Axes with Y along a limb and X near its hinge."""
-    y = along.normalized()
-    x = (hinge - y * hinge.dot(y)).normalized()
-    return Matrix((x, y, x.cross(y))).transposed()
-
-
-def two_bones(a, target, first, second, towards):
-    """Where the joint of a limb goes for its end to reach a target, bending
-    towards some way, with the end pulled in if that is too far."""
-    d = target - a
-    reach = min(d.length, (first + second) * .998)
-    u = d.normalized()
-    along = (first ** 2 - second ** 2 + reach ** 2) / (2 * reach)
-    out = (towards - u * towards.dot(u)).normalized()
-    return a + u * along + out * math.sqrt(max(0, first ** 2 - along ** 2)), a + u * reach
-
-
 REST = {name: (parent, head, tail) for name, parent, head, tail in bones()}
 
 
@@ -441,25 +242,6 @@ class Pose:
             m["foot." + n] = Matrix.Translation(a) @ turn(g["toe_" + k]) @ Matrix.Translation(-REST["foot." + n][1])
         m["sword"] = m["hand.L"]
         return m
-
-
-def key_pose(rig, moves, frame):
-    """Turn matrices that move bones from rest into keys on their channels."""
-    for name, (parent, _, _) in REST.items():
-        rest = rig.data.bones[name].matrix_local
-        # Rest and posed places of the bone, both as its parent sees them.
-        if parent:
-            up = rig.data.bones[parent].matrix_local
-            basis = (up.inverted() @ rest).inverted() @ (moves[parent] @ up).inverted() @ (moves[name] @ rest)
-        else:
-            basis = rest.inverted() @ moves[name] @ rest
-        p = rig.pose.bones[name]
-        loc, rot, _ = basis.decompose()
-        if p.rotation_quaternion.dot(rot) < 0:
-            rot.negate()
-        p.location, p.rotation_quaternion = loc, rot
-        p.keyframe_insert("location", frame=frame)
-        p.keyframe_insert("rotation_quaternion", frame=frame)
 
 
 # Motion ----------------------------------------------------------------------
@@ -629,7 +411,7 @@ def animate(scene, rig, parts):
             made = list(poses())
             assert len(made) == count, name
             for i, p in enumerate(made):
-                key_pose(rig, p.matrices(), frame + i)
+                studio.key_pose(rig, bones(), p.matrices(), frame + i)
             frame += count
     pieces = fall(scene, rig, parts, frame)
     shown = [(ob, lambda f: f < frame) for _, ob in parts] + [(ob, lambda f: f >= frame) for ob in pieces]
@@ -649,77 +431,18 @@ EYE = V(0, -8, 1)   # where the camera is
 SOLE = .03          # how far below the ground the picture starts, for a foot that comes forward
 
 
-def light_and_camera(scene):
-    def lamp(name, power, size, at, colour):
-        data = bpy.data.lights.new(name, 'AREA')
-        data.energy, data.size, data.color = power, size, colour
-        ob = bpy.data.objects.new(name, data)
-        ob.location = at
-        ob.rotation_euler = (V(0, 0, 1.1) - at).to_track_quat('-Z', 'Y').to_euler()
-        scene.collection.objects.link(ob)
-    # From the upper left, like all of the game's art.
-    lamp("Key", 330, 1.0, V(-2.6, -3.2, 4.2), (1, .97, .9))
-    lamp("Fill", 40, 3.0, V(3.5, -4, 1.0), (.8, .88, 1))
-    lamp("Rim", 90, 1.0, V(2.4, 2.8, 3.2), (.85, .92, 1))
-    cam = bpy.data.cameras.new("Sprite camera")
-    ob = bpy.data.objects.new("Sprite camera", cam)
-    ob.location, ob.rotation_euler = EYE, (math.pi / 2, 0, 0)
-    cam.sensor_width = cam.sensor_height = 36
-    cam.lens = 36 * -EYE.y / SPAN
-    cam.shift_y = (SPAN / 2 - SOLE - EYE.z) / SPAN
-    scene.collection.objects.link(ob)
-    scene.camera = ob
-    world = bpy.data.worlds.get(SCENE) or bpy.data.worlds.new(SCENE)
-    world.use_nodes = True
-    back = next(n for n in world.node_tree.nodes if n.type == 'BACKGROUND')
-    back.inputs[0].default_value, back.inputs[1].default_value = (.55, .6, .7, 1), .22
-    scene.world = world
-    r = scene.render
-    r.resolution_x = r.resolution_y = FRAME
-    r.resolution_percentage = 100
-    r.film_transparent = True
-    r.fps = 10
-    r.image_settings.file_format, r.image_settings.color_mode = 'PNG', 'RGBA'
-    scene.view_settings.view_transform = 'Standard'
-    try:
-        r.engine = 'CYCLES'
-        scene.cycles.samples, scene.cycles.use_denoising = 96, False
-        scene.cycles.filter_width = 1.0
-        scene.cycles.seed = 1
-    except TypeError:
-        pass  # Cycles is an add-on, and may be off; Eevee does well enough.
-
-
 def build():
-    old = bpy.data.scenes.get(SCENE)
-    scene = bpy.data.scenes.new(SCENE)
-    if bpy.context.window:
-        bpy.context.window.scene = scene
-    if old:
-        for ob in list(old.collection.all_objects):
-            bpy.data.objects.remove(ob)
-        bpy.data.scenes.remove(old)
-        bpy.data.orphans_purge(do_recursive=True)
-    scene.name = SCENE
-    parts = build_parts(Builder(scene))
-    rig = build_rig(scene, parts)
+    scene = studio.new_scene("Skeleton warrior")
+    parts = build_parts(studio.Builder(scene, make_materials(), flat=("Steel",)))
+    rig = studio.build_rig(scene, "Skeleton rig", bones(), parts)
     animate(scene, rig, parts)
-    light_and_camera(scene)
+    studio.light_and_camera(scene, SPAN, FRAME, EYE, SOLE)
     scene.frame_set(1)
     return scene
 
 
-def option(name):
-    args = sys.argv[sys.argv.index("--") + 1:] if "--" in sys.argv else []
-    return os.path.abspath(args[args.index(name) + 1]) if name in args else None
-
+# Ramps for its colours, and what each costs; see sheet.py.
+RAMPS = {"Bone": 0, "Stone": 60, "Grey": 60, "Brown": 60, "Tan": 260}
 
 if __name__ == "__main__":
-    made = build()
-    if option("--blend"):
-        bpy.ops.wm.save_as_mainfile(filepath=option("--blend"))
-    if option("--sheet"):
-        sys.path.insert(0, HERE)
-        sys.dont_write_bytecode = True
-        import sheet
-        sheet.render(made, [n for _, n in MOTIONS], option("--sheet"))
+    studio.main(build, RAMPS)

@@ -1,8 +1,8 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
--- have the pre-rendered look of mid-90s sprite art. The skeleton warrior really
--- is rendered beforehand; see "Daggerhask.Sheet".
+-- have the pre-rendered look of mid-90s sprite art. The skeleton warrior
+-- and the rat really are rendered beforehand; see "Daggerhask.Sheet".
 module Daggerhask.Sprites
-  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, warriorSizes, Motion (..), motionFrames, warriorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
+  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
   ) where
 
 import qualified Data.Vector as V
@@ -37,7 +37,7 @@ data Sprite
   | SMob !Look !MobFrame
   | SCharged !MobFrame  -- ^ an ironbound with a spell in its runes
   | SAgape !MobFrame    -- ^ an ironbound with its visor open
-  | SWarrior !Motion !Int !Int  -- ^ a frame of one of the skeleton's motions, halved in size so many times
+  | SActor !Actor !Motion !Int !Int  -- ^ a frame of a motion, halved in size so many times
   | SIce !Sprite  -- ^ a creature frozen stiff
   deriving (Eq, Ord, Show)
 
@@ -51,16 +51,20 @@ allSprites =
   ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
   ++ [ SCharged f | f <- [FIdle .. FStrike] ] ++ [SAgape FIdle]
   ++ [ SIce (SMob l f) | l <- painted, f <- [FIdle, FWalkA, FWalkB] ]
-  ++ [ s | k <- [0 .. warriorSizes - 1], m <- [minBound .. maxBound], i <- [0 .. motionFrames m - 1], s <- SWarrior m i k : [ SIce (SWarrior m i k) | m == Walk ] ]
-  where painted = filter (/= LSkeleton) monsters
+  ++ [ s | k <- [0 .. actorSizes - 1], a <- [minBound .. maxBound], m <- [minBound .. maxBound], i <- [0 .. motionFrames m - 1], s <- SActor a m i k : [ SIce (SActor a m i k) | m == Walk ] ]
+  where painted = filter ((== Nothing) . actorOf) monsters
 
--- | How many sizes the skeleton comes in.
-warriorSizes :: Int
-warriorSizes = 3
+-- | Who plays a creature, if it has been rendered. The others are painted here.
+actorOf :: Look -> Maybe Actor
+actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; _ -> Nothing
 
--- | By motion, frame and size. Kept, as each size is made from the last.
-warriorImages :: V.Vector (V.Vector (V.Vector Texture))
-warriorImages = V.fromList [ V.fromList [ V.iterateN warriorSizes halved (warriorFrame m i) | i <- [0 .. motionFrames m - 1] ] | m <- [minBound .. maxBound] ]
+-- | How many sizes an actor's frames come in.
+actorSizes :: Int
+actorSizes = 3
+
+-- | By actor, motion, frame and size. Kept, as each size is made from the last.
+actorImages :: V.Vector (V.Vector (V.Vector (V.Vector Texture)))
+actorImages = V.fromList [ V.fromList [ V.fromList [ V.iterateN actorSizes halved (actorFrame a m i) | i <- [0 .. motionFrames m - 1] ] | m <- [minBound .. maxBound] ] | a <- [minBound .. maxBound] ]
 
 -- Painted back to front; coordinates are texels, y down.
 data Prim
@@ -192,9 +196,8 @@ sprite s = case s of
   SMail -> render 64 128 ([Cap Brown 4 32 124 2.4 32 60 2.4, Bar Brown 5 18 124 2.4 46 124 2.4, Cap Grey 5 20 48 6 14 66 5, Cap Grey 5 44 48 6 50 66 5, Cap Grey 6 32 50 12.5 32 80 12, Ell Grey 4 32 90 13.5 6]
     ++ [ Glow Grey (3 + 3 * hash 39 a b) (20.5 + 3 * fromIntegral a + (if odd b then 1.5 else 0)) (45 + 3.4 * fromIntegral b) 0.9 0.9 | b <- [0 .. 13 :: Int], a <- [0 .. 7 :: Int] ]
     ++ [Bar Brown 5 20 76 2 44 76 2, Ell Grey 8 32 24 9 11, Bar Grey 2 26 24 1.2 38 24 1.2, Bar Grey 9 32 14 1.4 32 34 1.4])
-  SWarrior m i k -> warriorImages V.! fromEnum m V.! i V.! k
+  SActor a m i k -> actorImages V.! fromEnum a V.! fromEnum m V.! i V.! k
   SMob l FCorpse -> corpse l
-  SMob LRat f -> render 64 64 (rat f)
   SMob LMimic f -> render 64 64 (mimic f)
   SMob LWolf f -> render 128 64 (wolf f)
   SMob LIronbound f -> render 64 128 (figure LIronbound f ++ runes 3)
@@ -217,19 +220,7 @@ leaves r b seed blobs = concat
     | i <- [0 .. 4], let k = seed * 10 + n ]
   | (n, (cx, cy, rx, ry)) <- zip [0 ..] blobs ]
 
-rat :: MobFrame -> [Prim]
-rat f =
-  [ Cap Skin 5 50 50 2 60 (44 + s) 1, leg 24 (-s), leg 44 s
-  , Cap Brown 5 26 46 9 44 47 11, leg 20 s, leg 40 (-s)
-  , Cap Brown 6 20 (44 - up) 7 12 (48 - up) 3.5
-  , Ell Skin 6 22 (36 - up) 3.5 4, Ell Skin 5 8.5 (48 - up) 1.6 1.4
-  , Glow Red 9 15 (43 - up) 1.6 1.6 ] ++ [ Bar Bone 13 12 (50 - up) 1.2 11 (55 - up) 0.8 | f == FStrike ]
-  where
-    s = case f of FWalkA -> 4; FWalkB -> -4; _ -> 0
-    up = case f of FWindup -> 5; FStrike -> -1; _ -> 0
-    leg x d = Cap Brown 3 x 54 3 (x + d) 62 1.8
-
--- | Side on, facing left like the rat, but head on to attack.
+-- | Side on, facing left, but head on to attack.
 wolf :: MobFrame -> [Prim]
 wolf f = case f of
   FWindup -> headOn 6 0
@@ -270,7 +261,6 @@ mimic f =
 -- | Upright figures: 64x128, feet at the bottom, facing the viewer.
 figure :: Look -> MobFrame -> [Prim]
 figure l f = case l of
-  LSkeleton -> []  -- shown as 'SWarrior' instead
   LGhoul -> legs Moss 4 5 3.6 ++ [Cap Brown 3 32 70 10 32 80 10]
     ++ [Cap Moss 6 32 42 11 32 66 9, Cap Brown 4 27 46 6 25 66 5, Ell Red 4 37 56 4 6] ++ arms Moss 6 4 3
     ++ [Cap Moss 6 32 30 4 32 26 4, Ell Moss 7 32 20 8 10, eye Fire 28 18, eye Fire 36 18, Ell Red 2 32 26 4 2.4]
@@ -305,7 +295,8 @@ figure l f = case l of
     ++ map (lowered 27) ([Cap (dress n) 6 32 42 10.5 32 66 9.5] ++ [ Cap (dress (n + 3)) 7 32 43 8.5 32 56 7 | odd n ] ++ headOf (hair n)
       ++ concat [ [Cap (hair n) 5 24 20 3 23 34 2.4, Cap (hair n) 5 40 20 3 41 34 2.4] | odd n ] ++ arms (dress n) 7 3.8 3
       ++ [Cap Brown 7 (hx - 4) (hy - 4) 3.6 (hx - 4) (hy + 2) 3.6, Ell Bone 11 (hx - 4) (hy - 7) 3.6 1.6])
-  LRat -> rat f
+  LRat -> []  -- shown as 'SActor', like the skeleton
+  LSkeleton -> []
   LMimic -> mimic f
   LWolf -> wolf f
   where
@@ -337,7 +328,6 @@ figure l f = case l of
     hair n = [Brown, Gold, Grey, Red] !! (n `div` 2 `mod` 4)
 
 corpse :: Look -> Texture
-corpse LRat = render 64 64 [Cap Brown 4 22 56 7 44 57 8, Cap Brown 5 16 57 5 10 59 3, Cap Skin 5 50 58 1.6 61 60 1, Ell Red 5 30 62 14 2]
 corpse LWolf = render 128 32 [ Ell Red 3 58 29 30 3, Cap Stone 4 86 25 5 112 28 2, Cap Stone 5 44 23 8 82 24 7, Cap Stone 4 46 27 3 34 30 1.6, Cap Stone 4 80 28 3 96 30 1.6
                               , Cap Stone 6 34 24 6 18 28 3, Cap Stone 5 36 19 2.6 40 13 0.8, Ell Grey 1 15.5 27.5 1.8 1.6 ]
 corpse LMimic = render 64 64 ([Ell Red 3 32 61 26 3, Cap Red 5 32 58 4 46 61 2.4] ++ [ Ell Gold (6 + 4 * hash 24 i 1) (7 + 50 * hash 25 i 1) (62 - 7 * hash 26 i 1) 4 2 | i <- [0 .. 26] ] ++ [ Bar Bone 11 x 58 1.6 (x + 2) 53 0.3 | x <- [18, 24, 37, 43] ])

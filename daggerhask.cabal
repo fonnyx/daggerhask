@@ -3,7 +3,7 @@ name:               daggerhask
 version:            0.1.0.0
 synopsis:           A Daggerfall-like first-person RPG with a software renderer
 build-type:         Simple
-extra-source-files: art/skeleton.tga
+extra-source-files: art/*.tga
 
 common shared
     default-language:   Haskell2010

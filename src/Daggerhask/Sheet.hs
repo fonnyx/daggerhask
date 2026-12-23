@@ -1,6 +1,6 @@
 {-# LANGUAGE TemplateHaskell #-}
 -- | Sprites rendered in Blender beforehand, by the scripts in @art@.
-module Daggerhask.Sheet (Motion (..), motionFrames, warriorFrame, warriorSpan) where
+module Daggerhask.Sheet (Actor (..), Motion (..), motionFrames, actorFrame, actorSpan) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Unsafe as B
@@ -11,8 +11,12 @@ import Daggerhask.Embed (embedFile)
 import Daggerhask.Palette
 import Daggerhask.Texture
 
--- | What the skeleton warrior can be doing. Each has a row of the sheet, in
--- the order that @art/skeleton.py@ gives them.
+-- | Creatures that have been rendered.
+data Actor = Warrior | Rat
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | What an actor can be doing. Each has a row of its sheet, in the order that
+-- @art/studio.py@ gives them.
 data Motion = Stand | Walk | Raise | Swing | Stagger | Fall
   deriving (Eq, Ord, Show, Enum, Bounded)
 
@@ -20,17 +24,21 @@ motionFrames :: Motion -> Int
 motionFrames m = case m of Stand -> 4; Walk -> 8; Raise -> 5; Swing -> 6; Stagger -> 5; Fall -> 8
 
 -- | Metres across and up a frame, with the feet at the bottom.
-warriorSpan :: Float
-warriorSpan = 2.5
+actorSpan :: Actor -> Float
+actorSpan a = case a of Warrior -> 2.5; Rat -> 1.25
 
--- | One frame of a motion, 256 texels square.
-warriorFrame :: Motion -> Int -> Texture
-warriorFrame m i = mkTexture 256 256 (\x y -> tPix sheet U.! ((fromEnum m * 256 + y) * tW sheet + i * 256 + x))
-  where sheet = warriorSheet
+-- | One frame of a motion. Sheets have room for eight in a row, all square.
+actorFrame :: Actor -> Motion -> Int -> Texture
+actorFrame a m i = mkTexture n n (\x y -> tPix sheet U.! ((fromEnum m * n + y) * tW sheet + i * n + x))
+  where
+    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet
+    n = tW sheet `div` 8
 
-warriorSheet :: Texture
+warriorSheet, ratSheet :: Texture
 warriorSheet = readTGA $(embedFile "art/skeleton.tga")
+ratSheet = readTGA $(embedFile "art/rat.tga")
 {-# NOINLINE warriorSheet #-}
+{-# NOINLINE ratSheet #-}
 
 -- | An image from a run-length coded TGA with a colour map of 256, stored from
 -- the top down. Colour 0 is see-through, and each other becomes whatever is

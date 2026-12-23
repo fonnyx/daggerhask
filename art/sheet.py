@@ -16,10 +16,6 @@ PALETTE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "src", 
 # How many times as big to render, for finer edges.
 OVER = 3
 
-# Ramps that the skeleton may use, and what each costs besides being unlike the
-# colour wanted; this keeps bone from being speckled with other ramps.
-RAMPS = {"Bone": 0, "Stone": 60, "Grey": 60, "Brown": 60, "Tan": 260}
-
 
 def palette():
     """The game's colours, worked out from its source as it does itself."""
@@ -45,8 +41,10 @@ def to_srgb(c):
     return np.where(c <= .0031308, c * 12.92, 1.055 * np.maximum(c, 1e-9) ** (1 / 2.4) - .055)
 
 
-def quantise(rgba, names, colours):
-    """Shrink a render, whose colours are sRGB, to palette indices."""
+def quantise(rgba, names, colours, ramps):
+    """Shrink a render, whose colours are sRGB, to palette indices. ramps has those
+    to use, and what each costs besides being unlike the colour wanted; this keeps
+    bone, say, from being speckled with other ramps."""
     h, w = (n // OVER for n in rgba.shape[:2])
     blocks = rgba.reshape(h, OVER, w, OVER, 4)
     cover = blocks[..., 3].mean((1, 3))
@@ -54,8 +52,8 @@ def quantise(rgba, names, colours):
     want = to_srgb(np.clip(light, 0, 1))
     # A little more contrast, as there are few pixels to tell shapes by.
     want = np.clip(want + .14 * (want - .5) * (1 - np.abs(2 * want - 1)) * 2, 0, 1) * 255
-    allowed = [names.index(r) * 16 + s for r in RAMPS for s in range(16) if names.index(r) * 16 + s > 0]
-    cost = np.array([RAMPS[names[i // 16]] for i in allowed])
+    allowed = [names.index(r) * 16 + s for r in ramps for s in range(16) if names.index(r) * 16 + s > 0]
+    cost = np.array([ramps[names[i // 16]] for i in allowed])
     far = ((want[:, :, None, :] - colours[allowed][None, None]) ** 2 * (3, 4, 2)).sum(-1) + cost
     return np.where(cover >= .42, np.array(allowed)[far.argmin(-1)], 0).astype(np.uint8)
 
@@ -100,7 +98,7 @@ def render_frame(scene, frame):
     return px
 
 
-def render(scene, counts, path):
+def render(scene, counts, path, ramps):
     """Render every frame, with each of the counts of frames on its own row."""
     names, colours = palette()
     size, was = scene.render.resolution_x, scene.render.resolution_percentage
@@ -110,7 +108,7 @@ def render(scene, counts, path):
     frame = scene.frame_start
     for row, count in enumerate(counts):
         for i in range(count):
-            image[row * size:(row + 1) * size, i * size:(i + 1) * size] = quantise(render_frame(scene, frame), names, colours)
+            image[row * size:(row + 1) * size, i * size:(i + 1) * size] = quantise(render_frame(scene, frame), names, colours, ramps)
             frame += 1
     scene.render.resolution_percentage, scene.render.filepath = was, path0
     scene.frame_set(now)

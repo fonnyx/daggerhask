@@ -4,7 +4,7 @@ The beginnings of a Daggerfall-like first-person RPG in Haskell. A software
 renderer draws textured, fogged polygons and billboard sprites into a 320x200,
 256-colour framebuffer, shown at 4:3. SDL2 only opens the window, reads input
 and plays the mixed audio. Textures, sprites, sounds and maps are generated in code, all but the
-skeleton warrior, which is [rendered in Blender](#the-skeleton-warrior); no Daggerfall assets are used.
+skeleton warrior and the giant rat, which are [rendered in Blender](#creatures-from-blender); no Daggerfall assets are used.
 
 ## Run
 
@@ -207,19 +207,21 @@ ones included, so a single one in ice will not hold up the rest. It will follow 
 stairs, too, until you are 26 m away. Two abreast fill a corridor, and no monster
 opens doors or pulls levers, though it will go round by another way if there is one.
 
-## The skeleton warrior
+## Creatures from Blender
 
-`art/skeleton.py` models, rigs and animates the skeleton in Blender, and `art/sheet.py`
-renders it to `art/skeleton.tga` in the game's palette, with a row for each motion. To
-change it, edit the script and run this, with `blender` as the path to Blender 5:
+`art/skeleton.py` and `art/rat.py` each model, rig and animate a creature in Blender, with
+the tools they share in `art/studio.py`. `art/sheet.py` renders it to a `.tga` beside the
+script in the game's palette, with a row for each motion. To change one, edit its script
+and run this, with `blender` as the path to Blender 5:
 
 ```bash
-blender --background --python-exit-code 1 --python art/skeleton.py -- --sheet art/skeleton.tga
+blender --background --python-exit-code 1 --python art/rat.py -- --sheet art/rat.tga
 ```
 
 That takes a minute or two. Add `--blend FILE` to save the scene as well, to look round it in Blender:
 each frame of the timeline is one sprite, and markers show where the motions start. If
-you change how many frames a motion has, change `motionFrames` in `Sheet` to match.
+you change how many frames a motion has, in `art/studio.py`, change `motionFrames` in
+`Sheet` to match, and render every creature again.
 
 ## Layout
 
