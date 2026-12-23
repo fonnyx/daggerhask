@@ -1,6 +1,7 @@
 -- | The surface: rolling hills, the village of Harrowmere, and the crypt.
 module Daggerhask.Overworld (buildWilds, Site (..), sites, siteAt) where
 
+import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as U
 
@@ -80,6 +81,7 @@ buildWilds = Level
   , lvCeil = \_ _ -> 1e6
   , lvSolid = solid
   , lvProps = plants ++ clutter
+  , lvObstacles = obstaclesNear
   , lvPortals = [ Portal x z (bUse b) (bName b) | b <- cryptHouses ++ buildings, let (x, z) = doorOf b ]
   , lvDoors = V.empty
   , lvSpawns = (LElder, 259, 252) : [ (LVillager i, 256 + 3 * sin (fromIntegral i * 2), 216 + fromIntegral i * 13) | i <- [0 .. 5] ]
@@ -254,3 +256,27 @@ clutter :: [Prop]
 clutter =
   [ Prop SBarrel x (groundAt x z) z 1.3 1.3 | (x, z) <- [(265.2, 231), (246.5, 233), (246.3, 245.2), (265.6, 281), (281.5, 263.7)] ]
   ++ [ Prop (STorch 0) x (groundAt x z) z 1 2 | (x, z) <- [(250, 250), (262, 262), (250, 262), (262, 250)] ++ [ (sx + o, sz - 2) | Site sx sz _ _ <- sites, o <- [-3.5, 3.5] ] ]
+
+-- | The solid part of a prop: the trunk of a tree, not its leaves. Radii and
+-- heights are shares of the sprite's size, measured from the art.
+obstacleOf :: Prop -> Maybe Obstacle
+obstacleOf (Prop s x y z w h) = case s of
+  SOak -> solid 0.08 0.5
+  SPine -> solid 0.08 0.5
+  SBirch -> solid 0.08 0.5
+  SBoulder -> solid 0.4 0.5
+  SBarrel -> solid 0.27 0.84
+  STorch _ -> solid 0.16 0.64
+  _ -> Nothing
+  where solid r t = Just (Obstacle x z (r * w) (y + t * h))
+
+-- | Obstacles are filed under every terrain cell within a metre of them.
+obstaclesNear :: Float -> Float -> [Obstacle]
+obstaclesNear x z = M.findWithDefault [] (ffloor (x / cellM), ffloor (z / cellM)) obstacleGrid
+
+obstacleGrid :: M.Map (Int, Int) [Obstacle]
+obstacleGrid = M.fromListWith (++)
+  [ ((cx, cz), [o])
+  | Just o <- map obstacleOf (plants ++ clutter)
+  , let reach = obRadius o + 1; cells' a = [ffloor ((a - reach) / cellM) .. ffloor ((a + reach) / cellM)]
+  , cx <- cells' (obX o), cz <- cells' (obZ o) ]

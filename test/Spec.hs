@@ -15,7 +15,7 @@ import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Sound
-import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
+import Daggerhask.Sprites (Look (..), Sprite (..), SwingDir (..), Weapon (..))
 import Daggerhask.World
 
 main :: IO ()
@@ -25,6 +25,11 @@ main = do
     , ("crypts: the lich is far from the entrance", null [ s | s <- [1 .. 60], bossDistance (plan s) < 15 ])
     , ("levels: starts, spawns and loot are in the open", null (concatMap (misplaced . buildWorld) [seed, 1, 2, 3]))
     , ("fuzz: random play never enters a wall or falls through", all fuzz [1 .. 8])
+    , ("obstacles: trees, rocks, barrels and torches stop walkers from every side", obstaclesBlock)
+    , ("obstacles: walkers slide around instead of sticking", obstaclesSlide)
+    , ("obstacles: someone inside one can walk out", obstaclesFree)
+    , ("obstacles: none crowds a doorway, spawn or loot", doorsClear)
+    , ("obstacles: bolts hit rocks but pass above them", obstaclesStopBolts)
     , ("combat: a swung sword kills a rat", swordKills)
     , ("combat: monsters can kill the player", monstersKill)
     , ("combat: a firebolt hurts what it hits", boltHurts)
@@ -88,6 +93,46 @@ fuzz n = go (1500 :: Int) (if even n then start else inCrypt world start)
     inputs k = let r i = hash n (k `div` 12) i in noInput
       { inForward = if r 1 < 0.8 then 1 else -1, inStrafe = r 2 * 2 - 1, inTurn = (r 3 - 0.5) * 0.2, inRun = r 4 < 0.5
       , inJump = r 5 < 0.2, inUse = hash n k 6 < 0.1, inCast = hash n k 7 < 0.05, inSwing = if r 8 < 0.3 then Just SwingLeft else Nothing }
+
+-- | Every obstacle on the surface with its prop, found through the level.
+obstacles :: [(Prop, Obstacle)]
+obstacles = [ (p, o) | p <- lvProps lv, o <- lvObstacles lv (pX p) (pZ p), obX o == pX p, obZ o == pZ p ]
+  where lv = wWilds world
+
+-- | The first few of each kind, among those on open and fairly level ground.
+samples :: [(Prop, Obstacle)]
+samples = concat [ take 5 [ q | q@(p, o) <- obstacles, pSprite p == s, open o ] | s <- [SOak, SPine, SBirch, SBoulder] ]
+  where
+    lv = wWilds world
+    open o = and [ not (lvSolid lv x z) && abs (lvFloor lv x z - lvFloor lv (obX o) (obZ o)) < 0.8 && length (lvObstacles lv x z) <= 1
+                 | i <- [-3 .. 3], j <- [-3 .. 3], let x = obX o + i, let z = obZ o + j ]
+
+-- | Stand at an offset from an obstacle, with nobody else about.
+beside :: Obstacle -> Float -> Float -> Float -> Game
+beside o dx dz yaw = start { gMobs = M.empty, gPlayer = (gPlayer start) { plX = x, plZ = z, plY = lvFloor (wWilds world) x z, plYaw = yaw } }
+  where x = obX o + dx; z = obZ o + dz
+
+obstaclesBlock, obstaclesSlide, obstaclesFree, doorsClear, obstaclesStopBolts :: Bool
+obstaclesBlock = and [ any ((== s) . pSprite . fst) obstacles | s <- [SOak, SPine, SBirch, SBoulder, SBarrel, STorch 0] ]
+    && length samples == 20
+    && null [ () | (p, _) <- obstacles, pSprite p == SBush ]
+    && and [ all (outside o) (walk 60 (beside o (-2.5 * sin a) (-2.5 * cos a) a)) | (_, o) <- samples, a <- map (* 0.7) [0 .. 8] ]
+    && and [ all (outside o) (walk 60 (beside o dx 0 (-pi / 2 * signum dx))) | (p, o) <- obstacles, pSprite p `elem` [SBarrel, STorch 0]
+           , dx <- [-1.5, 1.5], not (lvSolid (wWilds world) (obX o + dx) (obZ o)) ]
+  where outside o g = near (obX o, obZ o) g >= obRadius o + 0.34
+walk :: Int -> Game -> [Game]
+walk n = take n . iterate (act world noInput { inForward = 1 })
+-- Slightly off centre, a steady walk ends up on the far side.
+obstaclesSlide = and [ plZ (gPlayer (last (walk 120 (beside o 0.1 (-2) 0)))) > obZ o + obRadius o | (_, o) <- samples ]
+obstaclesFree = and [ near (obX o, obZ o) (last (walk 40 (beside o 0 0 a))) > obRadius o + 0.3 | (_, o) <- samples, a <- [0, 2, 4] ]
+doorsClear = null [ () | (x, z, r) <- [ (ptX q, ptZ q, 1.5) | q <- lvPortals lv ] ++ [ (x, z, 0.35) | (_, x, z) <- lvSpawns lv ] ++ [ (x, z, 0.35) | (_, x, z) <- lvLoot lv ]
+                       , (_, o) <- obstacles, (x - obX o) ^ (2 :: Int) + (z - obZ o) ^ (2 :: Int) < (r + obRadius o) ^ (2 :: Int) ]
+  where lv = wWilds world
+obstaclesStopBolts = and [ stopped o (atHeight (-0.4)) && not (stopped o (atHeight 0.4)) | (p, o) <- samples, pSprite p == SBoulder, let atHeight = (obTop o +) ]
+  where
+    -- Does a level bolt from three metres south vanish before it gets past?
+    stopped o y = null [ () | g <- take 12 (iterate (step world 0.04 noInput) (beside o 0 (-5) pi) { gShots = [Shot (obX o) y (obZ o - 3) 0 0 13 shotLife True] })
+                       , s <- gShots g, shZ s > obZ o + 1.5 ]
 
 immortal :: Game -> Game
 immortal g = g { gPlayer = (gPlayer g) { plHealth = plMaxHealth (gPlayer g) } }

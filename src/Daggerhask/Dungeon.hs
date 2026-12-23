@@ -107,6 +107,7 @@ buildCrypt (CryptSpec seed tier goal) = Level
   , lvFloor = \x z -> maybe 0 cFloor (at x z)
   , lvCeil = \x z -> maybe 3 cCeil (at x z)
   , lvSolid = \x z -> maybe True (const False) (at x z)
+  , lvObstacles = \_ _ -> []
   , lvProps = [ Prop (STorch 0) x (y - 0.5) z 0.5 1 | (x, y, z) <- torches ]
   , lvPortals = [Portal (mid gx) (fromIntegral gz * cellSize) LeaveCrypt "Way out"]
   , lvDoors = V.fromList doors

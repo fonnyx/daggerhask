@@ -1,6 +1,6 @@
 -- | Static level data shared by the overworld and the dungeon.
 module Daggerhask.World
-  ( Area (..), Level (..), Prop (..), Portal (..), Service (..), Door (..), Loot (..)
+  ( Area (..), Level (..), Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), Loot (..)
   , Vtx (..), Tri (..), Chunk (..), quad, mkChunks
   ) where
 
@@ -23,6 +23,9 @@ data Service = Tavern | Store | Temple | House | EnterCrypt !Int | LeaveCrypt
 -- | A static billboard standing at a position, with its world size.
 data Prop = Prop { pSprite :: !Sprite, pX, pY, pZ, pW, pH :: !Float }
 
+-- | An upright cylinder that bodies slide around: the solid part of a prop.
+data Obstacle = Obstacle { obX, obZ, obRadius, obTop :: !Float }
+
 data Portal = Portal { ptX, ptZ :: !Float, ptService :: !Service, ptName :: String }
 
 -- | A hinged door filling one corridor cell. 'dSpansX' doors run along x.
@@ -37,6 +40,7 @@ data Level = Level
   , lvCeil :: Float -> Float -> Float
   , lvSolid :: Float -> Float -> Bool   -- ^ inside a wall or building
   , lvProps :: [Prop]
+  , lvObstacles :: Float -> Float -> [Obstacle]  -- ^ those within a metre of a point, and perhaps others
   , lvPortals :: [Portal]
   , lvDoors :: V.Vector Door
   , lvSpawns :: [(Look, Float, Float)]

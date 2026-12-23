@@ -187,14 +187,34 @@ blockedAt world g x z = lvSolid lv x z || (gArea g == Crypt && V.any id (V.imap 
     across d = if dSpansX d then z - dZ d else x - dX d
     along d = if dSpansX d then x - dX d else z - dZ d
 
--- | Slide a body of some radius along walls; may climb at most 0.65 m.
+-- | Slide a body of some radius along walls and around obstacles; may climb
+-- at most 0.65 m.
 slide :: World -> Game -> Float -> Float -> (Float, Float) -> (Float, Float) -> (Float, Float)
-slide world g r y (x, z) (dx, dz) = (x', z')
+slide world g r y (x, z) (dx, dz)
+  | not (touching (x', z')) = (x', z')
+  | free px pz && not (touching (px, pz)) = (px, pz)
+  | touching (x, z) = (x', z')  -- already inside one, so let it walk out
+  | otherwise = (x, z)
   where
     lv = level world (gArea g)
     x' = if free (x + dx) z then x + dx else x
     z' = if free x' (z + dz) then z + dz else z
     free a b = and [ not (blockedAt world g p q) && lvFloor lv p q <= y + 0.65 | i <- [-r, 0, r], j <- [-r, 0, r], let p = a + i, let q = b + j ]
+    touching (a, b) = or [ apart o a b < obRadius o + r - 0.001 | o <- lvObstacles lv a b ]
+    apart o a b = sqrt ((a - obX o) ^ (2 :: Int) + (b - obZ o) ^ (2 :: Int))
+    -- Pushing straight out of a round obstacle carries the body around it.
+    (px, pz) = foldl push (x', z') (lvObstacles lv x' z')
+    push (a, b) o
+      | d >= reach = (a, b)
+      | d < 0.001 = (obX o + reach, b)
+      | otherwise = (obX o + (a - obX o) * reach / d, obZ o + (b - obZ o) * reach / d)
+      where d = apart o a b; reach = obRadius o + r
+
+-- | Would a bolt stop at this point, leaving creatures aside?
+stopsBolt :: World -> Game -> Float -> Float -> Float -> Bool
+stopsBolt world g x y z = blockedAt world g x z || y < lvFloor lv x z || y > lvCeil lv x z || or
+  [ y < obTop o && (x - obX o) ^ (2 :: Int) + (z - obZ o) ^ (2 :: Int) < obRadius o * obRadius o | o <- lvObstacles lv x z ]
+  where lv = level world (gArea g)
 
 sightline :: World -> Game -> (Float, Float) -> (Float, Float) -> Bool
 sightline world g (x0, z0) (x1, z1) = not (any blocked [1 .. n - 1])
@@ -598,15 +618,15 @@ magic world inp g = drink (cast g)
     ahead d r u = ( plX p + d * (sy * cp + r * cy - u * sy * sp), plY p + eyeHeight + d * (sp + u * cp)
                   , plZ p + d * (cy * cp - r * sy - u * cy * sp) )
     -- The hand is drawn at the lower left; stay on the near side of any wall.
-    reach = case [ d | d <- [0.8, 0.6, 0.4, 0.2], let (x, _, z) = ahead d (-0.29) (-0.17)
-                 , not (blockedAt world g x z), sightline world g (plX p, plZ p) (x, z) ] of
+    reach = case [ d | d <- [0.8, 0.6, 0.4, 0.2], let (x, y, z) = ahead d (-0.29) (-0.17)
+                 , not (stopsBolt world g x y z), sightline world g (plX p, plZ p) (x, z) ] of
       (d : _) -> d
       [] -> 0
     (hx, hy, hz) = ahead reach (-0.29) (-0.17)
     -- Aim at whatever is under the crosshair, so the bolt lands there.
     (ax, ay, az) = ahead (max (reach + 1) aimed) 0 0
     aimed = case [ d | i <- [1 .. 120 :: Int], let d = fromIntegral i * 0.25, let (x, y, z) = ahead d 0 0
-                 , blockedAt world g x z || y < lvFloor lv x z || y > lvCeil lv x z || not (null (struckAt lv g x y z)) ] of
+                 , stopsBolt world g x y z || not (null (struckAt lv g x y z)) ] of
       (d : _) -> d
       [] -> 30
     drink h | not (inDrink inp) = h
@@ -726,7 +746,7 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
   where
     lv = level world (gArea g0)
     go g s
-      | shLife s <= 0 || blockedAt world g x z || y < lvFloor lv x z || y > lvCeil lv x z = g
+      | shLife s <= 0 || stopsBolt world g x y z = g
       | shMine s, i : _ <- struckAt lv g x y z = damageMob i dmg g'
       | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = hurtPlayer ((6 + 8 * r) * menace g) g'
       | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }
