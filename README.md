@@ -85,7 +85,9 @@ story's crypt has two levels, as have jobs up to danger 3; jobs of danger 4 and 
 have three, and from danger 8 there are four. One or two stairs join each level to
 the next. Passages cross over and under each other, and some halls reach up
 through the level above, which looks down on them from bridges and ledges. You can
-jump down from those, but monsters will not.
+jump down from those, but monsters will not. A fall of more than about 3 m hurts,
+whatever you are wearing, though less so the better your athletics. A blink on the
+way down breaks it.
 
 The map shows one level at a time. Stairs on it are paler the higher they climb,
 and dark squares are a drop into a hall below. Once you have what you came for,
@@ -97,6 +99,14 @@ often have two. Nobody can lift one or blink past it, but you can see, shoot
 and be shot at through the bars. Somewhere on your side of it is a lever that
 raises it for good, and tells you which way it lies. On the map shut bars are blue,
 and a lever is pale blue until it is pulled.
+
+Some corridors have a plate in the floor that sets off a trap: spikes, if it is full of
+holes, or fire from a stone face on the wall at the end of the corridor. You cannot
+walk round a plate, but you can jump or blink over it. If you hear a click, run off the
+plate before the spikes come up, or step out of the way of the fire or block it. A trap
+is ready again after four seconds. Tougher crypts have more of them. Traps that you have
+set off are orange on the map, and so are all the others while True Sight is on.
+Monsters never set them off, but spikes hurt any that are over them.
 
 Many crypts also hide small vaults with gold and a potion, behind doors that look just
 like the wall. You never need to find one to finish a job. You feel a draught as you
@@ -129,7 +139,7 @@ when nothing is hunting you, and barely at all when something is.
 | Firebolt | 8 | Burns whatever it hits, harder with skill |
 | Frostbind | 12 | Does no harm, but freezes a creature for 3 to 5 seconds, longer with skill. It stops a blow or a gravecaller's rite. Maces do half as much again to anything frozen |
 | Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors, bars or deep water. It improves your skill only while something is hunting you |
-| True Sight | 15 | Marks every living creature within 30 m on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow, and lights up secret doors. It lasts until you cast it again, and keeps hold of its magicka until then |
+| True Sight | 15 | Marks every living creature within 30 m on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow, and shows secret doors and traps. It lasts until you cast it again, and keeps hold of its magicka until then |
 | Recall | 20 | Sets a mark where you stand. Cast it again to go back there from anywhere, at once, or to move the mark. You cannot go back with enemies about, and a mark in a crypt fades when you take another job |
 
 ## Blocking

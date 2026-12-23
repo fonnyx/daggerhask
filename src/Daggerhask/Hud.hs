@@ -6,6 +6,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Word (Word8)
 
+import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as U
 
 import Daggerhask.Atlas
@@ -284,6 +285,10 @@ automap world fr g up = do
     let li = ffloor (leX l / lvCell lv); lj = ffloor (leZ l / lvCell lv)
     when (S.member (li, lj, storey) (gSeen g) && on (leX l, leY l, leZ l)) $
       fillRect fr (161 + (li - cx) * px) (104 - (lj - cz) * px) (px - 2) (px - 2) (if doorOpenness g (leDoor l) > 0.5 then col Brown 5 else col Sky 14)
+  when (gArea g == Crypt) $ forM_ (zip [0 ..] (V.toList (lvTraps lv))) $ \(i, t) -> do
+    let ti = ffloor (tpX t / lvCell lv); tj = ffloor (tpZ t / lvCell lv)
+    when (trapKnown g i && S.member (ti, tj, storey) (gSeen g) && on (tpX t, tpY t, tpZ t)) $
+      fillRect fr (161 + (ti - cx) * px) (104 - (tj - cz) * px) (px - 2) (px - 2) (col Fire 9)
   when (up == 0) $ forM_ (objective world g) $ \(x, z) -> mark x z (col Fire 11)
   -- Creatures that True Sight shows, wherever they are on this storey.
   forM_ [ (hostile (mbLook m), i, j) | m <- M.findWithDefault [] (gArea g) (gMobs g), revealed g m, on (mbX m, mbY m, mbZ m)

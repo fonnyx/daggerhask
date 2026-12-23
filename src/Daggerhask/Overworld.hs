@@ -114,6 +114,7 @@ buildWilds = Level
   , lvPortalsNear = \x z -> map portalOf (buildingsNear x z) ++ M.findWithDefault [] (tileOf x, tileOf z) postGrid
   , lvDoors = V.empty
   , lvLevers = []
+  , lvTraps = V.empty
   , lvHidden = const Nothing
   , lvSpawns = [ (l, stand x z) | (l, x, z) <- folkOf home ]
   , lvLoot = [(LootGold 15, stand 296 262), (LootPotion, stand 250 371)]

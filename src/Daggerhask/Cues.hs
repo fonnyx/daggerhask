@@ -34,7 +34,7 @@ cuesBetween :: World -> Game -> Game -> [Cue]
 cuesBetween world old new
   | recalled = [Cue CastRecall 0.6 0 1]
   | gArea old /= gArea new = [if Indoors `elem` [gArea old, gArea new] then Cue DoorCreak 0.7 0 1 else Cue Gate 0.8 0 1]
-  | otherwise = concat [body, menus, purse, doors, levers, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
+  | otherwise = concat [body, menus, purse, doors, levers, traps, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
   where
     recalled = gCast new == Just 0 && plSpell q == Recall && gMark new == gMark old
     p = gPlayer old; q = gPlayer new
@@ -61,7 +61,7 @@ cuesBetween world old new
       _ -> StepStone
     ran = plFatigue q < plFatigue p
     body = when' (ffloor (plBob p / pi) /= ffloor (plBob q / pi)) (here footstep (if ran then 0.42 else 0.28))
-      ++ when' (plVelY p < -3 && plVelY q == 0) (here footstep 0.6)
+      ++ when' (plVelY p < -3 && plVelY q == 0) (if plVelY p < -8 && plHealth q < plHealth p then here Landing 0.9 else here footstep 0.6)
       ++ when' (gSwing new /= Nothing && gSwing old == Nothing) (here Swing 0.5)
       ++ when' (jolted > gdJolt (gGuard old)) (if jolted > 1 then here Parry 0.8 else here Clang 0.7)
       ++ when' (plHealth q < plHealth p && gScreen new /= Slain) (here Grunt 0.6)
@@ -91,6 +91,11 @@ cuesBetween world old new
       , (s, loud) <- [ case dMake d of Hinged -> (DoorCreak, 0.7); Portcullis -> (BarsRise, 2); Secret _ _ -> (StoneGrind, 0.8) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
 
     levers = concat [ at (leX l, leY l + 1.2, leZ l) LeverClunk 0.7 1 | l <- lvLevers lv, M.member (leDoor l) (gDoors new), M.notMember (leDoor l) (gDoors old) ]
+
+    traps = concat
+      [ at (tpX t, tpY t + 0.3, tpZ t) s loud (vary i)
+      | (i, now) <- M.toList (gTraps new), Just t <- [lvTraps lv V.!? i], let was = M.findWithDefault rearm i (gTraps old)
+      , (s, loud) <- [ (TrapClick, 0.8) | now < was ] ++ [ (SpikesRise, 0.9) | Spikes <- [tpMake t], was < 0.4, now >= 0.4 ] ]
 
     -- A pack announces itself from far off.
     pack = take 1 [ c | m <- drop (length (mobs old)) (mobs new), mbLook m == LWolf, c <- at (headAt (mobAt m)) WolfHowl 14 (vary 3) ]

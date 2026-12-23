@@ -72,6 +72,7 @@ buildIndoors = Level
   , lvPortalsNear = here [] rmPortals
   , lvDoors = V.empty
   , lvLevers = []
+  , lvTraps = V.empty
   , lvHidden = const Nothing
   , lvSpawns = []  -- people come and go: see 'rmFolk'
   , lvLoot = []

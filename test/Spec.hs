@@ -55,6 +55,13 @@ tests =
     , ("portcullis: stops walkers and blinks, not sight or bolts, and opens only to its lever", barsHold)
     , ("portcullis: a mark set beside one does not open it", barsStayShut)
     , ("secret doors: look like wall, on the map too, until found by their draught", secretsKept)
+    , ("traps: lie in plain corridors with a way over them, more in tougher crypts", trapsPlaced)
+    , ("traps: spikes catch who walks on, not who runs or jumps, and get ready again", spikesWork)
+    , ("traps: a face spits fire that can be dodged or blocked", facesWork)
+    , ("traps: monsters set none off, but are hurt by spikes", trapsAndMonsters)
+    , ("traps: are on the map once set off, or with True Sight", trapsMapped)
+    , ("falls: hurt from a storey up, less the better the athlete, whatever is worn", fallsHurt)
+    , ("falls: a blink breaks one", blinkCatches)
     , ("crypts: more dangerous ones have more storeys", map (lvStoreys . buildCrypt . (\t -> CryptSpec 5 t Fetch)) [0, 3, 4, 7, 8, 10] == [2, 2, 3, 3, 4, 4])
     , ("crypts: the deepest can be cleared and left again", deepestCleared)
     , ("crypts: the compass leads out from anywhere", compassLeadsOut)
@@ -812,7 +819,7 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip ma
     eyes = "plSight = False, "
     mark = "gMark = Nothing, "
     noSpell = strip spell (strip eyes (strip flash (strip mark (show start))))
-    noTown = strip "gTown = 0, " (strip ("gLayout = " ++ show cryptLayout ++ ", ") noSpell)
+    noTown = strip "gTraps = fromList [], " (strip "gTown = 0, " (strip ("gLayout = " ++ show cryptLayout ++ ", ") noSpell))
     noPack = strip "plPack = [IronSword], " noTown
     noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
     noGear = strip "plWeapon = IronSword, plArmour = Clothes, " noJobs
@@ -945,6 +952,82 @@ secretsKept = length secretDoors > 5 && and
     edge w d o g0 = case [ g | k <- [0 .. 40], let g = facingDoor (4.2 - 0.005 * fromIntegral (k :: Int)) d o g0, hints (step w 0.05 noInput { inForward = 1 } g) == 1 ] of
       g : _ -> g
       [] -> facingDoor 4.2 d o g0
+
+trapsPlaced, spikesWork, facesWork, trapsAndMonsters, trapsMapped, fallsHurt, blinkCatches :: Bool
+trapsPlaced = and
+  [ and [ maybe False (\c -> cRoom c < 0 && cStairs c == Nothing && cFloor c == tpY t) (M.lookup n cs) && M.findWithDefault 0 n dist >= 6 && length (nextTo cs n) == 2
+          && M.findWithDefault 1 (nodeAt cs (tpX t, tpY t, tpZ t)) (M.fromListWith (+) [ (nodeAt cs (tpX u, tpY u, tpZ u), 1 :: Int) | u <- ts ]) == 1
+          && and [ abs (dX d - tpX t) + abs (dZ d - tpZ t) > 2.6 || abs (dY d - tpY t) > 2 | d <- V.toList (lvDoors lv) ]
+          -- The fire has a clear way, all the way from the wall.
+          && case tpMake t of
+               Spikes -> True
+               Spitter x y z _ -> and [ not (lvSolid lv (x + (tpX t - x) * k) (y + (tpY t + 1.2 - y) * k) (z + (tpZ t - z) * k)) | i <- [0 .. 40 :: Int], let k = fromIntegral i / 40 ]
+                                    && lvSolid lv (x + 0.06 * (x - tpX t)) y (z + 0.06 * (z - tpZ t))
+        | t <- ts, let n = nodeAt cs (tpX t, tpY t, tpZ t) ]
+    && length ts <= 2 + tier `div` 2
+  | (tier, cs, dist, lv, ts) <- crypts ]
+    && length [ () | (tier, _, _, _, ts) <- crypts, length ts == 2 + tier `div` 2 ] * 10 > 7 * length crypts
+  where
+    crypts = [ (tier, cs, reachable cs (plStart p), lv, V.toList (lvTraps lv)) | s <- [1 .. 15], tier <- [0, 5, 9], let c = CryptSpec s tier Fetch, let p = cryptPlan c, let cs = plCells p, let lv = buildCrypt c ]
+
+-- | Crypts with nobody in them, and the traps in them with the way through.
+traps :: [(World, Game, Int, Trap, (Float, Float))]
+traps =
+  [ (w, (inCrypt w g0) { gMobs = M.empty, gItems = M.empty, gDoors = M.empty }, i, t, if lvSolid (wCrypt w) (tpX t + cellSize) (tpY t + 1) (tpZ t) then (0, 1) else (1, 0))
+  | n <- [0 .. 9], let g0 = afterStory { gJobsOffered = n, gJob = Just (jobOnOffer afterStory { gJobsOffered = n }) }, let w = worldFor world g0
+  , (i, t) <- zip [0 ..] (V.toList (lvTraps (wCrypt w))) ]
+
+-- | The player some way before a trap, facing over it.
+beforeTrap :: Float -> Trap -> (Float, Float) -> Game -> Game
+beforeTrap far t (ox, oz) g = g { gPlayer = (gPlayer g) { plX = tpX t - far * ox, plY = tpY t, plZ = tpZ t - far * oz, plYaw = atan2 ox oz, plPitch = 0 } }
+
+vigour :: Game -> Float
+vigour = plHealth . gPlayer
+
+spikesWork = length cases > 4 && and
+  [ vigour (walks w 30 ahead near') < vigour g && set (walks w 30 ahead near')
+    && vigour (walks w 14 ahead { inRun = True } near') == vigour g && set (walks w 14 ahead { inRun = True } near')
+    && not (set (walks w 14 ahead { inRun = True } (step w 0.05 ahead { inRun = True, inJump = True } near'))) && vigour still < vigour g
+    -- Whoever stays there is not caught again until they have been off it.
+    && vigour (walks w 200 noInput still) == vigour still && M.lookup i (gTraps (walks w 90 noInput still { gPlayer = gPlayer near' })) == Just rearm
+    && readSave (show still) == Just still
+  | (w, g, i, t, o) <- cases, let near' = beforeTrap 1.2 t o g, let set h = M.member i (gTraps h), let still = walks w 14 noInput (beforeTrap 0 t o g) ]
+  where
+    cases = [ c | c@(_, _, _, t, _) <- traps, tpMake t == Spikes ]
+    ahead = noInput { inForward = 1 }
+
+facesWork = length cases > 4 && and
+  [ vigour (walks w 60 noInput on) < vigour g && vigour (walks w 60 noInput { inForward = 0, inGuard = True } guarded) > vigour (walks w 60 noInput on)
+    && vigour (walks w 12 noInput { inForward = -1, inRun = True } on) == vigour g && not (null (gShots (walks w 8 noInput on)))
+  | (w, g, _, t, (fx, fz)) <- [ (w, g, i, t, (fx, fz)) | (w, g, i, t, _) <- cases, Spitter fx _ fz _ <- [tpMake t] ]
+  , let on = (beforeTrap 0 t (0, 1) g) { gGuard = gGuard g }
+  , let guarded = on { gPlayer = (gPlayer on) { plYaw = atan2 (fx - tpX t) (fz - tpZ t) } } ]
+  where cases = [ c | c@(_, _, _, t, _) <- traps, tpMake t /= Spikes ]
+
+trapsAndMonsters = and
+  [ M.null (gTraps (walks w 60 noInput g')) && (tpMake t /= Spikes || any ((< 500) . mbHealth) (cryptMobs (walks w 12 noInput g' { gTraps = M.fromList [(i, 0)] })))
+  | (w, g, i, t, o) <- traps, let far = beforeTrap 2.4 t o g
+  , let g' = far { gMobs = M.fromList [(Crypt, [(mobOn (wCrypt w) LGhoul (tpX t) (tpZ t) 500 0 (Striking 999)) { mbY = tpY t }])] } ]
+
+trapsMapped = and [ not (trapKnown g i) && trapKnown (walks w 5 noInput (beforeTrap 0 t o g)) i && trapKnown (walks w 200 noInput (walks w 5 noInput (beforeTrap 0 t o g)) { gPlayer = gPlayer g }) i
+                    && trapKnown g { gPlayer = (gPlayer g) { plSight = True } } i | (w, g, i, t, o) <- take 6 traps ]
+
+-- | Health lost by dropping from some height in a hall, in steps of some length.
+dropped :: Float -> (Player -> Player) -> Float -> Float
+dropped dt f h = plHealth (gPlayer g) - vigour (iterate (step upstairs dt noInput) g !! ceiling (2 / dt))
+  where g0 = standAt (10, 2, 0) start
+        g = g0 { gPlayer = f ((gPlayer g0) { plY = plY (gPlayer g0) + h }) }
+
+fallsHurt = dropped 0.02 id 1 == 0 && dropped 0.02 id 2.5 == 0 && dropped 0.02 id 4.5 > 4 && dropped 0.02 id 4.5 < 15 && dropped 0.02 id 6 > dropped 0.02 id 4.5 + 5
+  && abs (dropped 0.01 id 5 - dropped 0.05 id 5) < 1.5
+  && dropped 0.02 (\p -> p { plAthletics = 90 }) 4.5 < dropped 0.02 id 4.5 - 4
+  && dropped 0.02 (\p -> p { plArmour = Plate }) 4.5 == dropped 0.02 id 4.5
+
+blinkCatches = gBlink caught > 0 && vigour (walks upstairs 30 noInput caught) == vigour falling
+  where
+    g0 = standAt (10, 2, 0) start
+    falling = iterate (step upstairs 0.02 noInput) g0 { gPlayer = (gPlayer g0) { plY = plY (gPlayer g0) + 6 } } !! 48
+    caught = step upstairs 0.02 noInput { inBlink = True } falling
 
 storeysKeepApart = and [ found 0 && not (found h) && hit 0 && not (hit h) && burnt 0 && not (burnt h) && met 0 && not (met h) | h <- [-4.5, 4.5] ]
     && and [ shut 0 && shut 2 && shut (-0.5) | d <- take 3 (foldr (:) [] (lvDoors (wCrypt world))), let shut h = blockedAt world (inCrypt world start) (dX d) (dY d + h) (dZ d) ]
@@ -1334,7 +1417,8 @@ finished :: Game -> Bool
 finished g = maybe (gQuest g == Recovered) ((== Fulfilled) . jbState) (gJob g)
 
 -- | Descend the walking-distance field to a cell of a crypt, opening doors on
--- the way and cutting down anything that gets close. Any levers come first.
+-- the way and cutting down anything that gets close and jumping over traps. Any
+-- levers come first.
 follow :: World -> Plan -> Node -> (Game -> Bool) -> Game -> Game
 follow w pl goal done = go (12000 :: Int)
   where
@@ -1352,6 +1436,7 @@ follow w pl goal done = go (12000 :: Int)
       | c == goal, null levers = let (x, z) = centre goal in toward (if goal == plBoss pl && (near (x, z) g < 0.3 || finished g) then (x + 0.9, z + 0.9) else (x, z)) g
       | shut = noInput { inTurn = bearing (centre next) g, inUse = not opening }
       | c == target, (l, _) : _ <- levers = noInput { inTurn = bearing (leX l, leZ l) g, inUse = True }
+      | plate : _ <- [ t | t <- V.toList (lvTraps (wCrypt w)), distance (tpX t, tpY t, tpZ t) g < 1.5, cos (bearing (tpX t, tpZ t) g) > 0.5 ] = (toward (tpX plate, tpZ plate) g) { inRun = True, inJump = True }
       | otherwise = toward (centre next) g
       where
         c = nodeAt cells (playerAt (gPlayer g))
@@ -1621,8 +1706,8 @@ deliveriesPay = not (null carrying') && and
   where
     dist (a, b) (c, d) = abs (a - c) + abs (b - d)
     carrying' = [ (i, j, g) | n <- [0 .. 7], let offer = afterStory { gJobsOffered = n }, Deliver i <- [jbGoal (jobOnOffer offer)], let g = visiting home (choose "Take the job" . choose "Ask about work") offer, Just j <- [gJob g] ]
--- All but the one with holes in it, which has none.
-copiesMatch = all ok solidOnes && length solidOnes == length textures - 1
+-- All but the two with holes in them, which have none.
+copiesMatch = all ok solidOnes && length solidOnes == length textures - 2
   where
     solidOnes = filter (U.notElem 0 . tPix) (V.toList textures)
     ok t = and [ copy t 0 0 x y == tPix t U.! (y * 64 + x) | y <- [0 .. 63], x <- [0 .. 63] ]

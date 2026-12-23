@@ -27,6 +27,7 @@ data MobFrame = FIdle | FWalkA | FWalkB | FWindup | FStrike | FCorpse
 data Sprite
   = SOak | SPine | SBirch | SBush | SBoulder | SBarrel
   | SReeds | SDeadTree | SHeather | SSign | SLever !Bool  -- ^ whether it is down
+  | SFace !Bool  -- ^ a stone face that spits fire, and whether it just has
   | STorch !Int | SFire !Int | SFrost !Int | SGold | SPotion | SRelic
   | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1, and True Sight shows frame 2
   | SStool | STankard | SCandle !Int | SCandles !Int | SLamp !Int | SHearth !Int | SMail  -- ^ furnishings
@@ -41,7 +42,7 @@ allSprites :: [Sprite]
 allSprites =
   [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SReeds, SDeadTree, SHeather, SSign, SGold, SPotion, SRelic, SStool, STankard, SMail]
   ++ [ f i | f <- [STorch, SFire, SFrost, SLure, SCandle, SCandles, SLamp, SHearth], i <- [0, 1] ]
-  ++ [SLure 2, SLever False, SLever True]
+  ++ [SLure 2, SLever False, SLever True, SFace False, SFace True]
   ++ [ SMob l f | l <- monsters ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
   ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
   ++ [ SCharged f | f <- [FIdle .. FStrike] ] ++ [SAgape FIdle]
@@ -137,6 +138,10 @@ sprite s = case s of
   SLever down -> render 32 64
     [ Bar Grey 4 16 20 8 16 44 8, Bar Grey 2 16 24 2.4 16 40 2.4
     , Cap Grey 9 16 32 2.6 (if down then 17 else 15) (if down then 52 else 12) 2, Ell Red 9 (if down then 17 else 15) (if down then 53 else 11) 4 4 ]
+  SFace lit -> render 64 64
+    ([ Ell Stone 5 32 32 27 30, Ell Stone 8 32 30 23 26, Cap Stone 6 32 24 3 32 36 5, Cap Stone 9 14 20 3 27 23 3, Cap Stone 9 50 20 3 37 23 3
+     , Ell Stone 1 22 27 5 3.4, Ell Stone 1 42 27 5 3.4, Ell Stone 3 32 47 13 9, Ell Stone 0.6 32 47 11 7 ]
+     ++ (if lit then [Glow Fire 6 32 47 11 7, Glow Fire 11 32 48 6 4, Glow Fire 9 22 27 2.4 2, Glow Fire 9 42 27 2.4 2] else [Glow Fire 3 32 49 5 2.4]))
   STorch f -> render 32 64
     [ Bar Grey 4 16 60 3 16 34 5, Cap Brown 5 16 36 4 16 28 5
     , Glow Fire 4 (15 + j f) 20 8 13, Glow Fire 8 (16 - j f) 23 5 8, Glow Fire 11 16 25 3 4 ]

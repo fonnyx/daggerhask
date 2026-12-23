@@ -7,7 +7,7 @@ module Daggerhask.Game
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, readSave, step, castTime, castCooldown, shotLife
-  , doorOpenness, known, charted, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
+  , doorOpenness, known, charted, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
 
 import Data.Char (toLower, toUpper)
@@ -128,6 +128,7 @@ data Game = Game
   , gMobs :: M.Map Area [Mob]
   , gItems :: M.Map Area [Item]
   , gDoors :: M.Map Int DoorState
+  , gTraps :: M.Map Int Float          -- ^ seconds since each trap was set off, up to 'rearm'
   , gShots :: [Shot]
   , gSwing :: Maybe (SwingDir, Float)  -- ^ direction and seconds elapsed
   , gGuard :: !Guard
@@ -206,7 +207,7 @@ newGame world seed = Game
                      , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plSight = False, plBlade = 32, plAthletics = 25, plDestruction = 28 }
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
-  , gDoors = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
+  , gDoors = M.empty, gTraps = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
   , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gLayout = cryptLayout, gRolls = 0
   }
@@ -248,7 +249,7 @@ relaid g
     atGate p = p { plX = x, plY = y, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0 }
     g' = g { gMobs = M.insert Crypt (fallen (mobsIn spec crypt)) (gMobs g)
            , gItems = M.insert Crypt [ i | i <- itemsIn crypt, not (met && itLoot i == LootRelic) ] (gItems g)
-           , gDoors = M.empty, gSeen = S.empty, gLayout = cryptLayout
+           , gDoors = M.empty, gTraps = M.empty, gSeen = S.empty, gLayout = cryptLayout
            , gMark = if fmap mkArea (gMark g) == Just Crypt then Nothing else gMark g }
 
 -- | Parse a saved game, filling in fields that older versions did not have.
@@ -267,6 +268,7 @@ readSave s0 = relaid . (if flat then grounded else id) <$> readMaybe (foldl upgr
   , ("mbPath = ", "[], ", "mbState = ")
   , ("mbY = ", "0.0, ", "mbZ = ")
   , ("itY = ", "0.0, ", "itZ = ")
+  , ("gTraps = ", "fromList [], ", "gShots = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
   , ("gLayout = ", "0, ", "gRolls = ")
@@ -614,7 +616,7 @@ step world dt inp g = case gScreen g of
     | otherwise -> live g
   where
     live = checkDeath . checkQuarry . pickUp . explore world . gather . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
-         . magic world inp . blink world inp . useThing world inp . moveDoors dt . (\h -> draught world h (movePlayer world dt inp h)) . tick world dt
+         . magic world inp . blink world inp . useThing world inp . moveDoors dt . (\h -> springTraps world dt h (draught world h (movePlayer world dt inp h))) . tick world dt
 
 tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
@@ -650,7 +652,7 @@ footing world g y x z
   where lv = level world (gArea g)
 
 movePlayer :: World -> Float -> Input -> Game -> Game
-movePlayer world dt inp g = (if running then practise plAthletics (\v q -> q { plAthletics = v }) (dt * 0.05) else id) g { gPlayer = p' }
+movePlayer world dt inp g = landed ((if running then practise plAthletics (\v q -> q { plAthletics = v }) (dt * 0.05) else id) g { gPlayer = p' })
   where
     p = gPlayer g
     yaw = wrap (plYaw p + inTurn inp)
@@ -670,6 +672,11 @@ movePlayer world dt inp g = (if running then practise plAthletics (\v q -> q { p
     (y, vel')
       | airborne = let v = vel - 12 * dt; q = plY p + v * dt in if q <= ground then (ground, 0) else (q, v)
       | otherwise = (plY p + (ground - plY p) * min 1 (dt * 14), 0)
+    -- How far they fell, going by their speed, and how much of that they can
+    -- take. A blow to the feet, so armour is no help.
+    landed | plVelY p < 0 && vel' == 0, hurt > 0 = say "You land hard." . harm hurt
+           | otherwise = id
+    hurt = 6 * (plVelY p * plVelY p / 24 + max 0 gap - 2.5 - 0.02 * plAthletics p)
     fatigue = plFatigue p + dt * (if running then -2.5 else if moving then 1 else 4) - (if jumping then 4 else 0)
     p' = p { plX = x, plZ = z, plY = y, plVelY = vel', plYaw = yaw
            , plPitch = max (-1.2) (min 1.2 (plPitch p + inLook inp))
@@ -687,6 +694,51 @@ draught world before after
       Secret into _ | not (known g i d), let o = -0.5 * fromIntegral into, let at = if dSpansX d then (dX d, dY d, dZ d + o) else (dX d + o, dY d, dZ d) ->
         distTo (gPlayer g) at < 3.5 && sightline world g (headAt (playerAt (gPlayer g))) (headAt at)
       _ -> False
+
+-- | Set off the traps that the player treads on, and see to those that were set
+-- off before. A step onto a plate gives a moment to get clear of it. A trap is
+-- ready again some time after, once nobody is standing on it. Monsters know
+-- where to put their feet, but spikes make no exception for them.
+springTraps :: World -> Float -> Game -> Game -> Game
+springTraps world dt before after
+  | gArea after /= Crypt = after
+  | otherwise = V.ifoldl' go after (lvTraps (wCrypt world))
+  where
+    go g i t = case M.lookup i (gTraps g) of
+      Just s | s < rearm ->
+        let s' = s + dt; due at = s < at && s' >= at
+        in (case tpMake t of
+              Spikes | due 0.4 -> foldr (stabMob t) (if over t g then stab g else g) [0 .. length (mobsHere g) - 1]
+                     | s >= 0.4 && s < 1.5 && over t g && not (over t before) -> stab g
+              Spitter x y z _ | due 0.3 -> spit t (x, y, z) g
+              _ -> g)
+           `then'` M.insert i (if s' >= rearm && treading t g then rearm - 0.01 else min rearm s')
+      _ | treading t g -> say "Something clicks underfoot." g `then'` M.insert i 0
+        | otherwise -> g
+    then' g f = g { gTraps = f (gTraps g) }
+    on r h t (x, y, z) = abs (x - tpX t) < r && abs (z - tpZ t) < r && y > tpY t - 0.5 && y < tpY t + h
+    treading t = on 0.65 0.12 t . playerAt . gPlayer
+    over t = on 0.85 0.5 t . playerAt . gPlayer
+    stab g = let (n, g') = roll g in say "Spikes shoot up from the floor!" (hurtPlayer ((8 + 8 * n) * menace g) g')
+    stabMob t i g = case drop i (mobsHere g) of
+      m : _ | hostile (mbLook m), mbState m /= Dead, on 0.85 0.5 t (mobAt m) -> damageMob i (12 * menace g) g
+      _ -> g
+    -- At chest height over the plate, wherever the player has got to.
+    spit t (x, y, z) g = let (dx, dy, dz) = (tpX t - x, tpY t + 1.2 - y, tpZ t - z); k = 9 / sqrt (dx * dx + dy * dy + dz * dz)
+                         in g { gShots = Shot x y z (dx * k) (dy * k) (dz * k) shotLife Firebolt False : gShots g }
+
+-- | Seconds after which a trap is ready again.
+rearm :: Float
+rearm = 4
+
+-- | How far out some spikes are, from 0 to 1, so many seconds after the click.
+spikesOut :: Float -> Float
+spikesOut s | s < 0.4 = max 0 ((s - 0.35) * 20)
+            | otherwise = max 0 (min 1 ((2.2 - s) / 0.7))
+
+-- | Does the player know of this trap, from setting it off or with True Sight?
+trapKnown :: Game -> Int -> Bool
+trapKnown g i = M.member i (gTraps g) || plSight (gPlayer g)
 
 moveDoors :: Float -> Game -> Game
 moveDoors dt g = g { gDoors = M.map go (gDoors g) }
@@ -1039,7 +1091,7 @@ takeJob g = (if lost then say "You feel your mark fade away." else id) $ say ("Y
     { gMobs = M.insert Crypt (mobsIn spec crypt) (gMobs g), gItems = M.insert Crypt (itemsIn crypt) (gItems g) }
   where
     lost = fmap mkArea (gMark g) == Just Crypt
-    g' = passOver g { gJob = Just (jobOnOffer g), gDoors = M.empty, gSeen = S.empty, gMark = if lost then Nothing else gMark g }
+    g' = passOver g { gJob = Just (jobOnOffer g), gDoors = M.empty, gTraps = M.empty, gSeen = S.empty, gMark = if lost then Nothing else gMark g }
     target = case jbGoal (jobOnOffer g) of Deliver i -> tnName (townAt i); _ -> lowerThe (cryptName g')
     spec = cryptSpec g'
     crypt = buildCrypt spec
@@ -1167,7 +1219,7 @@ blinkTo world inp g = iterate stride (plX p, plY p, plZ p) !! strides
           ground = footing world g y x' z'
       in (x', if y - ground < 0.7 then ground else y, z')
 
--- | Jump out of harm's way. Holding the key blinks again whenever that is
+-- | Jump out of harm's way. It breaks a fall, too. Holding the key blinks again whenever that is
 -- possible, but only pressing it says why it is not.
 blink :: World -> Input -> Game -> Game
 blink world inp g
@@ -1175,7 +1227,7 @@ blink world inp g
   | plMagicka p < blinkCost = refuse "You do not have enough magicka."
   | distTo p (x, y, z) < 1 = refuse "There is no room to blink."
   | otherwise = learn
-      g { gBlink = blinkCooldown, gPlayer = p { plX = x, plY = y, plZ = z, plMagicka = plMagicka p - blinkCost } }
+      g { gBlink = blinkCooldown, gPlayer = p { plX = x, plY = y, plZ = z, plVelY = 0, plMagicka = plMagicka p - blinkCost } }
   where
     p = gPlayer g
     refuse s = if inBlink inp then say s g else g
@@ -1355,8 +1407,11 @@ takeOnGuard lets raw g
   where cost = raw * 0.8
 
 hurtPlayer :: Float -> Game -> Game
-hurtPlayer raw g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }
-  where dmg = raw * armourLets (plArmour (gPlayer g))
+hurtPlayer raw g = harm (raw * armourLets (plArmour (gPlayer g))) g
+
+-- | Whatever they are wearing.
+harm :: Float -> Game -> Game
+harm dmg g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }
 
 -- | Wolves hunt outdoors at night, and keep away from the village.
 wolvesBold :: Game -> Bool

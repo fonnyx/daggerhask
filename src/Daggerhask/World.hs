@@ -1,6 +1,6 @@
 -- | Static level data shared by the overworld and the dungeon.
 module Daggerhask.World
-  ( Area (..), Place, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), DoorMake (..), Lever (..), Loot (..)
+  ( Area (..), Place, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), DoorMake (..), Lever (..), Trap (..), TrapMake (..), Loot (..)
   , Vtx (..), Tri (..), Chunk (..), quad, mkChunk, mkChunks
   ) where
 
@@ -56,6 +56,15 @@ data DoorMake
 -- | On a wall, over a place on the floor. It opens one door, for good.
 data Lever = Lever { leX, leY, leZ :: !Float, leSpansX :: !Bool, leDoor :: !Int }
 
+-- | A plate in the floor that sets something off when it is trodden on: where
+-- its middle is.
+data Trap = Trap { tpX, tpY, tpZ :: !Float, tpMake :: !TrapMake }
+
+data TrapMake
+  = Spikes                               -- ^ out of holes in the plate
+  | Spitter !Float !Float !Float !Bool   -- ^ fire from a stone face: where its mouth is, and whether its wall runs along x
+  deriving (Eq, Show)
+
 data Loot = LootGold !Int | LootPotion | LootRelic deriving (Eq, Show, Read)
 
 -- | A level is asked about a point by x, its height and z. Only a crypt has
@@ -74,6 +83,7 @@ data Level = Level
   , lvPortalsNear :: Float -> Float -> [Portal]  -- ^ those within a few metres of a point, and perhaps others
   , lvDoors :: V.Vector Door
   , lvLevers :: [Lever]
+  , lvTraps :: V.Vector Trap
   , lvHidden :: (Int, Int, Int) -> Maybe Int   -- ^ the secret door that a cell is behind: x, z and storey
   , lvSpawns :: [(Look, Place)]         -- ^ creatures there at the start of the game
   , lvLoot :: [(Loot, Place)]

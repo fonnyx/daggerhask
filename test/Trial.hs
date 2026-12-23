@@ -34,7 +34,7 @@ trial = Plan
       , box 1 (6, 6) (9, 9) (-1) 7.4, box 1 (5, 9) (10, 12) 4 8.4 ])
   , plStart = (3, 3, 0), plBoss = (7, 11, 1)
   , plRooms = [ (0, Chamber 1 1 0 4 4), (1, Chamber 7 1 0 5 4), (2, Chamber 5 10 0 5 3), (3, Chamber 12 1 1 1 5), (4, Chamber 5 10 1 5 3) ]
-  , plBarriers = [], plVaults = []
+  , plBarriers = [], plVaults = [], plTraps = []
   }
   where
     -- The upper storey is three stretches of stairs above the lower one.

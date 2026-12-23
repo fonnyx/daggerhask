@@ -2,6 +2,7 @@
 module Scenes (scenes) where
 
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import qualified Data.Vector as V
 
 import Daggerhask.Dungeon (Cell (..), Goal (..), Plan (..), cellSize, cryptPlan)
@@ -90,6 +91,9 @@ scenes world seed =
   , ("stairs-down", stairsDown), ("stairs-up", stairsUp), ("gallery", gallery), ("bridge", bridge)
   , ("portcullis", barred 0), ("portcullis-rising", barred 0.5), ("lever", levered M.empty), ("lever-down", levered (M.fromList [ (leDoor l, DoorState 1 True) | l <- lvLevers (wCrypt world) ]))
   , ("secret-shut", walled (const M.empty)), ("secret-sight", (walled (const M.empty)) { gPlayer = (gPlayer (walled (const M.empty))) { plSight = True } }), ("secret-opening", walled ($ 0.4)), ("secret-open", walled ($ 1))
+  , ("spike-plate", trapped' Spikes M.empty), ("spikes", trapped' Spikes (M.fromList (zip [0 .. 9] (repeat 0.4)))), ("spikes-sight", let g = trapped' Spikes M.empty in g { gPlayer = (gPlayer g) { plSight = True } })
+  , ("face", trapped' (Spitter 0 0 0 True) M.empty), ("face-lit", trapped' (Spitter 0 0 0 True) (M.fromList (zip [0 .. 9] (repeat 0.15))))
+  , ("crypt-map-traps", let g = trapped' Spikes M.empty in g { gScreen = Automap 0, gSeen = S.fromList [ (x, z, k) | x <- [0 .. 40], z <- [0 .. 40], k <- [0 .. 3] ], gTraps = M.fromList (zip [0 .. 9] (repeat rearm)) })
   , ("crypt-map-found", crypt { gScreen = Automap 0, gSeen = gSeen explored, gDoors = allAt 1 })
   , ("crypt-map-below", crypt { gScreen = Automap (-1), gSeen = gSeen explored })
   , ("crypt-map", crypt { gScreen = Automap 0, gSeen = gSeen explored })
@@ -169,6 +173,16 @@ scenes world seed =
                             | n <- [0 .. 30], let job = playing { gQuest = Rewarded, gJobsOffered = n, gJob = Just (jobOnOffer playing { gQuest = Rewarded, gJobsOffered = n }) }, let w = worldFor world job
                             , d <- V.toList (lvDoors (wCrypt w)), Secret into _ <- [dMake d], let i = fromIntegral into, let (ox, oz) = if dSpansX d then (0, i) else (i, 0)
                             , let h = job { gArea = Crypt, gPlayer = (gPlayer job) { plX = dX d - 3 * ox + 0.5 * oz, plY = dY d, plZ = dZ d - 3 * oz + 0.5 * ox, plYaw = atan2 ox oz } } ]
+    -- Before the plate of some trap, looking down at it, or up along to its face.
+    trapped' make ts = head' crypt
+      [ iterate (step w 0.05 noInput) h !! 4
+      | n <- [0 .. 30], let job = playing { gQuest = Rewarded, gJobsOffered = n, gJob = Just (jobOnOffer playing { gQuest = Rewarded, gJobsOffered = n }) }, let w = worldFor world job
+      , t <- V.toList (lvTraps (wCrypt w))
+      , (ox, oz, tilt) <- case (make, tpMake t) of
+          (Spikes, Spikes) -> [ (a, b, -0.35) | (a, b) <- take 1 [ d | d@(i, j) <- [(0, 1), (1, 0)], not (lvSolid (wCrypt w) (tpX t - 2.5 * i) (tpY t + 1) (tpZ t - 2.5 * j)) ] ]
+          (Spitter {}, Spitter x _ z _) -> let d = sqrt ((x - tpX t) ^ (2 :: Int) + (z - tpZ t) ^ (2 :: Int)) in [ ((x - tpX t) / d, (z - tpZ t) / d, -0.12) | d < 9 ]
+          _ -> []
+      , let h = job { gArea = Crypt, gTraps = ts, gPlayer = (gPlayer job) { plX = tpX t - 2.2 * ox, plY = tpY t, plZ = tpZ t - 2.2 * oz, plYaw = atan2 ox oz, plPitch = tilt } } ]
     allAt' w o = M.fromList [ (i, DoorState o True) | i <- [0 .. V.length (lvDoors (wCrypt w)) - 1] ]
     -- Places above a hall with a drop into it.
     tall c = cRoom c >= 0 && cCeil c - cFloor c > 5.5

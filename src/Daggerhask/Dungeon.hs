@@ -49,6 +49,7 @@ data Plan = Plan
   , plRooms :: [(Int, Chamber)]
   , plBarriers :: [Barrier]   -- ^ in an order that they can be opened in
   , plVaults :: [Vault]
+  , plTraps :: [Node]   -- ^ corridor cells fit for one, well apart, the likeliest first
   }
 
 -- | A corridor cell with a portcullis, and the cell with its lever, which is on
@@ -163,7 +164,7 @@ landings (Run (x, z, k) (dx, dz)) = ((x - dx, z - dz, k), (x + flights * dx, z +
 
 attempt :: Int -> Int -> Maybe Plan
 attempt seed storeys
-  | M.size dist == M.size cells && gateShut && M.findWithDefault 0 boss dist >= 20 = Just (Plan cells start boss (M.toList rooms) barriers vaults)
+  | M.size dist == M.size cells && gateShut && M.findWithDefault 0 boss dist >= 20 = Just (Plan cells start boss (M.toList rooms) barriers vaults traps)
   | otherwise = Nothing
   where
     rnd n k i = hashI n (seed * 31 + k) i 7
@@ -314,6 +315,13 @@ attempt seed storeys
     walls qs = [ (q, o) | q@(x, z, _) <- qs, let c = cells M.! q, cRoom c >= 0, cRoom c < M.size rooms, q /= boss, q /= gateOf (rooms M.! 0)
                         , o <- take 1 [ (dx, dz) | (dx, dz) <- around (0, 0), shutAt cells (cFloor c) (cFloor c + 2.2) (x + dx, z + dz) ] ]
 
+    -- There is no way round one, only over it, but there is room to see it
+    -- coming: none are near the start, or at the foot or top of stairs.
+    traps = spread [ n | n <- sortOn (hashNode 24) (filter gateable (M.keys cells)), M.findWithDefault 0 n dist >= 6, all ((> 2) . away n) fixtures ]
+    fixtures = map baNode barriers ++ map vaDoor vaults ++ [ n | (n, c) <- M.toList cells, cStairs c /= Nothing ] ++ map (snd . landings) stairs
+    away (x, z, k) (x', z', k') = if k == k' then apart (x, z) (x', z') else 1000
+    spread ns = case ns of n : more -> n : spread (filter ((>= 5) . away n) more); [] -> []
+
     -- Nothing may be open where the way out is set into the wall.
     gateShut = let (x, z, _) = gateOf (rooms M.! 0); y = base top + sunk M.! gateOf (rooms M.! 0)
                in null [ () | (_, c) <- column cells (x, z - 1), cFloor c < y + 2.9, cCeil c > y ]
@@ -342,6 +350,7 @@ buildPlan (CryptSpec seed tier goal) pl = Level
   , lvDoors = V.fromList doors
   , lvLevers = [ Lever (mid x + 1.22 * fromIntegral ox) (cFloor c) (mid z + 1.22 * fromIntegral oz) (ox == 0) i
                | (i, b) <- zip [length hinged ..] (plBarriers pl), let (x, z, _) = baLever b, let (ox, oz) = baSide b, Just c <- [M.lookup (baLever b) cells] ]
+  , lvTraps = V.fromList (map snd trapped)
   , lvHidden = (`M.lookup` hidden)
   , lvSpawns = spawns
   , lvLoot = loot
@@ -429,7 +438,7 @@ buildPlan (CryptSpec seed tier goal) pl = Level
       [ (mid x + fromIntegral ox * 1.05, cFloor c + 1.9, mid z + fromIntegral oz * 1.05)
       | (n@(x, z, k), c) <- M.toList cells
       , let odds = if cRoom c < 0 then 0.1 else 0.13
-      , hash (seed + 11 + 1000 * k) x z < odds, n /= gateNode, cStairs c == Nothing, S.notMember n secluded, n `notElem` map baLever (plBarriers pl)
+      , hash (seed + 11 + 1000 * k) x z < odds, n /= gateNode, cStairs c == Nothing, S.notMember n secluded, n `notElem` map baLever (plBarriers pl), n `notElem` faces
       , (ox, oz) <- take 1 [ o | o@(dx, dz) <- around (0, 0), solidBy c (x + dx, z + dz) ] ]
 
     -- Baked light: falloff from every torch with a clear line to the point.
@@ -451,8 +460,9 @@ buildPlan (CryptSpec seed tier goal) pl = Level
 
     wallOf (cx, cz) c = if hash (seed + 12) (cRoom c + 1) 0 > 0.55 || cRoom c < 0 && hash (seed + 13) cx cz > 0.7 then TBrickMoss else TBrick
 
-    cellTris ((cx, cz, _), c) = flats ++ concat [ side (stack (cx + dx) (cz + dz)) o | o@(dx, dz) <- around (0, 0) ]
+    cellTris (n@(cx, cz, _), c) = map paved flats ++ concat [ side (stack (cx + dx) (cz + dz)) o | o@(dx, dz) <- around (0, 0) ]
       where (flats, side) = partsOf (cx, cz) c
+            paved (Tri t u v w) = Tri (if t == TFlagstone then M.findWithDefault t n plates else t) u v w
     -- The floor and ceiling of a cell, and the wall on each side of it, given
     -- the cells beyond.
     partsOf (cx, cz) c = (ground ++ ceilQ, side)
@@ -523,6 +533,26 @@ buildPlan (CryptSpec seed tier goal) pl = Level
       , all (solidBy c) jambs
       , length [ () | w <- ways, Just n <- [level c w], cRoom n >= 0 ] == 1
       , not (any (solidBy c) ways) ]
+
+    -- More of them in tougher crypts. A face looks along the corridor from the
+    -- wall at one end of it, where there is a clear run of the right length.
+    trapped =
+      [ (n, Trap (mid x) (cFloor c) (mid z) (case views of
+          (q@(qx, qz, _), (dx, dz)) : _ | hash (seed + 27 + 1000 * k) x z < 0.6, Just e <- M.lookup q cells ->
+            Spitter (mid qx + 1.2 * fromIntegral dx) (cFloor e + 1.45) (mid qz + 1.2 * fromIntegral dz) (dx == 0)
+          _ -> Spikes))
+      | (n@(x, z, k), c) <- take (2 + tier `div` 2) [ (q, c) | q <- plTraps pl, all ((> 1) . paces q) shutters, Just c <- [M.lookup q cells] ]
+      , let views = [ (last run, d) | d <- around (0, 0), let run = clearRun c n d, length run >= 2, length run <= 7, plain (last run) ] ]
+    clearRun c (x, z, k) d@(dx, dz) = case M.lookup q cells of
+      Just e | abs (cFloor e - cFloor c) <= 0.5, cStairs e == Nothing, q `notElem` shutters, S.notMember q secluded -> q : clearRun c q d
+             | otherwise -> [q, gateNode]  -- something else is there
+      Nothing -> [ gateNode | not (solidBy c (x + dx, z + dz)) ]
+      where q = (x + dx, z + dz, k)
+    plain q = q /= gateNode && q `notElem` map baLever (plBarriers pl)
+    shutters = map baNode (plBarriers pl) ++ [ nodeAt cells (dX d, dY d, dZ d) | d <- hinged ]
+    paces (x, z, k) (x', z', k') = if k == k' then abs (x - x') + abs (z - z') else 1000 :: Int
+    faces = [ nodeAt cells (x, y - 1, z) | (_, Trap _ _ _ (Spitter x y z _)) <- trapped ]
+    plates = M.fromList [ (n, case tpMake t of Spikes -> TSpikePlate; Spitter {} -> TPlate) | (n, t) <- trapped ]
 
     otherRooms = [ r | r@(i, _) <- plRooms pl, i /= 0 ]
     spots (i, Chamber x z k0 w d) k n =

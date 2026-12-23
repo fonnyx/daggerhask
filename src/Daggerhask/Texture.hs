@@ -60,11 +60,12 @@ data Tex
   | TShingle | TSlate | TDoor | TPortal
   | THeath | TMarsh | TSnow | TWater | TThatch
   | TBoards | TCarpet | TLinen | TGoods | TBottles | TRack | TGlass  -- ^ indoors
-  | TBars  -- ^ a portcullis, with holes
+  | TPlate | TSpikePlate  -- ^ floors that set off traps
+  | TBars | TSpikes  -- ^ with holes in them
   deriving (Eq, Show, Enum, Bounded)
 
 textures :: V.Vector Texture
-textures = V.fromList [ (if t == TBars then id else withRip) (mkTexture 64 64 (paint t)) | t <- [minBound .. maxBound] ]
+textures = V.fromList [ (if t `elem` [TBars, TSpikes] then id else withRip) (mkTexture 64 64 (paint t)) | t <- [minBound .. maxBound] ]
 
 grain :: Int -> Int -> Int -> Float
 grain s x y = hash s x y - 0.5
@@ -101,6 +102,21 @@ paint t x y = case t of
   TSlate        -> shingle Sky 3.6 x y
   TDoor         -> planks x y
   TBars         -> bars x y
+  TPlate
+    | out > 17 -> paint TFlagstone x y
+    | out > 16 -> col Stone 1
+    | out > 14 -> col Stone (if x + y < 64 then 9 else 4)
+    | abs (r - 8) < 1.2 || r < 2 -> col Stone 2
+    | otherwise -> col Stone (6.4 + 1.6 * grain 85 x y)
+  TSpikePlate
+    | out > 17 -> paint TFlagstone x y
+    | out > 16 -> col Stone 1
+    | hx < 3 && hy < 3 -> col Grey (if hx == 0 || hy == 0 then 2 else 0.6)
+    | hx == 3 && hy < 4 || hy == 3 && hx < 4 -> col Stone 9
+    | otherwise -> col Stone (5.6 + 1.6 * grain 86 x y)
+  TSpikes
+    | abs (fromIntegral (x `mod` 16) - 7.5) < (0.6 + fromIntegral y / 22 :: Float) -> col Grey (6 + 5 * (if x `mod` 16 < 8 then 1 else 0) + grain 87 x y - (if y > 56 then 3 else 0))
+    | otherwise -> 0
   TPortal       -> portal x y
   THeath
     | tile 57 8 x y > 0.53 -> col Violet (3.4 + 6 * tile 58 16 x y + 2.4 * grain 17 x y)
@@ -129,6 +145,11 @@ paint t x y = case t of
   TBottles      -> shelves True x y
   TRack         -> rack x y
   TGlass        -> stained x y
+  where
+    -- How far from the middle, and where among the holes for spikes.
+    out = max (abs (fromIntegral x - 31.5)) (abs (fromIntegral y - 31.5)) :: Float
+    r = sqrt ((fromIntegral x - 31.5) ^ (2 :: Int) + (fromIntegral y - 31.5) ^ (2 :: Int)) :: Float
+    hx = (x + 5) `mod` 8; hy = (y + 5) `mod` 8
 
 -- | Floorboards, four to a tile, with staggered ends.
 boards :: Int -> Int -> Word8

@@ -82,6 +82,7 @@ renderView assets world fr time g = do
   forM_ visible $ \c -> drawChunk (chTex c) (chData c)
   V.imapM_ drawDoor (lvDoors lv)
   mapM_ drawLever (lvLevers lv)
+  V.imapM_ drawTrap (lvTraps lv)
   forM_ (lvPropsNear lv (plX p) (plZ p) viewDist) $ \(Prop s x y z w h) -> case s of
     STorch _ -> billboard (STorch (flicker x)) x y z w h 1.6
     SHearth _ -> billboard (SHearth (flicker x)) x y z w h 2
@@ -137,8 +138,10 @@ renderView assets world fr time g = do
 
     quadAt = panelAt 0
     -- With the top so many texels down the picture.
-    panelAt top tex (x0, z0) (x1, z1) y0 y1 l = do
-      let w = fromIntegral (tW tex) - 0.02; h = fromIntegral (tH tex) - 0.02
+    panelAt top tex = pieceAt top (fromIntegral (tH tex)) tex
+    -- With only some of its rows.
+    pieceAt top bottom tex (x0, z0) (x1, z1) y0 y1 l = do
+      let w = fromIntegral (tW tex) - 0.02; h = bottom - 0.02
           a = toCam cam x0 y0 z0 0.01 h l; b = toCam cam x1 y0 z1 w h l
           c = toCam cam x1 y1 z1 w (top + 0.01) l; d = toCam cam x0 y1 z0 0.01 (top + 0.01) l
       drawTri fr shade tex a b c
@@ -169,6 +172,26 @@ renderView assets world fr time g = do
         a = doorOpenness g i * 1.45
         len = 2 * dHalf d
         (hx, hz) = if dSpansX d then (dX d - dHalf d, dZ d) else (dX d, dZ d - dHalf d)
+
+    drawTrap i t = do
+      let s = M.findWithDefault rearm i (gTraps g)
+          up = spikesOut s
+          x = tpX t; y = tpY t; z = tpZ t
+      -- The plate goes down underfoot, and True Sight picks it out.
+      when (plSight p && inView x z 1) $ do
+        let tex = V.unsafeIndex textures (fromEnum (case tpMake t of Spikes -> TSpikePlate; Spitter {} -> TPlate))
+            corner a b = toCam cam (x + a * 0.625) (y + 0.02) (z + b * 0.625) (32 + 16 * a) (32 + 16 * b) (1.5 + 0.2 * sin (time * 4))
+        drawTri fr shade tex (corner (-1) (-1)) (corner 1 (-1)) (corner 1 1)
+        drawTri fr shade tex (corner (-1) (-1)) (corner 1 1) (corner (-1) 1)
+      case tpMake t of
+        Spikes -> when (up > 0 && inView x z 1) $ forM_ [-0.46875, -0.15625, 0.15625, 0.46875] $ \o -> do
+          let tex = V.unsafeIndex textures (fromEnum TSpikes)
+          pieceAt 0 (64 * up) tex (x - 0.625, z + o) (x + 0.625, z + o) y (y + 0.95 * up) 1
+          pieceAt 0 (64 * up) tex (x + o, z - 0.625) (x + o, z + 0.625) y (y + 0.95 * up) 0.8
+        Spitter fx fy fz spansX -> when (inView fx fz 0.6) $ do
+          let (ox, oz) = if spansX then (0.55, 0) else (0, 0.55)
+              lit = s < 0.9
+          quadAt (art assets (SFace lit)) (fx - ox, fz - oz) (fx + ox, fz + oz) (fy - 0.4) (fy + 0.7) (if lit then 1.5 else 0.95)
 
     drawLever l = when (inView (leX l) (leZ l) 0.4) $
       let (ox, oz) = if leSpansX l then (0.3, 0) else (0, 0.3)
