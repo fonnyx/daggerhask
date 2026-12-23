@@ -1,7 +1,7 @@
 -- | Generates a multi-level crypt: rooms on a jittered lattice joined by a
 -- spanning tree of corridors (plus some loops), with stairs between heights.
 module Daggerhask.Dungeon
-  ( Cell (..), Plan (..), plan, buildCrypt, cellSize, maxStep, reachable
+  ( CryptSpec (..), Goal (..), Cell (..), Plan (..), plan, buildCrypt, cellSize, maxStep, reachable
   ) where
 
 import qualified Data.Map.Strict as M
@@ -13,6 +13,12 @@ import Daggerhask.Palette
 import Daggerhask.Sprites
 import Daggerhask.Texture (Tex (..))
 import Daggerhask.World
+
+-- | What waits in the deepest room.
+data Goal = Story | Slay !Look | Fetch | Rescue !Look deriving (Eq, Show, Read)
+
+-- | Everything a crypt is generated from. Tier 0 is the story's crypt.
+data CryptSpec = CryptSpec { csSeed, csTier :: !Int, csGoal :: !Goal } deriving (Eq, Show, Read)
 
 data Cell = Cell { cFloor, cCeil :: !Float, cRoom :: !Int } -- ^ room -1 is a corridor
   deriving (Eq, Show)
@@ -94,8 +100,8 @@ plan seed = Plan cells start boss rooms
     dist = reachable cells start
     boss = snd (maximum [ (M.findWithDefault 0 c dist, c) | (i, _) <- rooms, i /= 0, let c = centre i ])
 
-buildCrypt :: Int -> Level
-buildCrypt seed = Level
+buildCrypt :: CryptSpec -> Level
+buildCrypt (CryptSpec seed tier goal) = Level
   { lvArea = Crypt
   , lvChunks = mkChunks (4 * cellSize) (concatMap cellTris (M.toList cells) ++ gate)
   , lvFloor = \x z -> maybe 0 cFloor (at x z)
@@ -187,11 +193,14 @@ buildCrypt seed = Level
       take n [ (mid cx, mid cz) | j <- [0 .. 40]
              , let cx = x + hashI w (seed + k) i j, let cz = z + hashI d (seed + k + 1) i j
              , Just c <- [look cx cz], cRoom c == i, (cx, cz) /= (bossX, bossZ) ]
-    spawns = (LLich, mid bossX, mid bossZ) : concat
-      [ zipWith (\j (x, z) -> (kind (hash (seed + 15) i j), x, z)) [0 ..] (spots r 20 (1 + hashI 3 (seed + 16) i 0))
+    -- The goal's creature is always first in the list.
+    keeper = case goal of Story -> LLich; Slay l -> l; Fetch -> LGhoul; Rescue l -> l
+    spawns = (keeper, mid bossX, mid bossZ) : concat
+      [ zipWith (\j (x, z) -> (kind (hash (seed + 15) i j), x, z)) [0 ..] (spots r 20 (1 + hashI (3 + tier `div` 4) (seed + 16) i 0))
       | r@(i, _) <- otherRooms ]
-    kind h | h < 0.4 = LRat | h < 0.75 = LSkeleton | otherwise = LGhoul
-    loot = (LootRelic, mid bossX + 0.9, mid bossZ + 0.9) : concat
-      [ [ (if hash (seed + 17) i j < 0.3 then LootPotion else LootGold (5 + hashI 40 (seed + 18) i j), x + 0.6, z - 0.6)
+    kind h | h < 0.4 - harder = LRat | h < 0.75 - harder = LSkeleton | h < 1.28 - harder = LGhoul | otherwise = LLich
+    harder = 0.035 * fromIntegral tier
+    loot = [ (LootRelic, mid bossX + 0.9, mid bossZ + 0.9) | goal `elem` [Story, Fetch] ] ++ concat
+      [ [ (if hash (seed + 17) i j < 0.3 then LootPotion else LootGold ((5 + hashI 40 (seed + 18) i j) * (4 + tier) `div` 4), x + 0.6, z - 0.6)
         | (j, (x, z)) <- zip [0 ..] (spots r 30 (hashI 3 (seed + 19) i 0)) ]
       | r@(i, _) <- otherRooms ]

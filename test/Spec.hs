@@ -11,7 +11,7 @@ import System.Exit (exitFailure)
 
 import Daggerhask.Cues
 import Daggerhask.Dungeon
-import Daggerhask.Font (textWidth)
+import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Sound
@@ -33,7 +33,7 @@ main = do
     , ("magicka: refills quickly in safety, slowly when hunted", magickaWorks)
     , ("casting: the hand appears, then goes away", castShows)
     , ("saves: games saved by older versions still load", oldSaveLoads)
-    , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) [start, questDone])
+    , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) (start : questDone : map snd (take 2 jobRun)))
     , ("services: resting takes gold, heals and advances to morning", restWorks)
     , ("shop: gear can be bought once, and only with enough gold", shopWorks)
     , ("shop: every option fits its panel and has a number key", optionsFit)
@@ -43,6 +43,13 @@ main = do
     , ("sound: sources pan, fade with distance and stay finite", placement)
     , ("sound: the mixer fades beds in and drops finished voices", mixerWorks)
     , ("quest: a bot can finish it (crypt seeds " ++ show questSeeds ++ ")", all (\s -> gQuest (playQuest s) == Rewarded) questSeeds)
+    , ("doors: one can be opened from the doorway of another", doorsInARow)
+    , ("jobs: a bot can take, finish and be paid for seven in a row", jobsPlay)
+    , ("jobs: each offer has its own valid crypt, and sites and goals vary", jobsVary)
+    , ("jobs: crypts get harder and richer with progress", jobsScale)
+    , ("jobs: tavern menus offer, refuse, skip and abandon", jobMenus)
+    , ("jobs: descriptions fit their panels", jobTextFits)
+    , ("jobs: only the right gate opens", jobSites)
     ]
   unless (and results) exitFailure
   where run (name, ok) = putStrLn ((if ok then "ok    " else "FAIL  ") ++ name) >> pure ok
@@ -133,9 +140,10 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (const True) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noGear, strip "gCast = Nothing, " noGear]
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noJobs, noGear, strip "gCast = Nothing, " noGear]
   where
-    noGear = strip "plWeapon = IronSword, plArmour = Clothes, " (show start)
+    noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " (show start)
+    noGear = strip "plWeapon = IronSword, plArmour = Clothes, " noJobs
     strip field t | take (length field) t == field = drop (length field) t
     strip field (c : t) = c : strip field t
     strip _ [] = []
@@ -232,33 +240,73 @@ questDone :: Game
 questDone = playQuest seed
 
 playQuest :: Int -> Game
-playQuest s = use elder (backOut (fetch (use gate (use elder begin))))
+playQuest s = walkTo elder (delve w (walkTo gate (walkTo elder begin)))
   where
     w = buildWorld s
     begin = (newGame w s) { gScreen = Playing }
-    pl = plan s
     elder = (259, 252)
-    gate = case [ q | q <- lvPortals (wWilds w), ptService q == EnterCrypt ] of (q : _) -> (ptX q, ptZ q); [] -> (0, 0)
+    gate = portalAt (EnterCrypt 0) (wWilds w)
 
     -- Walk straight at a point on the surface, then press use until it reacts.
-    use target g0 = go (4000 :: Int) g0
+    walkTo target g0 = go (4000 :: Int) g0
       where
         done g = gArea g /= gArea g0 || gScreen g /= Playing
         go n g | done g = g { gScreen = if gScreen g == Slain then Slain else Playing }
                | n == 0 = g
-               | near target g < 1.8 = go (n - 1) (act noInput { inUse = True, inTurn = bearing target g } g)
-               | otherwise = go (n - 1) (act (toward (lane g) g) g)
+               | near target g < 1.8 = go (n - 1) (act w noInput { inUse = True, inTurn = bearing target g } g)
+               | otherwise = go (n - 1) (act w (toward (lane g) g) g)
         -- Keep to the middle of the main road until level with the target.
         lane g = let (tx, tz) = target; p = gPlayer g in if abs (plZ p - tz) > 4 then (256, plZ p + signum (tz - plZ p) * 3) else (tx, tz)
 
-    act i = immortal . step w 0.04 i
-    near (x, z) g = let p = gPlayer g in sqrt ((plX p - x) ^ (2 :: Int) + (plZ p - z) ^ (2 :: Int)) :: Float
-    bearing (x, z) g = let p = gPlayer g in atan2 (x - plX p) (z - plZ p) - plYaw p
-    toward t g = noInput { inTurn = bearing t g, inForward = 1 }
+-- | Take, finish and get paid for jobs one after another, starting from a
+-- state where the story is over. Returns each job with the game afterwards.
+playJobs :: Int -> Game -> [(Job, Game)]
+playJobs 0 _ = []
+playJobs n g0 = case gJob taken of
+  Nothing -> []
+  Just j -> (j, paid) : playJobs (n - 1) paid
+  where
+    taken = choose "Take the job" (choose "Ask about work" (tavern g0))
+    w = worldFor world taken
+    paid = choose "Collect your pay" (tavern (delve w (enter taken)))
+    enter g = useAt w (portalAt (EnterCrypt (maybe 0 jbSite (gJob g))) (wWilds w)) (0, -1.5) g
+    tavern = useAt world (portalAt Tavern (wWilds world)) (1.5, 0)
 
-    fetch = follow (plBoss pl) (\g -> gQuest g == Recovered)
-    backOut g = use exitGate (follow (cellOf (inCrypt w g)) (\h -> near exitGate h < 2) g)
-    exitGate = case lvPortals (wCrypt w) of (q : _) -> (ptX q, ptZ q); [] -> (0, 0)
+-- | Stand somewhere near a point on the surface, facing it, and press use.
+useAt :: World -> (Float, Float) -> (Float, Float) -> Game -> Game
+useAt w (x, z) (dx, dz) g = act w noInput { inUse = True } g
+  { gScreen = Playing, gPlayer = (gPlayer g) { plX = x + dx, plZ = z + dz, plY = lvFloor (wWilds w) (x + dx) (z + dz), plYaw = atan2 (-dx) (-dz) } }
+
+-- | Pick the menu option that starts with some words.
+choose :: String -> Game -> Game
+choose label g = case gScreen g of
+  Talk _ _ (Just s) | (n : _) <- [ i | (i, (t, _)) <- zip [1 ..] (choices s g), take (length label) t == label ] -> step world 0.01 noInput { inChoice = Just n } g
+  _ -> g
+
+act :: World -> Input -> Game -> Game
+act w i = immortal . step w 0.04 i
+
+near :: (Float, Float) -> Game -> Float
+near (x, z) g = let p = gPlayer g in sqrt ((plX p - x) ^ (2 :: Int) + (plZ p - z) ^ (2 :: Int))
+
+bearing :: (Float, Float) -> Game -> Float
+bearing (x, z) g = let p = gPlayer g in atan2 (x - plX p) (z - plZ p) - plYaw p
+
+toward :: (Float, Float) -> Game -> Input
+toward t g = noInput { inTurn = bearing t g, inForward = 1 }
+
+portalAt :: Service -> Level -> (Float, Float)
+portalAt s lv = case [ (ptX q, ptZ q) | q <- lvPortals lv, ptService q == s ] of (q : _) -> q; [] -> (0, 0)
+
+-- | From just inside a crypt: reach the deepest room, do what is needed
+-- there, walk back and leave.
+delve :: World -> Game -> Game
+delve w g0 = leave (follow (cellOf (inCrypt w g0)) ((< 2) . near exitGate) (follow (plBoss pl) finished g0))
+  where
+    pl = plan (csSeed (wSpec w))
+    exitGate = portalAt LeaveCrypt (wCrypt w)
+    leave g = act w noInput { inUse = True, inTurn = bearing exitGate g } g
+    finished g = maybe (gQuest g == Recovered) ((== Fulfilled) . jbState) (gJob g)
     cellOf g = let p = gPlayer g in (ffloor (plX p / cellSize), ffloor (plZ p / cellSize))
     centre (x, z) = ((fromIntegral x + 0.5) * cellSize, (fromIntegral z + 0.5) * cellSize)
 
@@ -267,11 +315,12 @@ playQuest s = use elder (backOut (fetch (use gate (use elder begin))))
     follow goal done = go (12000 :: Int)
       where
         field = reachable (plCells pl) goal
-        go n g | n == 0 || done g = g
-               | otherwise = go (n - 1) (act (choose g) g)
-        choose g
+        go n g | n == 0 || done g = g { gScreen = Playing }
+               | otherwise = go (n - 1) (act w (decide g) g)
+        decide g
           | (m : _) <- foes g = noInput { inTurn = bearing (mbX m, mbZ m) g, inSwing = Just SwingUp }
-          | c == goal = let (x, z) = centre goal in toward (if near (x, z) g < 0.3 || gQuest g == Recovered then (x + 0.9, z + 0.9) else (x, z)) g
+          | c == goal, Just (Rescue _) <- fmap jbGoal (gJob g), near (centre goal) g < 1 = noInput { inTurn = bearing (centre goal) g, inUse = True }
+          | c == goal = let (x, z) = centre goal in toward (if goal == plBoss pl && (near (x, z) g < 0.3 || finished g) then (x + 0.9, z + 0.9) else (x, z)) g
           | shut = noInput { inTurn = bearing (centre next) g, inUse = not opening }
           | otherwise = toward (centre next) g
           where
@@ -281,4 +330,68 @@ playQuest s = use elder (backOut (fetch (use gate (use elder begin))))
             cellAt d = (ffloor (dX d / cellSize), ffloor (dZ d / cellSize))
             shut = not (null doorsNear)
             opening = or [ True | i <- doorsNear, Just (DoorState _ True) <- [M.lookup i (gDoors g)] ]
-    foes g = [ m | m <- cryptMobs g, mbState m `notElem` [Dead, Calm], near (mbX m, mbZ m) g < 2.3 ]
+    foes g = [ m | m <- cryptMobs g, mbState m `notElem` [Dead, Calm], hunted (mbLook m), near (mbX m, mbZ m) g < 2.3 ]
+    hunted l = l `elem` [LRat, LSkeleton, LGhoul, LLich]
+
+-- | Stand in each open doorway that adjoins another door, and open that one.
+doorsInARow :: Bool
+doorsInARow = length cases > 2 && and [ opened (act w noInput { inUse = True } g) k | (w, g, k) <- cases ]
+  where
+    opened g k = case M.lookup k (gDoors g) of Just (DoorState _ o) -> o; Nothing -> False
+    cases = [ (w, g, k) | n <- [0 .. 29], let j = jobOnOffer afterStory { gJobsOffered = n }, let g0 = afterStory { gJob = Just j }, let w = worldFor world g0
+            , let doors = zip [0 ..] (foldr (:) [] (lvDoors (wCrypt w))), (i, a) <- doors, (k, b) <- doors, i /= k
+            , abs (dX a - dX b) + abs (dZ a - dZ b) < cellSize + 0.1
+            , let g = g0 { gArea = Crypt, gMobs = M.empty, gDoors = M.fromList [(i, DoorState 1 True)]
+                         , gPlayer = (gPlayer g0) { plX = dX a, plZ = dZ a, plY = dY a, plYaw = atan2 (dX b - dX a) (dZ b - dZ a) } } ]
+
+-- Jobs ----------------------------------------------------------------------
+
+afterStory :: Game
+afterStory = start { gQuest = Rewarded }
+
+jobRun :: [(Job, Game)]
+jobRun = playJobs 7 afterStory
+
+jobsPlay, jobsVary, jobsScale, jobMenus, jobTextFits, jobSites :: Bool
+jobsPlay = length jobRun == 7 && and
+  [ gJobsDone g == n && fmap jbState (gJob g) == Just Closed && gArea g == Wilds && gold g >= gold before + jbPay j
+  | (n, before, (j, g)) <- zip3 [1 ..] (afterStory : map snd jobRun) jobRun ]
+  where gold = plGold . gPlayer
+jobsVary = distinct (map jbSeed offers) && and (zipWith (\a b -> jbSite a /= jbSite b) offers (drop 1 offers))
+    && and [ any (same k) offers | k <- [Slay LRat, Fetch, Rescue LRat] ]
+    && and [ connected (plan (jbSeed j)) && null (misplaced (worldFor world afterStory { gJob = Just j })) | j <- offers ]
+  where
+    offers = [ jobOnOffer afterStory { gJobsOffered = n } | n <- [0 .. 29] ]
+    distinct xs = and [ a /= b | (i, a) <- zip [0 :: Int ..] xs, (k, b) <- zip [0 ..] xs, i < k ]
+    same a b = case (a, jbGoal b) of (Slay _, Slay _) -> True; (Fetch, Fetch) -> True; (Rescue _, Rescue _) -> True; _ -> False
+jobsScale = tier 0 == 1 && tier 6 > tier 0 && tier 100 == 10 && toughness 10 > toughness 1 && purse 10 > purse 1
+  where
+    tier n = jbTier (jobOnOffer afterStory { gJobsDone = n })
+    at n = let j = (jobOnOffer afterStory) { jbTier = n } in worldFor world afterStory { gJob = Just j }
+    -- What a new game in that world would be populated with.
+    toughness n = sum (map mbHealth (cryptMobs (newGame (at n) seed)))
+    purse n = sum [ k | (LootGold k, _, _) <- lvLoot (wCrypt (at n)) ]
+
+-- | No work before the story ends; offers can be passed over; jobs given up.
+jobMenus = gJob (choose "Ask about work" (visit start)) == Nothing && not (canTake (choose "Ask about work" (visit start)))
+    && canTake offer && gJobsOffered (choose "Hear about another" offer) == 1 && canTake (choose "Hear about another" offer)
+    && fmap jbState (gJob givenUp) == Just Closed && canTake (choose "Ask about work" (visit givenUp))
+  where
+    visit g = g { gScreen = Talk "" "" (Just Tavern) }
+    offer = choose "Ask about work" (visit afterStory)
+    canTake g = gJob (choose "Take the job" g) /= Nothing
+    givenUp = choose "Give up the job" (choose "Talk about the job" (visit (choose "Take the job" offer)))
+jobTextFits = and
+  [ length (wrapText 190 (questLine g)) <= 2 && all ((<= 236) . textWidth) (wrapText 236 pitch) && 30 + 10 * (length (wrapText 236 pitch) + 3) <= 190
+  | n <- [0 .. 59], let g0 = afterStory { gJobsOffered = n, gJobsDone = 20 }, let offer = choose "Ask about work" g0 { gScreen = Talk "" "" (Just Tavern) }
+  , let pitch = case gScreen offer of Talk _ t _ -> t; _ -> "", not (null pitch), let g = choose "Take the job" offer ]
+
+-- | Only the job's own gate opens, and it leads back out to the same place.
+jobSites = and [ gArea (useAt w (gateOf k) (0, -1.5) g) == (if k == jbSite j then Crypt else Wilds) | k <- [0 .. 3] ]
+    && near (gateOf (jbSite j)) (useAt' (useAt w (gateOf (jbSite j)) (0, -1.5) g)) < 2
+  where
+    j = (jobOnOffer afterStory) { jbSite = 2 }
+    g = afterStory { gJob = Just j }
+    w = worldFor world g
+    gateOf k = portalAt (EnterCrypt k) (wWilds w)
+    useAt' h = act w noInput { inUse = True, inTurn = pi } h

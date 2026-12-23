@@ -33,6 +33,7 @@ import Daggerhask.Raster
 import Daggerhask.Render
 import Daggerhask.Sound (Cue, isBed, wave)
 import Daggerhask.Sprites (SwingDir (..))
+import Daggerhask.World (Level (..))
 import Audio
 import qualified Scenes
 
@@ -75,8 +76,9 @@ screenshots dir names = do
   warmUp assets
   fr <- newFrame
   forM_ wanted $ \(name, g) -> do
-    renderView assets world fr 0.3 g
-    drawHud world fr g
+    let w = worldFor world g
+    renderView assets w fr 0.3 g
+    drawHud w fr g
     pixels <- toRGBA fr (gHurt g)
     B.writeFile (dir </> (name ++ ".bmp")) (bmp pixels)
 
@@ -86,19 +88,20 @@ bench = do
   let assets = loadAssets
       world = buildWorld defaultSeed
       frames = 120 :: Int
-      go _ _ 0 = pure ()
-      go fr g n = do
-        let g' = step world 0.016 noInput { inTurn = 2 * pi / fromIntegral frames } g
-        renderView assets world fr 0 g'
-        drawHud world fr g'
+      go _ _ _ 0 = pure ()
+      go w fr g n = do
+        let g' = step w 0.016 noInput { inTurn = 2 * pi / fromIntegral frames } g
+        renderView assets w fr 0 g'
+        drawHud w fr g'
         _ <- toRGBA fr 0
-        go fr g' (n - 1)
+        go w fr g' (n - 1)
   warmUp assets
   fr <- newFrame
   forM_ (Scenes.scenes world defaultSeed) $ \(name, g) -> do
-    go fr g (2 :: Int)
+    let w = worldFor world g
+    go w fr g (2 :: Int)
     t0 <- getMonotonicTime
-    go fr g frames
+    go w fr g frames
     t1 <- getMonotonicTime
     putStrLn (name ++ ": " ++ showFFloat (Just 2) ((t1 - t0) * 1000 / fromIntegral frames) " ms/frame")
 
@@ -195,6 +198,14 @@ keyDown (SDL.KeyboardEvent e)
   | SDL.keyboardEventKeyMotion e == SDL.Pressed, not (SDL.keyboardEventRepeat e) = Just (SDL.keysymScancode (SDL.keyboardEventKeysym e))
 keyDown _ = Nothing
 
+-- | The world a game needs. A new crypt is built in the background, so that it
+-- is ready by the time the player walks there.
+moveTo :: World -> Game -> IO World
+moveTo w g
+  | wSpec w' == wSpec w = pure w
+  | otherwise = w' <$ forkIO (mapM_ evaluate (lvChunks (wCrypt w')))
+  where w' = worldFor w g
+
 -- | Advance the session one frame. Returns whether to quit, and new sounds.
 update :: IORef Session -> Float -> [SDL.EventPayload] -> [SDL.Scancode] -> IO (Bool, [Cue])
 update ref dt events pressed = do
@@ -226,17 +237,17 @@ update ref dt events pressed = do
         , inSheet = hit SDL.ScancodeTab, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape
         , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ] }
       note msg h = h { gLog = take 4 ((3, msg) : gLog h) }
-      settle h = writeIORef ref s { ssVolume = volume, ssGame = h, ssDrag = if stroke == Nothing then (dx, dy) else (0, 0), ssSwung = dragging && (ssSwung s || stroke /= Nothing) && gSwing h /= Nothing }
-      restart sd game = let w = if sd == gSeed g then ssWorld s else buildWorld sd in writeIORef ref (Session w (game w) (0, 0) False (ssVolume s))
+      settle h = moveTo (ssWorld s) h >>= \w -> writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = h, ssDrag = if stroke == Nothing then (dx, dy) else (0, 0), ssSwung = dragging && (ssSwung s || stroke /= Nothing) && gSwing h /= Nothing }
+      restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (Session w h (0, 0) False (ssVolume s))
       volume = max 0 (min 10 (ssVolume s + (if hit SDL.ScancodeEquals then 1 else 0) - (if hit SDL.ScancodeMinus then 1 else 0)))
       stepped = step (ssWorld s) dt input g
       heard = cuesBetween (ssWorld s) g stepped
       quiet = ([] <$)
   cues <- if hit SDL.ScancodeF9
-    then quiet $ loadGame >>= maybe (settle (note "There is no saved game to load." g)) (\h -> restart (gSeed h) (const (note "Game loaded." h)))
+    then quiet $ loadGame >>= maybe (settle (note "There is no saved game to load." g)) (\h -> restart (ssWorld s) (note "Game loaded." h))
     else if hit SDL.ScancodeF5 && gScreen g == Playing
       then quiet $ saveGame g >>= \ok -> settle (note (if ok then "Game saved." else "The game could not be saved.") g)
       else if gScreen g == Slain && hit SDL.ScancodeReturn
-        then quiet $ restart (gSeed g) (\w -> newGame w (gSeed g))
+        then quiet $ let w = buildWorld (gSeed g) in restart w (newGame w (gSeed g))
         else heard <$ settle (if volume /= ssVolume s then note ("Volume " ++ show volume) stepped else stepped)
   pure (hit SDL.ScancodeEscape && gScreen g `elem` [Title, Playing, Slain], cues)

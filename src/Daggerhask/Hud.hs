@@ -2,7 +2,6 @@
 module Daggerhask.Hud (drawHud) where
 
 import Control.Monad (forM_, unless, when)
-import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Word (Word8)
 
@@ -26,7 +25,7 @@ drawHud world fr g = case gScreen g of
     forM_ (gCast g) $ \t -> blit fr 0 0 (castFrame (floor (t / castTime * fromIntegral castFrames)))
     weapon
     gauges
-    compass fr (plYaw p)
+    compass fr (plYaw p) (fmap (\(x, z) -> atan2 (x - plX p) (z - plZ p)) (objective world g))
     crosshair
     forM_ (zip [0 ..] (reverse (map snd (gLog g)))) $ \(i, s) -> drawCentered fr (6 + i * 10) gold s
     forM_ (focusName world g) $ \s -> drawCentered fr 112 parchment s
@@ -52,7 +51,7 @@ drawHud world fr g = case gScreen g of
   Victory -> do
     panel fr 34 58 252 76
     drawCentered fr 68 gold "The Ashen Chalice is returned."
-    forM_ (zip [0 ..] (wrapText 230 "The elder presses a heavy purse into your hands. For the first time in a month, the bells of Harrowmere ring.")) $ \(i, l) ->
+    forM_ (zip [0 ..] (wrapText 230 "The elder presses a heavy purse into your hands. \"Ask at the Drowned Lantern. There is always more work.\"")) $ \(i, l) ->
       drawTextShadow fr 44 (82 + i * 10) parchment l
     drawTextShadow fr 44 118 dimText "[E] Continue"
   where
@@ -100,19 +99,24 @@ titleCard fr = do
 pixelAt :: Frame -> Int -> Int -> IO Bool
 pixelAt fr x y = (== 2) <$> readPx fr x y
 
-compass :: Frame -> Float -> IO ()
-compass fr yaw = do
+-- | Compass strip, with a flame-coloured pip towards the current objective.
+compass :: Frame -> Float -> Maybe Float -> IO ()
+compass fr yaw goal = do
   let x0 = 248; y0 = 184; w = 64; h = 10
   bevel fr (x0 - 1) (y0 - 1) (w + 2) (h + 2)
   fillRect fr x0 y0 w h (col Brown 2)
   forM_ [0 .. 31 :: Int] $ \k -> do
-    let a = fromIntegral k * pi / 16 - yaw
-        off = a - 2 * pi * fromIntegral (ffloor ((a + pi) / (2 * pi))) :: Float
+    let off = wrapped (fromIntegral k * pi / 16 - yaw)
         x = x0 + w `div` 2 + round (off * 26)
     when (x > x0 + 3 && x < x0 + w - 5) $
       if k `mod` 8 == 0 then drawText fr (x - 2) (y0 + 1) (if k == 0 then col Red 12 else gold) [("NESW" !! (k `div` 8))]
         else fillRect fr x (y0 + if even k then 3 else 5) 1 (if even k then 5 else 3) (col Tan 9)
   fillRect fr (x0 + w `div` 2) (y0 - 3) 1 3 gold
+  forM_ goal $ \a -> do
+    let x = x0 + w `div` 2 + max (-29) (min 29 (round (wrapped (a - yaw) * 26)))
+    fillRect fr (x - 1) (y0 + 7) 3 2 (col Fire 10)
+    putPx fr x (y0 + 6) (col Fire 13)
+  where wrapped a = a - 2 * pi * fromIntegral (ffloor ((a + pi) / (2 * pi))) :: Float
 
 -- | A stone slab with a bevelled rim.
 panel :: Frame -> Int -> Int -> Int -> Int -> IO ()
@@ -153,7 +157,7 @@ sheet fr g = do
 automap :: World -> Frame -> Game -> IO ()
 automap world fr g = do
   dimRect fr 0 0 screenW screenH 6
-  drawCentered fr 5 gold (if indoors then "Crypt of Veldrane" else "Harrowmere")
+  drawCentered fr 5 gold (if indoors then cryptName g else "Harrowmere")
   forM_ [-(halfH `div` px) .. halfH `div` px] $ \j -> forM_ [-(150 `div` px) .. 150 `div` px] $ \i -> do
     let c = lvMapCell lv (cx + i) (cz + j)
     when (c /= 0 && (not indoors || S.member (cx + i, cz + j) (gSeen g))) $
@@ -162,7 +166,7 @@ automap world fr g = do
     let di = ffloor (dX d / lvCell lv); dj = ffloor (dZ d / lvCell lv)
     when (S.member (di, dj) (gSeen g)) $
       fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else col Red 8)
-  forM_ (M.findWithDefault [] (gArea g) (gMobs g)) $ \m -> when (mbLook m == LElder) $ mark (mbX m) (mbZ m) gold
+  forM_ (objective world g) $ \(x, z) -> mark x z (col Fire 11)
   forM_ [0 .. 6] $ \k -> do
     let t = fromIntegral (k :: Int)
     putPx fr (162 + round (sin (plYaw p) * t)) (105 - round (cos (plYaw p) * t)) (col Fire 14)
@@ -175,4 +179,6 @@ automap world fr g = do
     edge = if indoors then 1 else 0
     halfH = 84
     cx = ffloor (plX p / lvCell lv); cz = ffloor (plZ p / lvCell lv)
-    mark x z c = fillRect fr (160 + (ffloor (x / lvCell lv) - cx) * px) (103 - (ffloor (z / lvCell lv) - cz) * px) px px c
+    -- Kept on the map's edge when the place itself is off it.
+    mark x z c = fillRect fr (159 + within 148 ((ffloor (x / lvCell lv) - cx) * px)) (102 - within 82 ((ffloor (z / lvCell lv) - cz) * px)) (px + 2) (px + 2) c
+    within m = max (-m) . min m

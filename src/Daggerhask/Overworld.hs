@@ -1,5 +1,5 @@
 -- | The surface: rolling hills, the village of Harrowmere, and the crypt.
-module Daggerhask.Overworld (buildWilds, villageCentre) where
+module Daggerhask.Overworld (buildWilds, Site (..), sites, siteAt) where
 
 import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as U
@@ -17,9 +17,22 @@ cellM, side :: Float
 cellM = 4
 side = fromIntegral cells * cellM
 
-villageCentre, cryptAt :: (Float, Float)
+villageCentre :: (Float, Float)
 villageCentre = (256, 256)
-cryptAt = (256, 376)
+
+-- | A crypt entrance: position, name, and direction from the village.
+data Site = Site { stX, stZ :: !Float, stName, stWhere :: String }
+
+-- | The story's crypt comes first; jobs use the others.
+sites :: [Site]
+sites =
+  [ Site 256 376 "Crypt of Veldrane" "to the north"
+  , Site 404 296 "The Sunken Barrow" "to the east"
+  , Site 108 228 "Saint Orrin's Hollow" "to the west"
+  , Site 336 108 "The Drover's Tomb" "to the south-east" ]
+
+siteAt :: Int -> Site
+siteAt i = sites !! max 0 (min (length sites - 1) i)
 
 data Facing = North | South | East | West deriving (Eq)
 
@@ -52,8 +65,8 @@ buildings = zipWith dress [0 ..] (mainStreet ++ crossStreet)
             _ -> (House, "a locked house", hash 7 i 0 > 0.65)
       in Building x z nx nz (1 + hashI 2 8 i 0) f stone use name
 
-cryptHouse :: Building
-cryptHouse = Building (fst cryptAt) (snd cryptAt + 4) 3 2 1 South True EnterCrypt "Crypt of Veldrane"
+cryptHouses :: [Building]
+cryptHouses = [ Building x (z + 4) 3 2 1 South True (EnterCrypt i) name | (i, Site x z name _) <- zip [0 ..] sites ]
 
 halfX, halfZ :: Building -> Float
 halfX b = fromIntegral (bNX b) * bay / 2
@@ -62,12 +75,12 @@ halfZ b = fromIntegral (bNZ b) * bay / 2
 buildWilds :: Level
 buildWilds = Level
   { lvArea = Wilds
-  , lvChunks = mkChunks 32 (terrain ++ concatMap buildingTris (cryptHouse : buildings))
+  , lvChunks = mkChunks 32 (terrain ++ concatMap buildingTris (cryptHouses ++ buildings))
   , lvFloor = groundAt
   , lvCeil = \_ _ -> 1e6
   , lvSolid = solid
   , lvProps = plants ++ clutter
-  , lvPortals = [ Portal x z (bUse b) (bName b) | b <- cryptHouse : buildings, let (x, z) = doorOf b ]
+  , lvPortals = [ Portal x z (bUse b) (bName b) | b <- cryptHouses ++ buildings, let (x, z) = doorOf b ]
   , lvDoors = V.empty
   , lvSpawns = (LElder, 259, 252) : [ (LVillager i, 256 + 3 * sin (fromIntegral i * 2), 216 + fromIntegral i * 13) | i <- [0 .. 5] ]
                  ++ [ (LRat, 256 + dx, 340 + dz) | (dx, dz) <- [(-8, 0), (9, 8), (2, 18)] ]
@@ -80,11 +93,11 @@ buildWilds = Level
   where
     solid x z = x < 12 || z < 12 || x > side - 12 || z > side - 12 || any inside near
       where
-        near = if abs (x - 256) < 70 && z > 190 && z < 400 then cryptHouse : buildings else []
+        near = if abs (x - 256) < 70 && abs (z - 256) < 70 then buildings else cryptHouses
         inside b = abs (x - bX b) < halfX b && abs (z - bZ b) < halfZ b
     mapCell cx cz
       | cx < 0 || cz < 0 || cx >= cells || cz >= cells = 0
-      | any (\b -> abs (x - bX b) < halfX b && abs (z - bZ b) < halfZ b) (cryptHouse : buildings) = col Red 9
+      | any (\b -> abs (x - bX b) < halfX b && abs (z - bZ b) < halfZ b) (cryptHouses ++ buildings) = col Red 9
       | otherwise = case groundTex cx cz of
           TCobble -> col Stone 11
           TDirt -> col Tan 8
@@ -98,15 +111,17 @@ heights :: U.Vector Float
 heights = U.generate ((cells + 1) * (cells + 1)) (\i -> let (z, x) = i `quotRem` (cells + 1) in shape (fromIntegral x * cellM) (fromIntegral z * cellM))
   where
     shape x z =
-      let hills = 34 * fbm 4 201 6 (x / side * 6) (z / side * 6) - 11
-          (vx, vz) = villageCentre; (kx, kz) = cryptAt
+      let (vx, vz) = villageCentre
           village = blend 64 128 (dist x z vx vz)
-          crypt = blend 14 44 (dist x z kx kz)
           rise = max 0 (min 1 ((z - 320) / 50))
           road = blend 5 26 (abs (x - 256)) * (if z > 150 && z < 384 then 1 else 0)
-          flattened = max village (max crypt (road * 0.8))
+          flattened = max village (road * 0.8)
           level = 2 + 5 * smooth rise
-      in hills + (level - hills) * flattened
+          rough = let h = hills x z in h + (level - h) * flattened
+          -- Level ground around each crypt, at the story's height or its own.
+          settle h (i, Site sx sz _ _) = h + ((if i == (0 :: Int) then 7 else max 2 (hills sx sz)) - h) * blend 14 44 (dist x z sx sz)
+      in foldl settle rough (zip [0 ..] sites)
+    hills x z = 34 * fbm 4 201 6 (x / side * 6) (z / side * 6) - 11 :: Float
     blend lo hi d = 1 - smooth (max 0 (min 1 ((d - lo) / (hi - lo))))
     dist x z a b = sqrt ((x - a) * (x - a) + (z - b) * (z - b))
 
@@ -129,6 +144,7 @@ groundTex :: Int -> Int -> Tex
 groundTex cx cz
   | inVillage && (abs (x - 256) < 6 || abs (z - 256) < 6) = TCobble
   | abs (x - 256) < 4 && z < 374 && z > 40 = TDirt
+  | or [ abs (x - sx) < 5 && z < sz + 1 && z > sz - 8 | Site sx sz _ _ <- drop 1 sites ] = TDirt
   | inVillage && hash 211 cx cz < 0.3 = TDirt
   | slope > 2.4 = TRock
   | noise 212 32 (x / 24) (z / 24) > 0.5 = TMeadow
@@ -170,7 +186,7 @@ buildingTris b = concat [wall f | f <- [North, South, East, West]] ++ roof
   where
     x0 = bX b - halfX b; x1 = bX b + halfX b
     z0 = bZ b - halfZ b; z1 = bZ b + halfZ b
-    isCrypt = bUse b == EnterCrypt
+    isCrypt = case bUse b of EnterCrypt _ -> True; _ -> False
     (doorX, doorZ) = doorOf b
     y0 = if isCrypt then groundAt doorX (doorZ - 0.5) else minimum [ groundAt x z | x <- [x0, x1], z <- [z0, z1] ]
     storey = 3.2
@@ -225,7 +241,7 @@ plants =
   , hash 243 gx gz < 0.12 + 0.8 * noise 244 64 (x / 40) (z / 40) ^ (2 :: Int)
   , abs (x - 256) > 9 || z > 392
   , not (abs (x - 256) < 58 && z > 194 && z < 318)
-  , not (abs (x - 256) < 14 && abs (z - 380) < 12)
+  , not (or [ abs (x - sx) < 14 && abs (z - sz - 2) < 14 | Site sx sz _ _ <- sites ])
   , let k = 0.8 + 0.5 * hash 245 gx gz
   , let pick = hash 246 gx gz + 0.35 * (noise 247 64 (x / 90) (z / 90) - 0.5)
   , let (s, w, h) | pick < 0.4 = (SOak, 5 * k, 10 * k)
@@ -237,4 +253,4 @@ plants =
 clutter :: [Prop]
 clutter =
   [ Prop SBarrel x (groundAt x z) z 1.3 1.3 | (x, z) <- [(265.2, 231), (246.5, 233), (246.3, 245.2), (265.6, 281), (281.5, 263.7)] ]
-  ++ [ Prop (STorch 0) x (groundAt x z) z 1 2 | (x, z) <- [(250, 250), (262, 262), (250, 262), (262, 250), (252.5, 374), (259.5, 374)] ]
+  ++ [ Prop (STorch 0) x (groundAt x z) z 1 2 | (x, z) <- [(250, 250), (262, 262), (250, 262), (262, 250)] ++ [ (sx + o, sz - 2) | Site sx sz _ _ <- sites, o <- [-3.5, 3.5] ] ]

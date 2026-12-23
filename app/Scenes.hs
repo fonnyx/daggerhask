@@ -34,12 +34,25 @@ scenes world seed =
   ] ++ [ ("cast" ++ show i, iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } crypt) !! i) | i <- [0 .. 4 :: Int] ] ++
   [ ("lich", withMobs [(LLich, 0.4, 3.2, Hunting), (LSkeleton, -1.2, 3, Dead)] crypt { gHurt = 0.3 })
   , ("door", door)
+  , ("job-offer", offered)
+  , ("job-map", (at Wilds 256 250 0.4 working) { gScreen = Automap })
+  , ("barrow", at Wilds 400 276 0.15 working)
+  , ("hollow", at Wilds 110 205 0 working)
+  , ("tomb", at Wilds 330 86 0.2 working)
+  , ("job-crypt", jobCrypt)
+  , ("job-sheet", working { gScreen = Sheet })
   , ("crypt-map", crypt { gScreen = Automap, gSeen = gSeen explored })
   , ("slain", crypt { gScreen = Slain })
   ]
   where
     start = newGame world seed
     playing = start { gScreen = Playing }
+    tavern = step world 0.01 noInput { inUse = True } (at Wilds (tx + 1.5) tz (-1.57) playing { gQuest = Rewarded })
+    choose n = step world 0.01 noInput { inChoice = Just n }
+    offered = choose 2 tavern
+    working = choose 1 offered
+    jobCrypt = let w = worldFor world working; (x, z, yaw) = lvStart (wCrypt w)
+               in working { gArea = Crypt, gLog = [], gPlayer = (gPlayer working) { plX = x, plZ = z + 0.6, plY = lvFloor (wCrypt w) x z, plYaw = yaw } }
     settled g = iterate (step world 0.05 noInput) g !! 4
     lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }

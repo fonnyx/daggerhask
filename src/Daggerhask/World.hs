@@ -15,8 +15,9 @@ import Daggerhask.Texture (Tex)
 
 data Area = Wilds | Crypt deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
--- | What happens when a portal is used.
-data Service = Tavern | Store | Temple | House | EnterCrypt | LeaveCrypt
+-- | What happens when a portal is used. Crypts are numbered by site.
+data Service = Tavern | Store | Temple | House | EnterCrypt !Int | LeaveCrypt
+  | JobOffer | JobTerms  -- ^ conversations with the innkeeper
   deriving (Eq, Show, Read)
 
 -- | A static billboard standing at a position, with its world size.

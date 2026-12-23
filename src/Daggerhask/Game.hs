@@ -1,13 +1,14 @@
 -- | Game state and rules. Everything here is pure: 'step' advances the game
 -- by a time slice given the player's input.
 module Daggerhask.Game
-  ( World (..), buildWorld, level
+  ( World (..), buildWorld, worldFor, level
+  , Job (..), JobState (..), jobOnOffer, objective, cryptName
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, DoorState (..)
   , Input (..), noInput, newGame, readSave, step, castTime, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, choices, focusName, questLine
   ) where
 
-import Data.Char (toLower)
+import Data.Char (toLower, toUpper)
 import Data.List (isInfixOf, isPrefixOf, minimumBy, partition)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
@@ -15,17 +16,26 @@ import qualified Data.Set as S
 import qualified Data.Vector as V
 import Text.Read (readMaybe)
 
-import Daggerhask.Dungeon (buildCrypt)
-import Daggerhask.Noise (ffloor, hash)
-import Daggerhask.Overworld (buildWilds)
+import Daggerhask.Dungeon (CryptSpec (..), Goal (..), buildCrypt)
+import Daggerhask.Noise (ffloor, hash, hashI)
+import Daggerhask.Overworld (Site (..), buildWilds, siteAt, sites)
 import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
 import Daggerhask.World
 
 -- | Static levels, rebuilt from the seed rather than saved.
-data World = World { wWilds, wCrypt :: Level }
+data World = World { wWilds, wCrypt :: Level, wSpec :: CryptSpec }
 
 buildWorld :: Int -> World
-buildWorld seed = World buildWilds (buildCrypt seed)
+buildWorld seed = World buildWilds (buildCrypt spec) spec
+  where spec = CryptSpec seed 0 Story
+
+-- | The world with whichever crypt the game now needs. Call after 'step',
+-- since taking a job opens a new one.
+worldFor :: World -> Game -> World
+worldFor w g
+  | spec == wSpec w = w
+  | otherwise = w { wCrypt = buildCrypt spec, wSpec = spec }
+  where spec = cryptSpec g
 
 level :: World -> Area -> Level
 level w Wilds = wWilds w
@@ -64,6 +74,16 @@ data Screen = Title | Playing | Sheet | Automap | Talk String String (Maybe Serv
 
 data Quest = Unasked | Seeking | Recovered | Rewarded deriving (Eq, Ord, Show, Read)
 
+-- | Paid and abandoned jobs stay on record, as closed, until the next begins.
+data JobState = Underway | Fulfilled | Closed deriving (Eq, Show, Read)
+
+data Job = Job
+  { jbSeed, jbSite, jbTier, jbPay :: !Int
+  , jbGoal :: !Goal
+  , jbTarget :: String   -- ^ name of the monster, item or person
+  , jbState :: !JobState
+  } deriving (Eq, Show, Read)
+
 data Game = Game
   { gSeed :: !Int
   , gArea :: !Area
@@ -80,6 +100,8 @@ data Game = Game
   , gHurt :: !Float                    -- ^ red flash, fading
   , gQuest :: Quest
   , gSeen :: S.Set (Int, Int)          -- ^ explored crypt cells
+  , gJob :: Maybe Job
+  , gJobsDone, gJobsOffered :: !Int
   , gRolls :: !Int                     -- ^ random numbers drawn so far
   } deriving (Eq, Show, Read)
 
@@ -101,20 +123,34 @@ newGame world seed = Game
   , gPlayer = Player { plX = x, plY = lvFloor (wWilds world) x z, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
                      , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
                      , plGold = 20, plPotions = 1, plWeapon = IronSword, plArmour = Clothes, plBlade = 32, plAthletics = 25, plDestruction = 28 }
-  , gMobs = M.fromList [ (a, [ Mob l mx mz (maxHealthOf l) (hash 3 i 0) 0 Calm | (i, (l, mx, mz)) <- zip [0 ..] (lvSpawns (level world a)) ]) | a <- areas ]
-  , gItems = M.fromList [ (a, [ Item l ix iz | (l, ix, iz) <- lvLoot (level world a) ]) | a <- areas ]
+  , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
+  , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing
-  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gQuest = Unasked, gSeen = S.empty, gRolls = 0
+  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gQuest = Unasked, gSeen = S.empty
+  , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gRolls = 0
   }
   where
     (x, z, yaw) = lvStart (wWilds world)
     areas = [minBound .. maxBound]
 
+-- | A level's creatures and loot as they are before anyone disturbs them.
+mobsIn :: CryptSpec -> Level -> [Mob]
+mobsIn (CryptSpec _ tier goal) lv =
+  [ Mob l x z (health i l) (hash 3 i 0) 0 Calm | (i, (l, x, z)) <- zip [0 ..] (lvSpawns lv) ]
+  where
+    health i l | Slay _ <- goal, i == 0 = 40 + 14 * fromIntegral tier
+               | hostile l && lvArea lv == Crypt = maxHealthOf l * (1 + 0.12 * fromIntegral tier)
+               | otherwise = maxHealthOf l
+
+itemsIn :: Level -> [Item]
+itemsIn lv = [ Item l x z | (l, x, z) <- lvLoot lv ]
+
 -- | Parse a saved game, filling in fields that older versions did not have.
 readSave :: String -> Maybe Game
 readSave s0 = readMaybe (foldl upgrade s0
   [ ("gCast = ", "Nothing, ", "gLog = ")
-  , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ") ])
+  , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
+  , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ") ])
   where
     -- If a field is missing, put it and its value in front of the next field.
     upgrade s (field, value, next)
@@ -259,7 +295,7 @@ step world dt inp g = case gScreen g of
   Playing
     | inSheet inp -> g { gScreen = Sheet }
     | inMap inp -> g { gScreen = Automap }
-    | otherwise -> checkDeath . pickUp . explore . moveShots world dt . moveMobs world dt . fight world dt inp
+    | otherwise -> checkDeath . checkQuarry . pickUp . explore . moveShots world dt . moveMobs world dt . fight world dt inp
                      . magic world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt $ g
 
 tick :: World -> Float -> Game -> Game
@@ -329,14 +365,17 @@ focus world g
     p = gPlayer g
     lv = level world (gArea g)
     near = [ (d, t) | (x, z, reach, t) <- things, let d = distTo p x z, d < reach, angleOff p x z < 0.7 || d < 0.6 ]
-    things = [ (dX d, dZ d, 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)) ]
+    things = [ (dX d, dZ d, 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)), not (within d) ]
           ++ [ (ptX q, ptZ q, 3, AtPortal q) | q <- lvPortals lv ]
           ++ [ (mbX m, mbZ m, 3, AtMob m) | m <- mobsHere g, not (hostile (mbLook m)) ]
+    -- A door cannot shut on the player, so standing in one must not hide the next.
+    within d = abs (plX p - dX d) < 0.9 && abs (plZ p - dZ d) < 0.9
 
 focusName :: World -> Game -> Maybe String
 focusName world g = case focus world g of
   Just (AtPortal q) -> Just (ptName q)
-  Just (AtMob m) -> Just (nameOf (mbLook m))
+  Just (AtMob m) | Just j <- gJob g, gArea g == Crypt -> Just (jbTarget j)
+                 | otherwise -> Just (nameOf (mbLook m))
   Just (AtDoor _) -> Just "Door"
   Nothing -> Nothing
 
@@ -350,19 +389,21 @@ useThing world inp g
         Just (DoorState _ True) -> say "Something blocks the door." g
         Just (DoorState o False) -> g { gDoors = M.insert i (DoorState o True) (gDoors g) }
         Nothing -> g { gDoors = M.insert i (DoorState 0 True) (gDoors g) }
-      Just (AtMob m) -> talkTo (mbLook m) g
+      Just (AtMob m) | Just j <- gJob g, gArea g == Crypt -> meetCaptive j g
+                     | otherwise -> talkTo (mbLook m) g
       Just (AtPortal q) -> enter q
   where
     inDoorway i = let d = lvDoors (level world (gArea g)) V.! i
                   in any (\(x, z) -> abs (x - dX d) < 0.9 && abs (z - dZ d) < 0.9)
                        ((plX (gPlayer g), plZ (gPlayer g)) : [ (mbX m, mbZ m) | m <- mobsHere g, mbState m /= Dead ])
     enter q = case ptService q of
-      EnterCrypt -> say "The air turns cold and stale." (travel Crypt (lvStart (wCrypt world)))
+      EnterCrypt i | i == openSite g -> say "The air turns cold and stale." (travel Crypt (lvStart (wCrypt world)))
+                   | otherwise -> say "The way is barred. You have no business here." g
       LeaveCrypt -> say "You step out into the open air." (travel Wilds (outside (wWilds world)))
       House | isNight g -> say "The door is barred for the night." g
             | otherwise -> say "The door is locked. Nobody answers." g
       s -> g { gScreen = Talk (ptName q) (greeting s) (Just s) }
-    outside lv = case [ q | q <- lvPortals lv, ptService q == EnterCrypt ] of
+    outside lv = case [ q | q <- lvPortals lv, ptService q == EnterCrypt (openSite g) ] of
       (q : _) -> (ptX q, ptZ q - 1.6, pi)
       [] -> lvStart lv
     travel a (x, z, yaw) = onPlayer (\p -> p { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw, plPitch = 0, plVelY = 0 })
@@ -378,7 +419,9 @@ greeting s = case s of
 -- | Numbered options offered by a service.
 choices :: Service -> Game -> [(String, World -> Game -> Game)]
 choices s g = case s of
-  Tavern -> [("Rest until morning (8 gold)", \_ -> pay 8 sleep), leave]
+  Tavern -> [("Rest until morning (8 gold)", \_ -> pay 8 sleep), work, leave]
+  JobOffer -> [("Take the job", const takeJob), ("Hear about another", const (showOffer . passOver)), ("Not today", const id)]
+  JobTerms -> [("Get back to it", const id), ("Give up the job", const (say "You give up the job." . closeJob))]
   Store -> [("Healing potion (15 gold)", \_ -> pay 15 (say "You pocket the potion." . onPlayer (\p -> p { plPotions = plPotions p + 1 })))]
     ++ [ (weaponName w ++ ", +" ++ percent (weaponPower w - 1) ++ " damage (" ++ show (weaponPrice w) ++ " gold)"
          , \_ -> pay (weaponPrice w) (say ("You buckle on the " ++ map toLower (weaponName w) ++ ".") . onPlayer (\p -> p { plWeapon = w })))
@@ -391,6 +434,11 @@ choices s g = case s of
   _ -> [leave]
   where
     leave = ("Leave", const id)
+    work = case gJob g of
+      Just j | jbState j == Fulfilled -> ("Collect your pay (" ++ show (jbPay j) ++ " gold)", const (getPaid j))
+             | jbState j == Underway -> ("Talk about the job", const (innkeeper (jobPitch j) (Just JobTerms)))
+      _ | gQuest g == Rewarded -> ("Ask about work", const showOffer)
+        | otherwise -> ("Ask about work", const (innkeeper "\"There'll be work once folk stop fearing the road. See the elder first, out at the crossroads. She's looking for someone with a sword.\"" Nothing))
     percent x = show (round (x * 100) :: Int) ++ "%"
     p0 = gPlayer g
     healCost = ceiling ((plMaxHealth p0 - plHealth p0) / 5) :: Int
@@ -406,7 +454,7 @@ talkTo LElder g = case gQuest g of
   Unasked -> talk "\"You carry a sword, so perhaps you'll listen. Veldrane lies in the crypt north of here, and he does not lie still. He has taken the Ashen Chalice from our chapel. Bring it back to me, and what gold the village has is yours.\"" g { gQuest = Seeking }
   Seeking -> talk "\"The road north leads straight to the crypt. He will be in the deepest chamber, furthest from the light.\"" g
   Recovered -> say "You receive 200 gold." (onPlayer (\p -> p { plGold = plGold p + 200 }) g { gQuest = Rewarded, gScreen = Victory })
-  Rewarded -> talk "\"Harrowmere sleeps soundly, thanks to you.\"" g
+  Rewarded -> talk "\"Harrowmere sleeps soundly, thanks to you. If you want more work, ask at the Drowned Lantern.\"" g
   where talk s h = h { gScreen = Talk (nameOf LElder) s Nothing }
 talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1) (floor (r * fromIntegral (length rumours)))) Nothing }
   where
@@ -418,6 +466,113 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
       , "\"A downward chop hits hardest, but it's the easiest to dodge.\""
       , "\"Lights up at the crypt again last night. The elder is beside herself.\""
       , "\"The chapel will close your wounds, for a coin or two.\"" ]
+
+-- Jobs -----------------------------------------------------------------------
+
+-- | The crypt the game is currently set in.
+cryptSpec :: Game -> CryptSpec
+cryptSpec g = case gJob g of
+  Just j -> CryptSpec (jbSeed j) (jbTier j) (jbGoal j)
+  Nothing -> CryptSpec (gSeed g) 0 Story
+
+-- | The only crypt entrance that opens, as an index into 'sites'.
+openSite :: Game -> Int
+openSite = maybe 0 jbSite . gJob
+
+cryptName :: Game -> String
+cryptName = stName . siteAt . openSite
+
+-- | The job the innkeeper would describe now. Every offer has its own crypt,
+-- and consecutive offers are never at the same site.
+jobOnOffer :: Game -> Job
+jobOnOffer g = Job
+  { jbSeed = 1000 + pick 900000 1, jbSite = 1 + n `mod` (length sites - 1), jbTier = tier
+  , jbPay = 60 + 30 * tier + 5 * pick 8 2, jbGoal = goal, jbTarget = target, jbState = Underway }
+  where
+    n = gJobsOffered g
+    pick k salt = hashI k (gSeed g + 7000 + salt) n 3
+    choose xs salt = xs !! pick (length xs) salt
+    tier = min 10 (1 + (charLevel (gPlayer g) - 1 + gJobsDone g) `div` 2)
+    (goal, target) = case (n + gSeed g) `mod` 3 of
+      0 -> (Slay (choose ([LSkeleton, LGhoul] ++ [ LLich | tier >= 3 ]) 4), choose ["Old Marrow", "the Pale Warden", "Hollow Bess", "Sir Aldous the Unquiet", "the Gravewright", "Mother Tallow", "the Lame Reeve"] 5)
+      1 -> (Fetch, choose ["the Widow's Cup", "the Saltmarsh Chalice", "the Bellfounder's Goblet", "the Bishop's Cup", "the Wedding Cup of Harrow"] 6)
+      _ -> let who = pick 6 7 in (Rescue (LVillager who), choose (if odd who then ["Maud", "Elsbeth", "Rowena"] else ["Osric", "Wat", "Piers"]) 8)
+
+innkeeper :: String -> Maybe Service -> Game -> Game
+innkeeper s svc g = g { gScreen = Talk "The Drowned Lantern" s svc }
+
+showOffer :: Game -> Game
+showOffer g = innkeeper (jobPitch (jobOnOffer g)) (Just JobOffer) g
+
+jobPitch :: Job -> String
+jobPitch j = "\"" ++ story ++ " It's " ++ stWhere site ++ ". Pays " ++ show (jbPay j) ++ " gold.\" (Danger " ++ show (jbTier j) ++ " of 10)"
+  where
+    site = siteAt (jbSite j)
+    place = lowerThe (stName site)
+    story = case jbGoal j of
+      Slay l -> "Something has moved into " ++ place ++ ". They call it " ++ jbTarget j ++ ", a " ++ kindOf l ++ " and stronger than most. Put it down."
+      Rescue _ -> jbTarget j ++ " went into " ++ place ++ " on a dare and hasn't come out. Find them, and clear the way home."
+      _ -> capital (jbTarget j) ++ " lies in the deepest room of " ++ place ++ ", and the family wants it back."
+    kindOf l = if l == LLich then "dead sorcerer" else nameOf l
+
+lowerThe, capital :: String -> String
+lowerThe s = if "The " `isPrefixOf` s then 't' : drop 1 s else s
+capital s = case s of (c : cs) -> toUpper c : cs; [] -> []
+
+passOver :: Game -> Game
+passOver g = g { gJobsOffered = gJobsOffered g + 1 }
+
+-- | Accept the job on offer: its crypt replaces the last one.
+takeJob :: Game -> Game
+takeJob g = say ("Your compass points to " ++ lowerThe (cryptName g') ++ ".") g'
+    { gMobs = M.insert Crypt (mobsIn spec crypt) (gMobs g), gItems = M.insert Crypt (itemsIn crypt) (gItems g) }
+  where
+    g' = passOver g { gJob = Just (jobOnOffer g), gDoors = M.empty, gSeen = S.empty }
+    spec = cryptSpec g'
+    crypt = buildCrypt spec
+
+closeJob :: Game -> Game
+closeJob g = g { gJob = fmap (\j -> j { jbState = Closed }) (gJob g) }
+
+getPaid :: Job -> Game -> Game
+getPaid j g = say ("You are paid " ++ show (jbPay j) ++ " gold.")
+  (onPlayer (\p -> p { plGold = plGold p + jbPay j }) (closeJob g) { gJobsDone = gJobsDone g + 1 })
+
+fulfil :: String -> Game -> Game
+fulfil s g = say (s ++ " Return to the Drowned Lantern.") g { gJob = fmap (\j -> j { jbState = Fulfilled }) (gJob g) }
+
+meetCaptive :: Job -> Game -> Game
+meetCaptive j g
+  | jbState j == Underway = speak "\"You came! I thought I'd die down here. Go on ahead, and I'll follow the way you cleared.\"" (fulfil (jbTarget j ++ " is safe.") g)
+  | otherwise = speak "\"Go on, I'm right behind you.\"" g
+  where speak s h = h { gScreen = Talk (jbTarget j) s Nothing }
+
+-- | Notice when a hunted monster has been killed.
+checkQuarry :: Game -> Game
+checkQuarry g = case (gJob g, M.lookup Crypt (gMobs g)) of
+  (Just j, Just (m : _)) | Slay _ <- jbGoal j, jbState j == Underway, mbState m == Dead -> fulfil "It is done." g
+  _ -> g
+
+-- | Where the current quest leads, for the compass and map.
+objective :: World -> Game -> Maybe (Float, Float)
+objective world g
+  | gArea g == Crypt = if done then portal LeaveCrypt (wCrypt world) else Nothing
+  | otherwise = case gJob g of
+      Just j | jbState j == Underway -> gate
+             | otherwise -> tavern
+      Nothing -> case gQuest g of
+        Seeking -> gate
+        Rewarded -> tavern
+        _ -> case [ (mbX m, mbZ m) | m <- mobsHere g, mbLook m == LElder ] of (p : _) -> Just p; [] -> Nothing
+  where
+    done = maybe (gQuest g == Recovered) ((== Fulfilled) . jbState) (gJob g)
+    gate = portal (EnterCrypt (openSite g)) (wWilds world)
+    tavern = portal Tavern (wWilds world)
+    portal s lv = case [ (ptX q, ptZ q) | q <- lvPortals lv, ptService q == s ] of (p : _) -> Just p; [] -> Nothing
+
+-- | How much harder monsters hit in tougher crypts.
+menace :: Game -> Float
+menace g = if gArea g == Crypt then 1 + 0.07 * fromIntegral (csTier (cryptSpec g)) else 1
 
 -- | Seconds a spell flies before fizzling out.
 shotLife :: Float
@@ -493,12 +648,16 @@ fight world dt inp g = case gSwing g of
     rouse i h = setMobs [ if j == i && mbState m == Calm then m { mbState = Hunting } else m | (j, m) <- zip [0 ..] (mobsHere h) ] h
 
 damageMob :: Int -> Float -> Game -> Game
-damageMob i dmg g = foldr say (setMobs (map snd results) g) [ "You have slain " ++ article (mbLook m) ++ "." | (True, m) <- results ]
+damageMob i dmg g = foldr say (setMobs (map snd results) g) [ "You have slain " ++ victim j (mbLook m) ++ "." | (j, (True, m)) <- zip [0 :: Int ..] results ]
   where
     results = [ if j == i && mbState m /= Dead then hit m else (False, m) | (j, m) <- zip [0 ..] (mobsHere g) ]
     hit m | mbHealth m <= dmg = (True, m { mbHealth = 0, mbState = Dead })
           | otherwise = (False, m { mbHealth = mbHealth m - dmg, mbState = case mbState m of Winding t -> Winding (t + 0.15); Calm -> Hunting; s -> s })
-    article l = if l == LLich then nameOf l else "a " ++ nameOf l
+    victim j l = case gJob g of
+      Just job | gArea g == Crypt, j == 0, Slay _ <- jbGoal job -> jbTarget job
+               | l == LLich -> "a dead sorcerer"
+      _ | l == LLich -> nameOf l
+        | otherwise -> "a " ++ nameOf l
 
 hurtPlayer :: Float -> Game -> Game
 hurtPlayer raw g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }
@@ -541,7 +700,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
             | t > dt -> put m { mbState = Winding (t - dt) } g
             | d < 2.4 && levelWith ->
                 let (r1, g1) = roll (put m { mbState = Striking 0.5 } g); (r2, g2) = roll g1
-                in if r1 < 0.78 - plAthletics p / 300 then hurtPlayer (damageOf l * (0.5 + r2)) g2 else say "You dodge the blow." g2
+                in if r1 < 0.78 - plAthletics p / 300 then hurtPlayer (damageOf l * menace g * (0.5 + r2)) g2 else say "You dodge the blow." g2
             | otherwise -> put m { mbState = Striking 0.4 } g
           Striking t
             | t > dt -> put m { mbState = Striking (t - dt) } g
@@ -550,7 +709,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
         hex = let k = 8 / max 0.1 d; y = lvFloor lv (mbX m) (mbZ m) + 1.5
               in Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife False
         wander
-          | l == LElder || d < 3 = put m { mbAnim = 0 } g
+          | l == LElder || gArea g == Crypt || d < 3 = put m { mbAnim = 0 } g
           | otherwise =
               -- Pick a new heading every few seconds; stand still a third of the time.
               let beat = ffloor (mbAnim m / 4) + i * 57
@@ -569,7 +728,7 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
     go g s
       | shLife s <= 0 || blockedAt world g x z || y < lvFloor lv x z || y > lvCeil lv x z = g
       | shMine s, i : _ <- struckAt lv g x y z = damageMob i dmg g'
-      | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = hurtPlayer (6 + 8 * r) g'
+      | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = hurtPlayer ((6 + 8 * r) * menace g) g'
       | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }
       where
         p = gPlayer g
@@ -592,6 +751,7 @@ pickUp g = foldl collect g { gItems = M.insert (gArea g) rest (gItems g) } taken
     collect h i = case itLoot i of
       LootGold n -> say ("You find " ++ show n ++ " gold.") (onPlayer (\q -> q { plGold = plGold q + n }) h)
       LootPotion -> say "You find a healing potion." (onPlayer (\q -> q { plPotions = plPotions q + 1 }) h)
+      LootRelic | Just j <- gJob h -> fulfil ("You have " ++ jbTarget j ++ "!") h
       LootRelic -> say "You have the Ashen Chalice! Return to the elder." h { gQuest = Recovered }
 
 -- | Mark crypt cells near the player as seen, for the automap.
@@ -607,8 +767,19 @@ checkDeath :: Game -> Game
 checkDeath g = if plHealth (gPlayer g) <= 0 then g { gScreen = Slain } else g
 
 questLine :: Game -> String
-questLine g = case gQuest g of
+questLine g = case gJob g of
+  Just j | jbState j == Fulfilled -> "Collect your pay at the Drowned Lantern."
+         | jbState j == Underway -> case jbGoal j of
+             Slay _ -> "Slay " ++ jbTarget j ++ inside j
+             Rescue _ -> "Find " ++ jbTarget j ++ inside j
+             _ -> "Recover " ++ jbTarget j ++ inside j
+         | otherwise -> "Jobs done: " ++ show (gJobsDone g) ++ ". The Drowned Lantern may have more work."
+  Nothing -> storyLine g
+  where inside j = let s = siteAt (jbSite j) in " in " ++ lowerThe (stName s) ++ ", " ++ stWhere s ++ "."
+
+storyLine :: Game -> String
+storyLine g = case gQuest g of
   Unasked -> "Speak with Elder Maerwyn at the crossroads."
   Seeking -> "Recover the Ashen Chalice from the crypt to the north."
   Recovered -> "Return the Ashen Chalice to Elder Maerwyn."
-  Rewarded -> "The Ashen Chalice is home. Harrowmere is grateful."
+  Rewarded -> "The Ashen Chalice is home. Ask at the Drowned Lantern for work."

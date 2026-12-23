@@ -42,6 +42,14 @@ sees files that have been `git add`ed.
 | -, = | Volume down, up |
 | Esc | Close menu, or quit |
 
+## Jobs
+
+Once the elder's quest is done, the Drowned Lantern has endless work: hunt a
+named monster, recover an heirloom, or find someone who went missing. Every job
+has a newly generated crypt at one of three sites in the hills. They grow more
+dangerous, and pay better, as you level and finish more of them. The flame
+mark on the compass and map shows where to go.
+
 ## Layout
 
 | Module | Role |
