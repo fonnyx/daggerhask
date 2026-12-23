@@ -175,7 +175,7 @@ inventory fr p = do
 automap :: World -> Frame -> Game -> IO ()
 automap world fr g = do
   dimRect fr 0 0 screenW screenH 6
-  drawCentered fr 5 gold (if indoors then cryptName g else "Harrowmere")
+  drawCentered fr 5 gold (if indoors then cryptName g else whereabouts g)
   forM_ [-(halfH `div` px) .. halfH `div` px] $ \j -> forM_ [-(150 `div` px) .. 150 `div` px] $ \i -> do
     let c = lvMapCell lv (cx + i) (cz + j)
     when (c /= 0 && (not indoors || S.member (cx + i, cz + j) (gSeen g))) $

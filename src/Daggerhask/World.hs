@@ -1,7 +1,7 @@
 -- | Static level data shared by the overworld and the dungeon.
 module Daggerhask.World
   ( Area (..), Level (..), Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), Loot (..)
-  , Vtx (..), Tri (..), Chunk (..), quad, mkChunks
+  , Vtx (..), Tri (..), Chunk (..), quad, mkChunk, mkChunks
   ) where
 
 import qualified Data.Map.Strict as M
@@ -36,15 +36,17 @@ data Loot = LootGold !Int | LootPotion | LootRelic deriving (Eq, Show, Read)
 
 data Level = Level
   { lvArea :: !Area
-  , lvChunks :: !(V.Vector Chunk)
+  , lvChunksNear :: Float -> Float -> Float -> [Chunk]  -- ^ those within a distance of a point, and perhaps others
   , lvFloor :: Float -> Float -> Float  -- ^ ground height
   , lvCeil :: Float -> Float -> Float
   , lvSolid :: Float -> Float -> Bool   -- ^ inside a wall or building
-  , lvProps :: [Prop]
+  , lvDeep :: Float -> Float -> Bool    -- ^ in water too deep to wade
+  , lvPropsNear :: Float -> Float -> Float -> [Prop]  -- ^ as 'lvChunksNear'
   , lvObstacles :: Float -> Float -> [Obstacle]  -- ^ those within a metre of a point, and perhaps others
-  , lvPortals :: [Portal]
+  , lvPortals :: [Portal]               -- ^ every one, nearest the start first
+  , lvPortalsNear :: Float -> Float -> [Portal]  -- ^ those within a few metres of a point, and perhaps others
   , lvDoors :: V.Vector Door
-  , lvSpawns :: [(Look, Float, Float)]
+  , lvSpawns :: [(Look, Float, Float)]  -- ^ creatures there at the start of the game
   , lvLoot :: [(Loot, Float, Float)]
   , lvStart :: (Float, Float, Float)    -- ^ x, z, yaw
   , lvCell :: !Float                    -- ^ automap cell size
@@ -68,15 +70,17 @@ data Chunk = Chunk
   }
 
 mkChunks :: Float -> [Tri] -> V.Vector Chunk
-mkChunks size tris = V.fromList (map build (M.elems buckets))
+mkChunks size tris = V.fromList (map mkChunk (M.elems buckets))
   where
     buckets = M.fromListWith (++) [ (key t, [t]) | t <- tris ]
     key (Tri _ (Vtx x _ z _ _ _) (Vtx x' _ z' _ _ _) (Vtx x'' _ z'' _ _ _)) =
       (ffloor ((x + x' + x'') / 3 / size), ffloor ((z + z' + z'') / 3 / size))
-    build ts =
-      let vs = concat [ [a, b, c] | Tri _ a b c <- ts ]
-          xs = [ x | Vtx x _ _ _ _ _ <- vs ]; zs = [ z | Vtx _ _ z _ _ _ <- vs ]
-          cx = (minimum xs + maximum xs) / 2; cz = (minimum zs + maximum zs) / 2
-          r = maximum [ sqrt ((x - cx) * (x - cx) + (z - cz) * (z - cz)) | (x, z) <- zip xs zs ]
-      in Chunk cx cz r (U.fromList [ fromEnum t | Tri t _ _ _ <- ts ])
-           (U.fromList (concat [ [x, y, z, u, v, l] | Vtx x y z u v l <- vs ]))
+
+-- | One chunk from some triangles, of which there must be at least one.
+mkChunk :: [Tri] -> Chunk
+mkChunk ts = Chunk cx cz r (U.fromList [ fromEnum t | Tri t _ _ _ <- ts ]) (U.fromList (concat [ [x, y, z, u, v, l] | Vtx x y z u v l <- vs ]))
+  where
+    vs = concat [ [a, b, c] | Tri _ a b c <- ts ]
+    xs = [ x | Vtx x _ _ _ _ _ <- vs ]; zs = [ z | Vtx _ _ z _ _ _ <- vs ]
+    cx = (minimum xs + maximum xs) / 2; cz = (minimum zs + maximum zs) / 2
+    r = maximum [ sqrt ((x - cx) * (x - cx) + (z - cz) * (z - cz)) | (x, z) <- zip xs zs ]

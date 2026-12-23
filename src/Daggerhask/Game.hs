@@ -2,7 +2,7 @@
 -- by a time slice given the player's input.
 module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
-  , Job (..), JobState (..), jobOnOffer, objective, cryptName
+  , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Input (..), noInput, newGame, readSave, step, castTime, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
@@ -18,7 +18,8 @@ import Text.Read (readMaybe)
 
 import Daggerhask.Dungeon (CryptSpec (..), Goal (..), buildCrypt)
 import Daggerhask.Noise (ffloor, hash, hashI)
-import Daggerhask.Overworld (Site (..), buildWilds, siteAt, sites)
+import Daggerhask.Overworld (buildWilds, folkOf)
+import Daggerhask.Province
 import Daggerhask.Sprites (Look (..), Material (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
 import Daggerhask.World
 
@@ -103,6 +104,7 @@ data Game = Game
   , gSeen :: S.Set (Int, Int)          -- ^ explored crypt cells
   , gJob :: Maybe Job
   , gJobsDone, gJobsOffered :: !Int
+  , gTown :: !Int                      -- ^ the settlement whose people are about
   , gRolls :: !Int                     -- ^ random numbers drawn so far
   } deriving (Eq, Show, Read)
 
@@ -128,7 +130,7 @@ newGame world seed = Game
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing
   , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gQuest = Unasked, gSeen = S.empty
-  , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gRolls = 0
+  , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gRolls = 0
   }
   where
     (x, z, yaw) = lvStart (wWilds world)
@@ -152,7 +154,8 @@ readSave s0 = readMaybe (foldl upgrade s0
   [ ("gCast = ", "Nothing, ", "gLog = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
-  , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ") ])
+  , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
+  , ("gTown = ", "0, ", "gRolls = ") ])
   where
     -- If a field is missing, put it and its value in front of the next field.
     upgrade s (field, value, next)
@@ -201,7 +204,7 @@ slide world g r y (x, z) (dx, dz)
     lv = level world (gArea g)
     x' = if free (x + dx) z then x + dx else x
     z' = if free x' (z + dz) then z + dz else z
-    free a b = and [ not (blockedAt world g p q) && lvFloor lv p q <= y + 0.65 | i <- [-r, 0, r], j <- [-r, 0, r], let p = a + i, let q = b + j ]
+    free a b = and [ not (blockedAt world g p q) && lvFloor lv p q <= y + 0.65 && not (lvDeep lv p q && not (lvDeep lv x z)) | i <- [-r, 0, r], j <- [-r, 0, r], let p = a + i, let q = b + j ]
     touching (a, b) = or [ apart o a b < obRadius o + r - 0.001 | o <- lvObstacles lv a b ]
     apart o a b = sqrt ((a - obX o) ^ (2 :: Int) + (b - obZ o) ^ (2 :: Int))
     -- Pushing straight out of a round obstacle carries the body around it.
@@ -399,7 +402,7 @@ step world dt inp g = case gScreen g of
     | Just n <- inChoice inp, gSwing g == Nothing -> live (ready n g)
     | otherwise -> live g
   where
-    live = checkDeath . checkQuarry . pickUp . explore . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
+    live = checkDeath . checkQuarry . pickUp . explore . gather . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
          . magic world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt
 
 tick :: World -> Float -> Game -> Game
@@ -470,7 +473,7 @@ focus world g
     lv = level world (gArea g)
     near = [ (d, t) | (x, z, reach, t) <- things, let d = distTo p x z, d < reach, angleOff p x z < 0.7 || d < 0.6 ]
     things = [ (dX d, dZ d, 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)), not (within d) ]
-          ++ [ (ptX q, ptZ q, 3, AtPortal q) | q <- lvPortals lv ]
+          ++ [ (ptX q, ptZ q, 3, AtPortal q) | q <- lvPortalsNear lv (plX p) (plZ p) ]
           ++ [ (mbX m, mbZ m, 3, AtMob m) | m <- mobsHere g, not (hostile (mbLook m)) ]
     -- A door cannot shut on the player, so standing in one must not hide the next.
     within d = abs (plX p - dX d) < 0.9 && abs (plZ p - dZ d) < 0.9
@@ -545,7 +548,8 @@ choices s g = case s of
     work = case gJob g of
       Just j | jbState j == Fulfilled -> ("Collect your pay (" ++ show (jbPay j) ++ " gold)", const (getPaid j))
              | jbState j == Underway -> ("Talk about the job", const (innkeeper (jobPitch j) (Just JobTerms)))
-      _ | gQuest g == Rewarded -> ("Ask about work", const showOffer)
+      _ | tnId (here g) /= 0 -> ("Ask about work", const (innkeeper ("\"Nothing here for a stranger. They always need swords at " ++ tnTavern home ++ ", in Harrowmere.\"") Nothing))
+        | gQuest g == Rewarded -> ("Ask about work", const showOffer)
         | otherwise -> ("Ask about work", const (innkeeper "\"There'll be work once folk stop fearing the road. See the elder first, out at the crossroads. She's looking for someone with a sword.\"" Nothing))
     shop = case gScreen g of Talk who _ _ -> who; _ -> ""
     -- Nothing worse than what the player has of the same kind.
@@ -571,16 +575,35 @@ talkTo LElder g = case gQuest g of
 talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1) (floor (r * fromIntegral (length rumours)))) Nothing }
   where
     (r, g') = roll g
-    rumours =
+    rumours = if tnId (here g) == 0 then ofHarrowmere else ofElsewhere (here g)
+    ofElsewhere t =
+      [ "\"You've found " ++ tnName t ++ ". Not much of a " ++ kindName (tnKind t) ++ ", but it's ours.\""
+      , "\"There's beds at " ++ lowerThe (tnTavern t) ++ ", if you've eight gold.\"" ]
+      ++ [ "\"Keep clear of " ++ lowerThe (stName s) ++ ", out " ++ stWhere s ++ ". Nobody goes there now.\"" | s <- sites, stTown s == tnId t ]
+      ++ [ "\"Follow the road " ++ bearingName (tnX o - tnX t) (tnZ o - tnZ t) ++ " and you'll come to " ++ tnName o ++ ".\"" | o <- neighbours t ]
+      ++ common
+    ofHarrowmere =
       [ "\"The Drowned Lantern has beds, west side of the crossroads. Don't ask how it got the name.\""
       , "\"Oswin sells steel and mail across from the tavern. There's silver too, if you've the coin.\""
-      , "\"A blade just skids off a skeleton. Take a mace to it, and hear it crack.\""
-      , "\"A downward chop hits hardest, but it's the easiest to dodge.\""
       , "\"Lights up at the crypt again last night. The elder is beside herself.\""
+      , "\"The chapel will close your wounds, for a coin or two.\"" ] ++ common
+    common =
+      [ "\"A blade just skids off a skeleton. Take a mace to it, and hear it crack.\""
+      , "\"A downward chop hits hardest, but it's the easiest to dodge.\""
       , "\"Wolves come down from the hills after dark. You'll hear them before you see them.\""
       , "\"Steel goes through a wraith like smoke. Fire doesn't, nor silver.\""
-      , "\"If a heap of gold winks at you, hit it.\""
-      , "\"The chapel will close your wounds, for a coin or two.\"" ]
+      , "\"If a heap of gold winks at you, hit it.\"" ]
+
+-- | What to call the part of the surface the player is in.
+whereabouts :: Game -> String
+whereabouts g
+  | d < townRadius (tnKind t) + 40 = tnName t
+  | otherwise = "The wilds near " ++ tnName t
+  where (t, d) = townNear (plX (gPlayer g)) (plZ (gPlayer g))
+
+-- | Settlements that a road leads to.
+neighbours :: Town -> [Town]
+neighbours t = [ townAt (if rdFrom r == tnId t then rdTo r else rdFrom r) | r <- roads, tnId t `elem` [rdFrom r, rdTo r] ]
 
 -- Jobs -----------------------------------------------------------------------
 
@@ -601,7 +624,7 @@ cryptName = stName . siteAt . openSite
 -- and consecutive offers are never at the same site.
 jobOnOffer :: Game -> Job
 jobOnOffer g = Job
-  { jbSeed = 1000 + pick 900000 1, jbSite = 1 + n `mod` (length sites - 1), jbTier = tier
+  { jbSeed = 1000 + pick 900000 1, jbSite = 1 + n `mod` 3, jbTier = tier
   , jbPay = 60 + 30 * tier + 5 * pick 8 2, jbGoal = goal, jbTarget = target, jbState = Underway }
   where
     n = gJobsOffered g
@@ -614,7 +637,7 @@ jobOnOffer g = Job
       _ -> let who = pick 6 7 in (Rescue (LVillager who), choose (if odd who then ["Maud", "Elsbeth", "Rowena"] else ["Osric", "Wat", "Piers"]) 8)
 
 innkeeper :: String -> Maybe Service -> Game -> Game
-innkeeper s svc g = g { gScreen = Talk "The Drowned Lantern" s svc }
+innkeeper s svc g = g { gScreen = Talk (tnTavern (here g)) s svc }
 
 showOffer :: Game -> Game
 showOffer g = innkeeper (jobPitch (jobOnOffer g)) (Just JobOffer) g
@@ -790,8 +813,24 @@ hurtPlayer raw g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g 
 wolvesBold :: Game -> Bool
 wolvesBold g = isNight g && gArea g == Wilds && not (nearVillage (plX p) (plZ p)) where p = gPlayer g
 
+-- | Too close to any settlement for beasts.
 nearVillage :: Float -> Float -> Bool
-nearVillage x z = (x - 256) ^ (2 :: Int) + (z - 256) ^ (2 :: Int) < 75 * 75
+nearVillage x z = let (t, d) = townNear x z in d < townRadius (tnKind t) + 11
+
+-- | The settlement the player is in, or the nearest one.
+here :: Game -> Town
+here g = fst (townNear (plX p) (plZ p)) where p = gPlayer g
+
+-- | Coming up to another settlement, meet its people. Those of the last one
+-- are forgotten, but wolves on the player's trail are not.
+gather :: Game -> Game
+gather g
+  | gArea g /= Wilds || tnId t == gTown g || d > townRadius (tnKind t) + 120 = g
+  | otherwise = setMobs (folk ++ [ m | m <- mobsHere g, mbLook m == LWolf ]) g { gTown = tnId t }
+  where
+    p = gPlayer g
+    (t, d) = townNear (plX p) (plZ p)
+    folk = [ Mob l x z (maxHealthOf l) (hash 3 i 0) 0 Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
 
 -- | Now and then a wolf pack picks up the player's trail, given the time
 -- before this step. A pack left far behind is forgotten.
@@ -893,9 +932,11 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
               -- Pick a new heading every few seconds; stand still a third of the time.
               let beat = ffloor (mbAnim m / 4) + i * 57
                   yaw = hash 881 beat i * 2 * pi
-                  home = atan2 (256 - mbX m) (256 - mbZ m)
-                  far = abs (mbX m - 256) > 50 || abs (mbZ m - 256) > 60
-              in if hash 882 beat i < 0.33 then put m g else put (walk (if far then home else yaw) (speedOf l) m) g
+                  town = townAt (gTown g)
+                  (hx, hz) = halfExtent (tnKind town)
+                  home' = atan2 (tnX town - mbX m) (tnZ town - mbZ m)
+                  far = abs (mbX m - tnX town) > hx - 10 || abs (mbZ m - tnZ town) > hz + 2
+              in if hash 882 beat i < 0.33 then put m g else put (walk (if far then home' else yaw) (speedOf l) m) g
 
 -- | Seconds a wolf spends darting away after a bite.
 wolfRetreat :: Float

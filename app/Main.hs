@@ -203,7 +203,7 @@ keyDown _ = Nothing
 moveTo :: World -> Game -> IO World
 moveTo w g
   | wSpec w' == wSpec w = pure w
-  | otherwise = w' <$ forkIO (mapM_ evaluate (lvChunks (wCrypt w')))
+  | otherwise = w' <$ forkIO (mapM_ evaluate (lvChunksNear (wCrypt w') 0 0 0))
   where w' = worldFor w g
 
 -- | Advance the session one frame. Returns whether to quit, and new sounds.

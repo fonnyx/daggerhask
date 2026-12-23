@@ -22,6 +22,7 @@ data Tex
   | TTimber | TTimberWindow | TTimberDoor
   | TAshlar | TAshlarWindow | TAshlarDoor
   | TShingle | TSlate | TDoor | TPortal
+  | THeath | TMarsh | TSnow | TWater | TThatch
   deriving (Eq, Show, Enum, Bounded)
 
 textures :: V.Vector Texture
@@ -62,6 +63,19 @@ paint t x y = case t of
   TSlate        -> shingle Sky 3.6 x y
   TDoor         -> planks x y
   TPortal       -> portal x y
+  THeath
+    | tile 57 8 x y > 0.53 -> col Violet (3.4 + 6 * tile 58 16 x y + 2.4 * grain 17 x y)
+    | otherwise -> col Olive (3 + 6 * tile 52 8 x y + 3 * grain 5 x y)
+  TMarsh
+    | tile 59 4 x y > 0.6 -> col Moss (2 + 3 * tile 41 8 x y)
+    | otherwise -> col Olive (2 + 7 * tile 52 8 x y + 2.6 * grain 18 x y)
+  TSnow
+    | tile 55 4 x y < 0.36 -> col Stone (5 + 6 * tile 55 8 x y + 2 * grain 7 x y)
+    | otherwise -> col Sky (11 + 4 * tile 56 4 x y + 1.2 * grain 19 x y)
+  TWater        -> let ripple = tile 60 4 x ((y * 3) `mod` 64) in col Blue (3.6 + 4 * ripple + (if ripple > 0.66 then 3 else 0) + 0.8 * grain 20 x y)
+  TThatch
+    | y `mod` 16 == 15 -> col Brown (2 + 2 * hash 82 x y)
+    | otherwise -> col Tan (4 + fromIntegral (y `mod` 16) * 0.12 + 4 * noise 83 64 (fromIntegral x) (fromIntegral y / 8) + 1.6 * grain 21 x y)
 
 ashlar :: Int -> Int -> Word8
 ashlar = blocks Tan 61 16 16 6.8

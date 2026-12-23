@@ -21,6 +21,8 @@ library
                       Daggerhask.Raster
                       Daggerhask.World
                       Daggerhask.Dungeon
+                      Daggerhask.Province
+                      Daggerhask.Atlas
                       Daggerhask.Overworld
                       Daggerhask.Game
                       Daggerhask.Render

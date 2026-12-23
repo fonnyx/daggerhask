@@ -6,6 +6,9 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import qualified Data.Vector as V
 
 import Daggerhask.Game
+import Daggerhask.Overworld (arrival)
+import Daggerhask.Province hiding (centre)
+import Daggerhask.Noise (hash)
 import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
 import Daggerhask.World
 
@@ -19,6 +22,12 @@ scenes world seed =
   , ("zenith", lookUp 1.2 playing)
   , ("zenith-dusk", lookUp 1.2 playing { gClock = 19 * 60 })
   , ("zenith-night", lookUp 1.2 playing { gClock = 23 * 60 })
+  , ("city", visit [ t | t <- towns, tnKind t == City ])
+  , ("market", visit [ t | t <- towns, tnKind t == Market ])
+  , ("hamlet", visit [ t | t <- towns, tnKind t == Hamlet, landAt (tnX t) (tnZ t) == Highland ])
+  , ("fen-road", along Fen), ("heath-road", along Heath), ("highland-road", along Highland), ("woods-road", along Woods)
+  , ("lake", country Fen (\y -> y > waterLevel && y < waterLevel + 0.6)), ("heath", country Heath (const True)), ("woods", country Woods (const True)), ("peaks", country Highland (> 58))
+  , ("town-map", (visit [ t | t <- towns, tnKind t == City ]) { gScreen = Automap })
   , ("sky", lookUp 0.55 playing)
   , ("crypt-gate", at Wilds 257 366 0 playing)
   , ("hills", at Wilds 180 330 2.4 playing)
@@ -68,6 +77,11 @@ scenes world seed =
     working = choose 1 offered
     jobCrypt = let w = worldFor world working; (x, z, yaw) = lvStart (wCrypt w)
                in working { gArea = Crypt, gLog = [], gPlayer = (gPlayer working) { plX = x, plZ = z + 0.6, plY = lvFloor (wCrypt w) x z, plYaw = yaw } }
+    -- Coming into the first of some towns, or standing somewhere typical.
+    visit ts = let (x, z, yaw) = arrival (head' home ts) in settled (at Wilds x z yaw playing)
+    along l = let (x, z, yaw) = head' (256, 256, 0) [ (a, b, atan2 (c - a) (d - b)) | r <- roads, let p = rdPath r, ((a, b), (c, d)) <- drop 9 (zip p (drop 1 p)), landAt a b == l, landAt c d == l, snd (townNear a b) > 280 ] in settled (at Wilds x z yaw playing)
+    country l ok = let (x, z) = head' (256, 256) [ (a, b) | i <- [0 .. 9999 :: Int], let a = 256 + 3400 * (2 * hash 1 i 0 - 1), let b = 256 + 3400 * (2 * hash 2 i 0 - 1), landAt a b == l, ok (groundAt a b), snd (townNear a b) > 300, roadDist a b > 30 ] in settled (at Wilds x z 0.6 playing)
+    head' d xs = case xs of (y : _) -> y; [] -> d
     settled g = iterate (step world 0.05 noInput) g !! 4
     lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }

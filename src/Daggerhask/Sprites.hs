@@ -23,6 +23,7 @@ data MobFrame = FIdle | FWalkA | FWalkB | FWindup | FStrike | FCorpse
 
 data Sprite
   = SOak | SPine | SBirch | SBush | SBoulder | SBarrel
+  | SReeds | SDeadTree | SHeather | SSign
   | STorch !Int | SFire !Int | SGold | SPotion | SRelic
   | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1
   | SMob !Look !MobFrame
@@ -31,7 +32,7 @@ data Sprite
 -- | Every sprite the game can show, for building a cache up front.
 allSprites :: [Sprite]
 allSprites =
-  [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SGold, SPotion, SRelic]
+  [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SReeds, SDeadTree, SHeather, SSign, SGold, SPotion, SRelic]
   ++ [ f i | f <- [STorch, SFire, SLure], i <- [0, 1] ]
   ++ [ SMob l f | l <- monsters ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
 
@@ -99,6 +100,10 @@ sprite s = case s of
   SBarrel -> render 64 64
     [ Cap Brown 6 32 24 17 32 50 17, Ell Brown 3 32 16 15 6
     , Bar Grey 6 14 28 2 50 28 2, Bar Grey 6 14 48 2 50 48 2 ]
+  SReeds -> render 32 32 [ Bar (if even i then Olive else Moss) (6 + 4 * hash 35 i 0) x 32 1.1 (x + 9 * (hash 36 i 0 - 0.5)) (4 + 14 * hash 37 i 0) 0.6 | i <- [0 .. 22 :: Int], let x = 3 + 26 * hash 38 i 0 ]
+  SDeadTree -> render 64 128 (Cap Grey 4 30 122 5 33 58 3 : [ Cap Grey 4.5 a b r c d 0.8 | (a, b, r, c, d) <- [(33, 62, 3, 36, 14), (31, 86, 2.4, 10, 56), (17, 65, 1.4, 16, 40), (32, 74, 2.4, 54, 46), (45, 57, 1.4, 44, 34), (35, 38, 1.6, 22, 20), (35, 32, 1.4, 48, 14)] ])
+  SHeather -> render 32 32 (leaves Violet 6 12 [(10, 25, 9, 6), (22, 25, 9, 6), (16, 22, 9, 6)])
+  SSign -> render 64 64 [Cap Brown 5 32 62 2.6 32 8 2.2, Bar Tan 8 8 18 5 50 18 5, Bar Brown 3 14 18 0.8 44 18 0.8, Bar Tan 7 16 32 5 58 32 5, Bar Brown 3 22 32 0.8 52 32 0.8]
   STorch f -> render 32 64
     [ Bar Grey 4 16 60 3 16 34 5, Cap Brown 5 16 36 4 16 28 5
     , Glow Fire 4 (15 + j f) 20 8 13, Glow Fire 8 (16 - j f) 23 5 8, Glow Fire 11 16 25 3 4 ]

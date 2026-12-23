@@ -104,13 +104,15 @@ plan seed = Plan cells start boss rooms
 buildCrypt :: CryptSpec -> Level
 buildCrypt (CryptSpec seed tier goal) = Level
   { lvArea = Crypt
-  , lvChunks = mkChunks (4 * cellSize) (concatMap cellTris (M.toList cells) ++ gate)
+  , lvChunksNear = \_ _ _ -> chunks
   , lvFloor = \x z -> maybe 0 cFloor (at x z)
   , lvCeil = \x z -> maybe 3 cCeil (at x z)
   , lvSolid = \x z -> maybe True (const False) (at x z)
+  , lvDeep = \_ _ -> False
   , lvObstacles = \_ _ -> []
-  , lvProps = [ Prop (STorch 0) x (y - 0.5) z 0.5 1 | (x, y, z) <- torches ]
-  , lvPortals = [Portal (mid gx) (fromIntegral gz * cellSize) LeaveCrypt "Way out"]
+  , lvPropsNear = \_ _ _ -> props
+  , lvPortals = portals
+  , lvPortalsNear = \_ _ -> portals
   , lvDoors = V.fromList doors
   , lvSpawns = spawns
   , lvLoot = loot
@@ -124,6 +126,9 @@ buildCrypt (CryptSpec seed tier goal) = Level
   where
     pl = plan seed
     cells = plCells pl
+    chunks = V.toList (mkChunks (4 * cellSize) (concatMap cellTris (M.toList cells) ++ gate))
+    props = [ Prop (STorch 0) x (y - 0.5) z 0.5 1 | (x, y, z) <- torches ]
+    portals = [Portal (mid gx) (fromIntegral gz * cellSize) LeaveCrypt "Way out"]
     grid = V.fromList [ M.lookup (x, z) cells | z <- [0 .. gridSize - 1], x <- [0 .. gridSize - 1] ]
     look x z | x < 0 || z < 0 || x >= gridSize || z >= gridSize = Nothing
              | otherwise = V.unsafeIndex grid (z * gridSize + x)

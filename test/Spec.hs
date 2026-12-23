@@ -5,22 +5,39 @@ module Main (main) where
 import Control.Monad (unless)
 import Data.List (minimumBy)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import Data.Ord (comparing)
 import qualified Data.Vector.Unboxed as U
+import System.Environment (getArgs)
 import System.Exit (exitFailure)
+import System.IO (BufferMode (..), hSetBuffering, stdout)
+import Text.Read (readMaybe)
 
 import Daggerhask.Cues
 import Daggerhask.Dungeon
 import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
+import Daggerhask.Overworld (arrival, folkOf)
+import Daggerhask.Province hiding (centre)
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
 import Daggerhask.World
 
 main :: IO ()
 main = do
-  results <- mapM run
+  hSetBuffering stdout LineBuffering
+  args <- getArgs
+  let part = case map readMaybe args of
+        [] -> tests
+        [Just k, Just n] | n > 0 -> [ t | (i, t) <- zip [0 ..] tests, i `mod` n == (k :: Int) ]
+        _ -> error "usage: spec [PART OF], to run every OFth test starting from PART"
+  results <- mapM run part
+  unless (and results) exitFailure
+  where run (name, ok) = putStrLn ((if ok then "ok    " else "FAIL  ") ++ name) >> pure ok
+
+tests :: [(String, Bool)]
+tests =
     [ ("crypts: every cell can be walked to (60 seeds)", null [ s | s <- [1 .. 60], not (connected (plan s)) ])
     , ("crypts: the lich is far from the entrance", null [ s | s <- [1 .. 60], bossDistance (plan s) < 15 ])
     , ("levels: starts, spawns and loot are in the open", null (concatMap (misplaced . buildWorld) [seed, 1, 2, 3]))
@@ -68,9 +85,16 @@ main = do
     , ("jobs: tavern menus offer, refuse, skip and abandon", jobMenus)
     , ("jobs: descriptions fit their panels", jobTextFits)
     , ("jobs: only the right gate opens", jobSites)
+    , ("province: roads join every settlement, and names are not reused", provinceJoined)
+    , ("province: roads are dry and clear of buildings", null badRoads)
+    , ("province: every settlement has its crypts, on dry ground with clear gates", null badSites)
+    , ("province: every crypt can be walked to from its settlement", null (concatMap cutOff towns))
+    , ("province: doors, people and arrivals are in the open everywhere", null badTowns)
+    , ("province: a walker can follow every road out of Harrowmere", all walksRoad [ r | r <- roads, rdFrom r == 0 ])
+    , ("province: each settlement has its own people, and Harrowmere's come back", folkGather)
+    , ("province: deep water stops walkers but not bolts or sight", waterStops)
+    , ("province: beasts keep away from every settlement", all townSafe towns)
     ]
-  unless (and results) exitFailure
-  where run (name, ok) = putStrLn ((if ok then "ok    " else "FAIL  ") ++ name) >> pure ok
 
 seed :: Int
 seed = 11
@@ -109,7 +133,7 @@ fuzz n = go (1500 :: Int) (if even n then start else inCrypt world start)
 
 -- | Every obstacle on the surface with its prop, found through the level.
 obstacles :: [(Prop, Obstacle)]
-obstacles = [ (p, o) | p <- lvProps lv, o <- lvObstacles lv (pX p) (pZ p), obX o == pX p, obZ o == pZ p ]
+obstacles = [ (p, o) | p <- lvPropsNear lv 256 256 250, o <- lvObstacles lv (pX p) (pZ p), obX o == pX p, obZ o == pZ p ]
   where lv = wWilds world
 
 -- | The first few of each kind, among those on open and fairly level ground.
@@ -268,11 +292,12 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (const True) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noPack, noJobs, noGear, strip "gCast = Nothing, " noGear]
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noTown, noPack, noJobs, noGear, strip "gCast = Nothing, " noGear]
     -- Whatever was in hand is kept, beside the sword everyone began with.
     && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } }))) == Just [IronSword, SilverSword]
   where
-    noPack = strip "plPack = [IronSword], " (show start)
+    noTown = strip "gTown = 0, " (show start)
+    noPack = strip "plPack = [IronSword], " noTown
     noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
     noGear = strip "plWeapon = IronSword, plArmour = Clothes, " noJobs
     strip field t | take (length field) t == field = drop (length field) t
@@ -577,3 +602,81 @@ jobSites = and [ gArea (useAt w (gateOf k) (0, -1.5) g) == (if k == jbSite j the
     w = worldFor world g
     gateOf k = portalAt (EnterCrypt k) (wWilds w)
     useAt' h = act w noInput { inUse = True, inTurn = pi } h
+
+-- The province --------------------------------------------------------------
+
+provinceJoined, folkGather, waterStops :: Bool
+provinceJoined = length towns > 25 && spread [0] == [0 .. length towns - 1] && unique (map tnName towns) && unique (map tnTavern towns) && unique (map stName sites)
+    && [ k | k <- [minBound .. maxBound], k `notElem` map tnKind towns ] == []
+  where
+    spread seen = let next = S.toList (S.fromList (seen ++ concat [ [rdFrom r, rdTo r] | r <- roads, rdFrom r `elem` seen || rdTo r `elem` seen ])) in if next == seen then seen else spread next
+    unique xs = S.size (S.fromList xs) == length xs
+
+wilds :: Level
+wilds = wWilds world
+
+badRoads :: [(Int, Int, Float, Float)]
+badRoads = [ (rdFrom r, rdTo r, x, z) | r <- roads, ((a, b), (c, d)) <- zip (rdPath r) (drop 1 (rdPath r)), t <- [0, 0.2 .. 0.8 :: Float]
+           , let x = a + (c - a) * t, let z = b + (d - b) * t
+           , groundAt x z < waterLevel + 0.3 || or [ lvSolid wilds (x + i) (z + j) | i <- [-2, 2], j <- [-2, 2] ] ]
+
+badSites :: [String]
+badSites = [ tnName t ++ " has too few" | t <- towns, length [ () | s <- sites, stTown s == tnId t ] < 2 ]
+    ++ [ stName s | s <- sites, let x = stX s, let z = stZ s
+       , or [ groundAt (x + i) (z - j) < waterLevel || lvSolid wilds (x + i) (z - j) || abs (groundAt (x + i) (z - j) - groundAt x (z - 1)) > 1.5 | i <- [-2, 0, 2], j <- [1, 4, 8] ]
+         || roadDist x z < 12 && stName s /= stName (siteAt 0) ]
+
+-- | Crypts that cannot be walked to from their settlement, or its edge from
+-- the middle, judged on an 8 m grid.
+cutOff :: Town -> [String]
+cutOff t = [ stName s | s <- sites, stTown s == tnId t, S.notMember (cell (stX s) (stZ s - 4)) dry ]
+  where
+    cell x z = (round (x / 8), round (z / 8)) :: (Int, Int)
+    begin = cell (tnX t) (tnZ t)
+    dry = flood (S.singleton begin) [begin]
+    flood seen [] = seen
+    flood seen (c : cs) = let new = [ n | n <- beside' c, S.notMember n seen, open n ] in flood (foldr S.insert seen new) (new ++ cs)
+    beside' (i, j) = [(i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)]
+    open (i, j) = let x = 8 * fromIntegral i; z = 8 * fromIntegral j
+                  in abs (x - tnX t) < 800 && abs (z - tnZ t) < 800 && not (lvDeep wilds x z) && not (lvSolid wilds x z)
+
+badTowns :: [String]
+badTowns = [ tnName t ++ ": " ++ what | t <- towns, (what, x, z, r) <- points t, lvSolid wilds x z || groundAt x z < waterLevel || any (crowds x z r) (lvObstacles wilds x z) ]
+  where
+    points t = [ (ptName q, ptX q + i, ptZ q + j, 0.35) | q <- doors t, (i, j) <- take 1 [ (i, j) | (i, j) <- [(1, 0), (-1, 0), (0, 1), (0, -1)], not (lvSolid wilds (ptX q + i) (ptZ q + j)) ] ]
+      ++ [ (ptName q ++ " has no way in", ptX q, ptZ q, 99) | q <- doors t, and [ lvSolid wilds (ptX q + i) (ptZ q + j) | (i, j) <- [(1, 0), (-1, 0), (0, 1), (0, -1)] ] ]
+      ++ [ (show l, x, z, 0.35) | (l, x, z) <- folkOf t ] ++ [ ("arrival", x, z, 0.35) | let (x, z, _) = arrival t ]
+    doors t = [ q | q <- lvPortals wilds, abs (ptX q - tnX t) < 130, abs (ptZ q - tnZ t) < 130 ]
+    crowds x z r o = (x - obX o) ^ (2 :: Int) + (z - obZ o) ^ (2 :: Int) < (r + obRadius o) ^ (2 :: Int)
+
+-- | Hold forward and steer from point to point along a road.
+walksRoad :: Road -> Bool
+walksRoad r = go (30000 :: Int) (drop 1 (rdPath r)) (standing (tnX home, tnZ home) start { gMobs = M.empty })
+  where
+    go _ [] _ = True
+    go 0 _ _ = False
+    go n (q : qs) g | near q g < 3 = go n qs g
+                    | otherwise = go (n - 1) (q : qs) (act world (toward q g) g { gMobs = M.empty, gClock = 720 })
+
+standing :: (Float, Float) -> Game -> Game
+standing (x, z) g = g { gArea = Wilds, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = groundAt x z } }
+
+folkGather = and [ length (people (visit t start)) == length (folkOf t) && gTown (visit t start) == tnId t | t <- drop 1 towns ]
+    && null (mobsOf LElder away) && length (mobsOf LElder (visit home away)) == 1
+    && length (mobsOf LWolf (visit far start { gMobs = M.fromList [(Wilds, [Mob LWolf 0 0 9 0 0 Hunting])], gClock = 1380 })) <= 1
+  where
+    far = townAt 1
+    away = visit far start
+    visit t g = let (x, z, _) = arrival t in act world noInput (standing (x, z) g)
+    people g = [ () | m <- M.findWithDefault [] Wilds (gMobs g), not (hostile (mbLook m)) ]
+
+waterStops = not (null shores) && and
+  [ not (lvDeep wilds (plX p) (plZ p)) && sightline world g (x, z) (x + 30 * sin a, z + 30 * cos a) && not (blockedAt world g (x + 30 * sin a) (z + 30 * cos a))
+  | (x, z, a) <- shores, let g = last (walk 250 (standing (x, z) start { gMobs = M.empty, gPlayer = (gPlayer start) { plYaw = a } })), let p = gPlayer g ]
+  where
+    -- Dry places looking straight at a wide stretch of deep water.
+    shores = take 6 [ (x, z, a) | j <- [-60 .. 60], i <- [-60 .. 60 :: Int], let x = 256 + 64 * fromIntegral i, let z = 256 + 64 * fromIntegral (j :: Int), a <- [0, 1.57]
+                    , groundAt x z > waterLevel, all (\d -> lvDeep wilds (x + d * sin a) (z + d * cos a)) [14, 16 .. 30] ]
+
+townSafe :: Town -> Bool
+townSafe t = null (mobsOf LWolf (last (waiting 1200 (standing (tnX t, tnZ t) start { gClock = 21 * 60, gMobs = M.empty }))))

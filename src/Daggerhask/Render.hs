@@ -81,7 +81,7 @@ renderView assets world fr time g = do
   clearFrame fr
   forM_ visible $ \c -> drawChunk (chTex c) (chData c)
   V.imapM_ drawDoor (lvDoors lv)
-  forM_ (lvProps lv) $ \(Prop s x y z w h) -> case s of
+  forM_ (lvPropsNear lv (plX p) (plZ p) viewDist) $ \(Prop s x y z w h) -> case s of
     STorch _ -> billboard (STorch (flicker x)) x y z w h 1.6
     _ -> billboard s x y z w h (if outdoors then 0.95 else 0.6)
   forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x z) -> case l of
@@ -115,7 +115,7 @@ renderView assets world fr time g = do
     spread = 0.75 / max 0.2 (cCosP cam - 0.55 * abs (cSinP cam))
     -- Nearest first, so the depth test rejects hidden pixels early.
     visible = sortOn (\c -> (chX c - plX p) ^ (2 :: Int) + (chZ c - plZ p) ^ (2 :: Int))
-                (filter (\c -> inView (chX c) (chZ c) (chRadius c)) (V.toList (lvChunks lv)))
+                (filter (\c -> inView (chX c) (chZ c) (chRadius c)) (lvChunksNear lv (plX p) (plZ p) viewDist))
 
     drawChunk texs dat = go 0
       where
