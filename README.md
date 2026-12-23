@@ -38,7 +38,7 @@ sees files that have been `git add`ed.
 | Hold right button | Block with your weapon |
 | E | Talk, open, enter |
 | 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
-| Q, H | Firebolt, healing potion (magicka refills quickly when nothing is hunting you) |
+| Q, H | Firebolt (once a second at most), healing potion (magicka refills quickly when nothing is hunting you) |
 | Tab, I, M | Character sheet, inventory, local map |
 | T | Travel map: W A S D or arrows to choose, E to set out |
 | F5, F9 | Quicksave, quickload |

@@ -6,7 +6,7 @@ module Daggerhask.Game
   , Dest (..), destinations, journey, afterDark
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
-  , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, shotLife
+  , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
 
@@ -109,7 +109,7 @@ data Game = Game
   , gShots :: [Shot]
   , gSwing :: Maybe (SwingDir, Float)  -- ^ direction and seconds elapsed
   , gGuard :: !Guard
-  , gCast :: Maybe Float               -- ^ seconds since a spell was cast, while the hand shows
+  , gCast :: Maybe Float               -- ^ seconds since a spell was cast, until the next can be
   , gLog :: [(Float, String)]          -- ^ seconds left on screen, message
   , gScreen :: Screen
   , gClock :: !Float                   -- ^ minutes since midnight on day one
@@ -468,7 +468,7 @@ tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
   { gClock = gClock g + dt * 0.2
   , gHurt = max 0 (gHurt g - dt * 2)
-  , gCast = case gCast g of Just t | t + dt < castTime -> Just (t + dt); _ -> Nothing
+  , gCast = case gCast g of Just t | t + dt < castCooldown -> Just (t + dt); _ -> Nothing
   , gLog = [ (t - dt, s) | (t, s) <- gLog g, t > dt ] }
   where
     rest p = p { plMagicka = min (plMaxMagicka p) (plMagicka p + dt * magickaRate p) }
@@ -872,11 +872,15 @@ shotLife = 3
 castTime :: Float
 castTime = 0.5
 
+-- | Seconds from casting one spell until the next can be cast.
+castCooldown :: Float
+castCooldown = 1
+
 magic :: World -> Input -> Game -> Game
 magic world inp g = drink (cast g)
   where
     p = gPlayer g
-    cast h | not (inCast inp) = h
+    cast h | not (inCast inp) || gCast h /= Nothing = h
            | plMagicka p < 8 = say "You do not have enough magicka." h
            | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
                (onPlayer (\q -> q { plMagicka = plMagicka q - 8 }) h { gShots = bolt : gShots h, gCast = Just 0 })

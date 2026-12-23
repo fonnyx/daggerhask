@@ -50,6 +50,7 @@ tests =
     , ("combat: a swung sword kills a rat", swordKills)
     , ("combat: monsters can kill the player", monstersKill)
     , ("combat: a firebolt hurts what it hits", boltHurts)
+    , ("combat: firebolts need a moment between casts", castsWait)
     , ("blocking: a timed block costs nothing and staggers the attacker", timedBlockWorks)
     , ("blocking: a held block softens blows but tires, until it gives way", heldBlockWorks)
     , ("blocking: only from the front, and not in mid-swing", blockLimits)
@@ -198,10 +199,16 @@ facing :: Look -> Float -> Game
 facing l d = g { gMobs = M.insert Crypt [Mob l (plX p) (plZ p + d) 9 0 0 Calm] (gMobs g) }
   where g = inCrypt world start; p = gPlayer g
 
-swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, shopWorks, optionsFit, gearHelps, damageTypesMatter, weaponsSwitch, packGrows, swingsCommit, restWorks, nightRestWorks :: Bool
+swordKills, monstersKill, boltHurts, castsWait, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, shopWorks, optionsFit, gearHelps, damageTypesMatter, weaponsSwitch, packGrows, swingsCommit, restWorks, nightRestWorks :: Bool
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
+-- Asking for a spell at every step casts one, then nothing until the cooldown ends.
+castsWait = map spent [1, early, late] == [1, 1, 2]
+  where
+    spent n = length [ () | g <- take n (drop 1 (iterate (step world 0.05 noInput { inCast = True }) start)), gCast g == Just 0 ]
+    early = floor (castCooldown / 0.05) - 1
+    late = ceiling (castCooldown / 0.05) + 3
 
 -- | A ghoul about to land a blow, with the player's back to it or not.
 struckIn :: Float -> Bool -> Game -> Game
@@ -377,7 +384,7 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
           mobs = [ m { mbState = st } | st <- states, m <- cryptMobs g ]
           drained = g { gMobs = M.insert Crypt mobs (gMobs g), gPlayer = (gPlayer g) { plMagicka = 0 } }
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
-castShows = map (maybe False (const True) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
+castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
 oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard (show start)]
     -- Whatever was in hand is kept, beside the sword everyone began with.
