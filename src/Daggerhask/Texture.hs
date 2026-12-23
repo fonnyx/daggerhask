@@ -1,6 +1,7 @@
 -- | Procedural 64x64 wall, floor and terrain textures, and the sky panoramas.
 module Daggerhask.Texture
   ( Texture (..), mkTexture, ripAt, Tex (..), textures, SkyKind (..), skyTexture, skyWidth, skyHorizon, hazeOf
+  , Theme (..), Dressing (..), dressing, gloomOf
   ) where
 
 import Data.Bits (shiftR)
@@ -60,10 +61,45 @@ data Tex
   | TShingle | TSlate | TDoor | TPortal
   | THeath | TMarsh | TSnow | TWater | TThatch
   | TBoards | TCarpet | TLinen | TGoods | TBottles | TRack | TGlass  -- ^ indoors
-  deriving (Eq, Show, Enum, Bounded)
+  | TPlate | TSpikePlate  -- ^ floors that set off traps
+  | TMurk  -- ^ water underground
+  | TChalk | TSkulls                               -- ^ an ossuary's, as in 'dressing'
+  | TRooted | TEarth | TRootVault                  -- ^ a crypt overgrown from above
+  | TDrystone | TCarved | TSand | TLintel          -- ^ a barrow's
+  | TSlimy | TWeedy | TSilt | TDrip                -- ^ a drowned crypt's
+  | TRockface | TVein | THewn | TRockVault         -- ^ a mine's
+  | TBars | TSpikes  -- ^ with holes in them
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | What a crypt is like all through. Veldrane's is like no other, and the rest
+-- follow the land that they are dug into.
+data Theme = Veldrane | Ossuary | Rootbound | Barrow | Drowned | Mine
+  deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
+-- | Textures for most walls and for the others, the floor and the ceiling.
+data Dressing = Dressing { drWall, drOther, drFloor, drCeiling :: !Tex }
+
+dressing :: Theme -> Dressing
+dressing t = case t of
+  Veldrane  -> Dressing TBrick TBrickMoss TFlagstone TVault
+  Ossuary   -> Dressing TChalk TSkulls TFlagstone TVault
+  Rootbound -> Dressing TBrickMoss TRooted TEarth TRootVault
+  Barrow    -> Dressing TDrystone TCarved TSand TLintel
+  Drowned   -> Dressing TSlimy TWeedy TSilt TDrip
+  Mine      -> Dressing TRockface TVein THewn TRockVault
+
+-- | What everything far off in a crypt fades into.
+gloomOf :: Theme -> RGB
+gloomOf t = case t of
+  Veldrane  -> (0, 0, 0)
+  Ossuary   -> (12, 9, 6)
+  Rootbound -> (7, 13, 6)
+  Barrow    -> (30, 21, 11)
+  Drowned   -> (8, 28, 26)
+  Mine      -> (13, 18, 34)
 
 textures :: V.Vector Texture
-textures = V.fromList [ withRip (mkTexture 64 64 (paint t)) | t <- [minBound .. maxBound] ]
+textures = V.fromList [ (if t `elem` [TBars, TSpikes] then id else withRip) (mkTexture 64 64 (paint t)) | t <- [minBound .. maxBound] ]
 
 grain :: Int -> Int -> Int -> Float
 grain s x y = hash s x y - 0.5
@@ -99,6 +135,57 @@ paint t x y = case t of
   TShingle      -> shingle Red 4.6 x y
   TSlate        -> shingle Sky 3.6 x y
   TDoor         -> planks x y
+  TBars         -> bars x y
+  TMurk         -> let ripple = tile 62 5 x ((y * 2) `mod` 64) in col Teal (1.6 + 4.6 * ripple + (if ripple > 0.64 then 2.4 else 0) + 0.8 * grain 88 x y)
+  TChalk        -> blocks Bone 101 32 16 4.8 x y
+  TSkulls       -> skulls x y
+  TRooted
+    | root 102 < 0.034 -> col Brown (5.4 + 70 * (tile 102 4 x y - 0.5) + 1.4 * grain 103 x y)
+    | root 102 < 0.055 -> col Brown 1.2
+    | otherwise -> paint TBrickMoss x y
+  TEarth
+    | hash 104 x y > 0.975 -> col Stone 7
+    | tile 105 8 x y > 0.55 -> col Olive (2.4 + 5 * tile 106 16 x y + 1.6 * grain 105 x y)
+    | otherwise -> col Brown (2.6 + 5.4 * tile 107 8 x y + 1.8 * grain 104 x y)
+  TRootVault
+    | root 108 < 0.03 -> col Brown (4.4 + 60 * (tile 108 4 x y - 0.5) + grain 109 x y)
+    | otherwise -> col Brown (0.8 + 3.6 * tile 109 8 x y + 1.2 * grain 108 x y)
+  TDrystone     -> blocks Tan 111 16 8 4.8 x y
+  TCarved       -> carved x y
+  TSand         -> col Tan (3.4 + 2.6 * tile 112 4 x y + 2.4 * tile 113 16 x ((y * 2) `mod` 64) + 1.2 * grain 114 x y)
+  TLintel       -> blocks Tan 115 64 32 2.8 x y
+  TSlimy
+    | tile 121 8 x (y `div` 4) + 0.6 * (tile 120 4 x y - 0.5) > 0.6 -> col Teal (1.4 + 5 * tile 122 16 x y + 1.4 * grain 121 x y)
+    | otherwise -> blocks Moss 123 32 16 (5 - 2.4 * tile 124 8 x (y `div` 4)) x y
+  TWeedy
+    | tile 125 4 x y > 0.5 -> col Olive (1.8 + 6 * tile 126 16 x (y `div` 2) + 1.6 * grain 125 x y)
+    | otherwise -> paint TSlimy x y
+  TSilt
+    | tile 127 4 x y > 0.5 -> col Olive (2 + 4 * tile 128 8 x y + 1.2 * grain 127 x y)
+    | otherwise -> blocks Moss 129 32 32 4 x y
+  TDrip         -> col Moss (0.8 + 5 * tile 130 8 x y + 1.4 * grain 130 x y)
+  TRockface     -> rockface 4.6 x y
+  TVein
+    | root 131 < 0.026 -> col Sky (9 + 5 * hash 132 (x `div` 2) (y `div` 2) - (if odd (x + y) then 2 else 0))
+    | root 131 < 0.05 -> col Blue (2 + 2 * grain 133 x y)
+    | otherwise -> rockface 4.4 x y
+  THewn         -> blocks Grey 134 32 32 3.4 x y
+  TRockVault    -> rockface 2.2 x y
+  TPlate
+    | out > 17 -> paint TFlagstone x y
+    | out > 16 -> col Stone 1
+    | out > 14 -> col Stone (if x + y < 64 then 9 else 4)
+    | abs (r - 8) < 1.2 || r < 2 -> col Stone 2
+    | otherwise -> col Stone (6.4 + 1.6 * grain 85 x y)
+  TSpikePlate
+    | out > 17 -> paint TFlagstone x y
+    | out > 16 -> col Stone 1
+    | hx < 3 && hy < 3 -> col Grey (if hx == 0 || hy == 0 then 2 else 0.6)
+    | hx == 3 && hy < 4 || hy == 3 && hx < 4 -> col Stone 9
+    | otherwise -> col Stone (5.6 + 1.6 * grain 86 x y)
+  TSpikes
+    | abs (fromIntegral (x `mod` 16) - 7.5) < (0.6 + fromIntegral y / 22 :: Float) -> col Grey (6 + 5 * (if x `mod` 16 < 8 then 1 else 0) + grain 87 x y - (if y > 56 then 3 else 0))
+    | otherwise -> 0
   TPortal       -> portal x y
   THeath
     | tile 57 8 x y > 0.53 -> col Violet (3.4 + 6 * tile 58 16 x y + 2.4 * grain 17 x y)
@@ -127,6 +214,55 @@ paint t x y = case t of
   TBottles      -> shelves True x y
   TRack         -> rack x y
   TGlass        -> stained x y
+  where
+    -- How far from the middle of a root or vein.
+    root s = abs (tile s 4 x y - 0.5)
+    -- How far from the middle, and where among the holes for spikes.
+    out = max (abs (fromIntegral x - 31.5)) (abs (fromIntegral y - 31.5)) :: Float
+    r = sqrt ((fromIntegral x - 31.5) ^ (2 :: Int) + (fromIntegral y - 31.5) ^ (2 :: Int)) :: Float
+    hx = (x + 5) `mod` 8; hy = (y + 5) `mod` 8
+
+-- | Rows of skulls on beds of long bones, laid end on.
+skulls :: Int -> Int -> Word8
+skulls x y
+  | row `mod` 3 == 2 = if (lx' * lx' + ly' * ly') < 6.4 then col Bone (4.6 + 2 * tone + (if lx' * lx' + ly' * ly' < 1.6 then -2.4 else 0) - 0.5 * ly' + grain 142 x y) else dark
+  | ly > 4.9 = dark
+  | eye || nose = col Brown 0.8
+  | ly > 2.4 = if abs lx < 2.7 then col Bone (5 + 2 * tone - (if even x then 2.4 else 0)) else dark
+  | (lx / 4.7) ^ (2 :: Int) + ((ly + 0.8) / 4.3) ^ (2 :: Int) < 1 = col Bone (6.6 + 2.6 * tone - 0.4 * lx - 0.5 * ly + grain 141 x y)
+  | otherwise = dark
+  where
+    pitch = 64 / 6 :: Float
+    row = ffloor ((fromIntegral y + 0.5) / pitch)
+    along = fromIntegral x + 0.5 + (if odd row then pitch / 2 else 0) :: Float
+    slot = ffloor (along / pitch) `mod` 6
+    lx = along - pitch * (fromIntegral (ffloor (along / pitch) :: Int) + 0.5)
+    ly = fromIntegral y + 0.5 - pitch * (fromIntegral row + 0.5)
+    -- Bone ends come two by two.
+    half a = a - pitch / 2 * (fromIntegral (ffloor (a / (pitch / 2)) :: Int) + 0.5)
+    lx' = half along; ly' = half (fromIntegral y + 0.5)
+    tone = hash 140 slot row - 0.5
+    eye = (abs lx - 2) ^ (2 :: Int) + (ly - 0.2) ^ (2 :: Int) < 1.9
+    nose = abs lx < 0.7 && ly > 1.4 && ly < 2.6
+    dark = col Brown (0.9 + 0.8 * grain 143 x y)
+
+-- | Slabs with a spiral cut into them.
+carved :: Int -> Int -> Word8
+carved x y
+  | r < 25 && turn < 0.24 = col Tan (1.6 + grain 116 x y)
+  | r < 25 && turn < 0.4 = col Tan (7 + grain 116 x y)
+  | otherwise = blocks Tan 117 64 64 4.8 x y
+  where
+    dx = fromIntegral x - 31.5; dy = fromIntegral y - 31.5 :: Float
+    r = sqrt (dx * dx + dy * dy)
+    t = r / 6 + atan2 dy dx / (2 * pi)
+    turn = t - fromIntegral (ffloor t :: Int)
+
+-- | Bare rock, cracked, with the marks of picks.
+rockface :: Float -> Int -> Int -> Word8
+rockface base x y
+  | abs (tile 135 4 x y - 0.5) < 0.012 = col Grey 1
+  | otherwise = col Grey (base + 7 * (tile 136 4 x y - 0.5) + 3 * (tile 137 16 x y - 0.5) + (if hash 138 ((x + y) `div` 6) (y `div` 5) > 0.88 && (x + y) `mod` 6 < 2 then 1.8 else 0) + 1.2 * grain 139 x y)
 
 -- | Floorboards, four to a tile, with staggered ends.
 boards :: Int -> Int -> Word8
@@ -256,6 +392,15 @@ window wall x y
   | x < 22 || x > 41 || y < 19 || y > 41 = wood Brown (if y < 19 then 7 else 5) x y
   | (x - 22) `mod` 7 == 0 || (y - 19) `mod` 8 == 0 = col Grey 3
   | otherwise = col Sky (3 + fromIntegral (64 - x - y `div` 2) * 0.14 + 2 * hash 73 (x `div` 7) (y `div` 8))
+
+-- | Iron bars, flat ones across them, and points at the bottom.
+bars :: Int -> Int -> Word8
+bars x y
+  | y > 57 = if abs (bx - 1.5) < fromIntegral (64 - y) / 3 then col Grey (7 - bx) else 0
+  | y `mod` 16 < 3 = if bx < 4 && y `mod` 16 == 1 && bx >= 1 && bx < 3 then col Grey 12 else col Grey (6.5 + grain 83 x y - 1.5 * fromIntegral (y `mod` 16))
+  | bx < 4 = col Grey (8 - 1.6 * bx + 1.2 * grain 84 x y)
+  | otherwise = 0
+  where bx = fromIntegral ((x - 2) `mod` 10) :: Float
 
 doorway :: Word8 -> Int -> Int -> Word8
 doorway wall x y

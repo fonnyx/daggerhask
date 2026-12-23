@@ -37,11 +37,12 @@ sees files that have been `git add`ed.
 | Left click | Swing, when you let go |
 | Hold left button and drag | Swing in that direction; see [Swinging](#swinging) |
 | Hold right button | Block with your weapon |
-| E | Talk, open, enter |
+| E | Talk, open, enter, pull a lever |
 | 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
 | Q, R | Cast the readied spell, change to the next one |
 | H | Drink a healing potion |
 | Tab, I, M | Character sheet, inventory, local map |
+| W, S | On a crypt's map: look at the level above or below |
 | T | Travel map: W A S D or arrows to choose, E to set out |
 | F5, F9 | Quicksave, quickload |
 | -, = | Volume down, up |
@@ -76,6 +77,58 @@ usually close by but sometimes near a neighbouring settlement. They grow more
 dangerous, and pay better, as you level and finish more of them. Deliveries are
 paid by the innkeeper on arrival; for anything else, go back to the tavern that gave you the job.
 The flame mark on the compass and maps shows where to go.
+
+## Crypts
+
+The way in is on the top level, and what you came for is on the bottom one. The
+story's crypt has two levels, as have jobs up to danger 3; jobs of danger 4 and up
+have three, and from danger 8 there are four. One or two stairs join each level to
+the next. Passages cross over and under each other, and some halls reach up
+through the level above, which looks down on them from bridges and ledges. You can
+jump down from those, but monsters will not. A fall of more than about 3 m hurts,
+whatever you are wearing, though less so the better your athletics. A blink on the
+way down breaks it.
+
+The map shows one level at a time. Stairs on it are paler the higher they climb,
+and dark squares are a drop into a hall below. Once you have what you came for,
+the compass leads you to the stairs and then to the way out. Loading a game saved
+by an earlier version lays its crypt out afresh, but keeps your progress.
+
+No two lands bury their dead alike. The story's crypt is like no other, and the rest
+follow the land they are dug into:
+
+| Land | Crypts there | More of |
+| --- | --- | --- |
+| Vale | Ossuaries, with walls of skulls | Skeletons |
+| Woods | Roots break in, and the floor is earth | Rats, in nests |
+| Heath | Dry barrows of carved stone and sand | Skeletons, ironbound |
+| Fen | Slimy and half drowned, with pools full of reeds | Ghouls, wraiths, water |
+| Highland | Mines in bare rock, veined with crystal | Mimics, ironbound |
+
+Most crypts have a portcullis or deep water across the way, and those of three or four
+levels often have two such barriers. Nobody can lift a portcullis or blink past it, but
+you can see, shoot and be shot at through the bars. Somewhere on your side of it is a lever that
+raises it for good, and tells you which way it lies. On the map shut bars are blue,
+and a lever is pale blue until it is pulled.
+
+Some passages dip under water that is too deep to cross or blink over, though you can
+see and shoot across it. It drains away for a lever, just as bars go up for theirs.
+Until then the map marks it in dark blue. Some rooms have shallow pools, blue on
+the map, that anyone can wade through at about half speed; wraiths drift over them. Gold
+and bodies float.
+
+Some corridors have a plate in the floor that sets off a trap: spikes, if it is full of
+holes, or fire from a stone face on the wall at the end of the corridor. You cannot
+walk round a plate, but you can jump or blink over it. If you hear a click, run off the
+plate before the spikes come up, or step out of the way of the fire or block it. A trap
+is ready again after four seconds. Tougher crypts have more of them. Traps that you have
+set off are orange on the map, and so are all the others while True Sight is on.
+Monsters never set them off, but spikes hurt any that are over them.
+
+Many crypts also hide small vaults with gold and a potion, behind doors that look just
+like the wall. You never need to find one to finish a job. You feel a draught as you
+come near, and True Sight shows the door itself. Face the wall and press E to open it;
+from then on the vault is on your map.
 
 ## Weapons
 
@@ -117,8 +170,8 @@ when nothing is hunting you, and barely at all when something is.
 | --- | --- | --- |
 | Firebolt | 8 | Burns whatever it hits, harder with skill |
 | Frostbind | 12 | Does no harm, but freezes a creature for 3 to 5 seconds, longer with skill. It stops a blow or a gravecaller's rite. Maces do half as much again to anything frozen |
-| Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors or deep water. It improves your skill only while something is hunting you |
-| True Sight | 15 | Marks every living creature within 30 m on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow. It lasts until you cast it again, and keeps hold of its magicka until then |
+| Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors, bars or deep water. It improves your skill only while something is hunting you |
+| True Sight | 15 | Marks every living creature within 30 m on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow, and shows secret doors and traps. It lasts until you cast it again, and keeps hold of its magicka until then |
 | Recall | 20 | Sets a mark where you stand. Cast it again to go back there from anywhere, at once, or to move the mark. You cannot go back with enemies about, and a mark in a crypt fades when you take another job |
 
 ## Blocking
@@ -150,8 +203,9 @@ and ghouls slow.
 | Dead sorcerer | The story's crypt, and dangerous jobs | Throws fire |
 
 Whatever hunts you finds its way round corners, trees and other creatures, frozen
-ones included, so a single one in ice will not hold up the rest. Two abreast fill a
-corridor, and no monster opens doors.
+ones included, so a single one in ice will not hold up the rest. It will follow you up and down
+stairs, too, until you are 26 m away. Two abreast fill a corridor, and no monster
+opens doors or pulls levers, though it will go round by another way if there is one.
 
 ## Layout
 

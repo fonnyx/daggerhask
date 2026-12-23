@@ -103,26 +103,36 @@ buildWilds :: Level
 buildWilds = Level
   { lvArea = Wilds
   , lvChunksNear = \x z r -> [ c | (i, j) <- tilesNear (r + 16) x z, c <- chunkTile i j ]
-  , lvFloor = groundAt
-  , lvCeil = \_ _ -> 1e6
-  , lvSolid = solid
+  , lvFloor = \x _ z -> groundAt x z
+  , lvCeil = \_ _ _ -> 1e6
+  , lvFloors = \x z -> [groundAt x z]
+  , lvSolid = \x _ z -> solid x z
   , lvDeep = \x z -> groundAt x z < waterLevel - 0.8
   , lvPropsNear = \x z r -> [ p | (i, j) <- tilesNear r x z, p <- propTile i j ]
   , lvObstacles = obstaclesNear
   , lvPortals = map portalOf buildings ++ posts
   , lvPortalsNear = \x z -> map portalOf (buildingsNear x z) ++ M.findWithDefault [] (tileOf x, tileOf z) postGrid
   , lvDoors = V.empty
-  , lvSpawns = folkOf home
-  , lvLoot = [(LootGold 15, 296, 262), (LootPotion, 250, 371)]
-  , lvStart = arrival home
+  , lvLevers = []
+  , lvTraps = V.empty
+  , lvWater = const Nothing
+  , lvHidden = const Nothing
+  , lvSpawns = [ (l, stand x z) | (l, x, z) <- folkOf home ]
+  , lvLoot = [(LootGold 15, stand 296 262), (LootPotion, stand 250 371)]
+  , lvStart = let (x, z, yaw) = arrival home in (stand x z, yaw)
   , lvCell = cellM
-  , lvMapCell = mapCell
+  , lvStoreys = 1
+  , lvStorey = const 0
+  , lvMapCell = const mapCell
+  , lvLead = id
+  , lvWay = \_ _ to -> to
   }
   where
-    posts = [ Portal (sgX s) (sgZ s) (Signpost i) "Signpost" | (i, s) <- zip [0 ..] signs ]
+    stand x z = (x, groundAt x z, z)
+    posts = [ Portal (sgX s) (groundAt (sgX s) (sgZ s)) (sgZ s) (Signpost i) "Signpost" | (i, s) <- zip [0 ..] signs ]
     postGrid = M.fromListWith (++) [ ((i, j), [q]) | q <- posts, i <- [tileOf (ptX q - 5) .. tileOf (ptX q + 5)], j <- [tileOf (ptZ q - 5) .. tileOf (ptZ q + 5)] ]
     solid x z = abs (x - 256) > provinceHalf - 12 || abs (z - 256) > provinceHalf - 12 || inBuilding x z
-    portalOf b = let (x, z) = doorOf b in Portal x z (bUse b) (bName b)
+    portalOf b = let (x, z) = doorOf b in Portal x (groundAt x z) z (bUse b) (bName b)
     mapCell cx cz
       | abs (x - 256) > provinceHalf || abs (z - 256) > provinceHalf = 0
       | inBuilding x z = col Red 9

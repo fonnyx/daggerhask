@@ -26,7 +26,9 @@ data MobFrame = FIdle | FWalkA | FWalkB | FWindup | FStrike | FCorpse
 
 data Sprite
   = SOak | SPine | SBirch | SBush | SBoulder | SBarrel
-  | SReeds | SDeadTree | SHeather | SSign
+  | SReeds | SDeadTree | SHeather | SSign | SLever !Bool  -- ^ whether it is down
+  | SBones | SRoots | SUrn | SCrystal  -- ^ what lies about in crypts of some themes; roots hang
+  | SFace !Bool  -- ^ a stone face that spits fire, and whether it just has
   | STorch !Int | SFire !Int | SFrost !Int | SGold | SPotion | SRelic
   | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1, and True Sight shows frame 2
   | SStool | STankard | SCandle !Int | SCandles !Int | SLamp !Int | SHearth !Int | SMail  -- ^ furnishings
@@ -39,9 +41,9 @@ data Sprite
 -- | Every sprite the game can show, for building a cache up front.
 allSprites :: [Sprite]
 allSprites =
-  [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SReeds, SDeadTree, SHeather, SSign, SGold, SPotion, SRelic, SStool, STankard, SMail]
+  [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SReeds, SDeadTree, SHeather, SSign, SGold, SPotion, SRelic, SStool, STankard, SMail, SBones, SRoots, SUrn, SCrystal]
   ++ [ f i | f <- [STorch, SFire, SFrost, SLure, SCandle, SCandles, SLamp, SHearth], i <- [0, 1] ]
-  ++ [SLure 2]
+  ++ [SLure 2, SLever False, SLever True, SFace False, SFace True]
   ++ [ SMob l f | l <- monsters ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
   ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
   ++ [ SCharged f | f <- [FIdle .. FStrike] ] ++ [SAgape FIdle]
@@ -134,6 +136,21 @@ sprite s = case s of
   SDeadTree -> render 64 128 (Cap Grey 4 30 122 5 33 58 3 : [ Cap Grey 4.5 a b r c d 0.8 | (a, b, r, c, d) <- [(33, 62, 3, 36, 14), (31, 86, 2.4, 10, 56), (17, 65, 1.4, 16, 40), (32, 74, 2.4, 54, 46), (45, 57, 1.4, 44, 34), (35, 38, 1.6, 22, 20), (35, 32, 1.4, 48, 14)] ])
   SHeather -> render 32 32 (leaves Violet 6 12 [(10, 25, 9, 6), (22, 25, 9, 6), (16, 22, 9, 6)])
   SSign -> render 64 64 [Cap Brown 5 32 62 2.6 32 8 2.2, Bar Tan 8 8 18 5 50 18 5, Bar Brown 3 14 18 0.8 44 18 0.8, Bar Tan 7 16 32 5 58 32 5, Bar Brown 3 22 32 0.8 52 32 0.8]
+  SBones -> render 64 32
+    ([ Cap Bone (5 + 2 * hash 151 i 0) x y 1.3 (x + 13 * cos a) (y - 5 * abs (sin a)) 1.5 | i <- [0 .. 11 :: Int], let x = 8 + 40 * hash 152 i 0, let y = 30 - 9 * hash 153 i 0, let a = pi * hash 154 i 0 ]
+     ++ concat [ [Ell Bone 7 x y 6 5.4, Ell Bone 6 x (y + 4.4) 3.4 2.4, Ell Brown 0 (x - 2.4) (y + 0.6) 1.5 1.7, Ell Brown 0 (x + 2.2) (y + 0.6) 1.5 1.7] | (x, y) <- [(20, 22), (43, 24), (32, 14)] ])
+  SRoots -> render 64 64 (concat
+    [ [Cap Brown b x 0 (2.4 * k) (x + 7 * u) 24 (1.7 * k), Cap Brown b (x + 7 * u) 24 (1.7 * k) (x + 7 * u - 6 * v) (30 + 30 * k) 0.5]
+    | i <- [0 .. 9 :: Int], let x = 10 + 44 * hash 155 i 0, let u = hash 156 i 0 - 0.5, let v = hash 157 i 0 - 0.5, let k = 0.45 + 0.55 * hash 158 i 0, let b = 4 + 3 * hash 159 i 0 ])
+  SUrn -> render 32 32 [Ell Tan 6 16 19 10 10, Cap Tan 5 12 29 2 20 29 2, Cap Tan 7 14 8 3 18 8 3, Bar Tan 9 9 5 1.6 23 5 1.6, Bar Red 5 7 17 1.4 25 17 1.4, Bar Red 5 8 22 1 24 22 1]
+  SCrystal -> render 32 32 [ Bar Sky (8 + 3 * hash 160 i 0) x 32 w (x + lean) y 0.4 | (i, x, y, w, lean) <- [(0 :: Int, 8, 14, 3, -5), (1, 25, 12, 3, 5), (2, 12, 6, 3.6, -2), (3, 20, 3, 4, 2), (4, 16, 15, 3.4, 0)] ]
+  SLever down -> render 32 64
+    [ Bar Grey 4 16 20 8 16 44 8, Bar Grey 2 16 24 2.4 16 40 2.4
+    , Cap Grey 9 16 32 2.6 (if down then 17 else 15) (if down then 52 else 12) 2, Ell Red 9 (if down then 17 else 15) (if down then 53 else 11) 4 4 ]
+  SFace lit -> render 64 64
+    ([ Ell Stone 5 32 32 27 30, Ell Stone 8 32 30 23 26, Cap Stone 6 32 24 3 32 36 5, Cap Stone 9 14 20 3 27 23 3, Cap Stone 9 50 20 3 37 23 3
+     , Ell Stone 1 22 27 5 3.4, Ell Stone 1 42 27 5 3.4, Ell Stone 3 32 47 13 9, Ell Stone 0.6 32 47 11 7 ]
+     ++ (if lit then [Glow Fire 6 32 47 11 7, Glow Fire 11 32 48 6 4, Glow Fire 9 22 27 2.4 2, Glow Fire 9 42 27 2.4 2] else [Glow Fire 3 32 49 5 2.4]))
   STorch f -> render 32 64
     [ Bar Grey 4 16 60 3 16 34 5, Cap Brown 5 16 36 4 16 28 5
     , Glow Fire 4 (15 + j f) 20 8 13, Glow Fire 8 (16 - j f) 23 5 8, Glow Fire 11 16 25 3 4 ]

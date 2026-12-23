@@ -34,7 +34,7 @@ cuesBetween :: World -> Game -> Game -> [Cue]
 cuesBetween world old new
   | recalled = [Cue CastRecall 0.6 0 1]
   | gArea old /= gArea new = [if Indoors `elem` [gArea old, gArea new] then Cue DoorCreak 0.7 0 1 else Cue Gate 0.8 0 1]
-  | otherwise = concat [body, menus, purse, doors, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
+  | otherwise = concat [body, menus, purse, doors, levers, traps, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
   where
     recalled = gCast new == Just 0 && plSpell q == Recall && gMark new == gMark old
     p = gPlayer old; q = gPlayer new
@@ -46,21 +46,23 @@ cuesBetween world old new
     vary i = 0.93 + 0.14 * hash 601 (ffloor (gClock new * 1000)) i
 
     -- Quieter with distance, much quieter through walls, panned by direction.
-    at x z s loud rate = [ Cue s g pan rate | g > 0.012 ]
+    at (x, y, z) s loud rate = [ Cue s g pan rate | g > 0.012 ]
       where
         dx = x - plX q; dz = z - plZ q
-        d = sqrt (dx * dx + dz * dz)
-        clear = d < 1 || sightline world new (plX q, plZ q) (x, z)
+        ears = headAt (playerAt q)
+        d = between ears (x, y, z)
+        clear = d < 1 || sightline world new ears (x, y, z)
         g = loud * (if clear then 1 else 0.4) / (1 + (d / 5) * (d / 5))
         pan = 0.85 * min 1 (d / 1.5) * sin (atan2 dx dz - plYaw q)
 
     footstep = case gArea new of
+      Crypt | waterOver world new (playerAt q) > 0.1 -> StepWater
       Wilds -> StepDirt
       Indoors | roomUse new /= Just Temple -> StepWood
       _ -> StepStone
     ran = plFatigue q < plFatigue p
     body = when' (ffloor (plBob p / pi) /= ffloor (plBob q / pi)) (here footstep (if ran then 0.42 else 0.28))
-      ++ when' (plVelY p < -3 && plVelY q == 0) (here footstep 0.6)
+      ++ when' (plVelY p < -3 && plVelY q == 0) (if plVelY p < -8 && plHealth q < plHealth p then here Landing 0.9 else here footstep 0.6)
       -- One swing can start in the very step that another ends.
       ++ when' (maybe False (\(_, t) -> maybe True ((> t) . snd) (gSwing old)) (gSwing new)) (Cue Swing 0.5 0 (vary 0 * (if flQuick (gFlow new) then 1.15 else 1)))
       ++ when' (jolted > gdJolt (gGuard old)) (if jolted > 1 then here Parry 0.8 else here Clang 0.7)
@@ -78,20 +80,27 @@ cuesBetween world old new
       ++ when' (gScreen new == Victory && gScreen old /= Victory) (Cue Fanfare 0.7 0 1)
       ++ when' ((gQuest new == Recovered && gQuest old == Seeking) || jobIs Fulfilled) (Cue LevelUp 0.6 0 0.8)
     jobIs st = fmap jbState (gJob new) == Just st && fmap jbState (gJob old) /= Just st
-    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Automap -> True; Travel _ -> True; _ -> False
+    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Automap _ -> True; Travel _ -> True; _ -> False
     purse = when' (plGold p /= plGold q) (here Coins 0.45)
       ++ when' (plPotions q > plPotions p) (here Glass 0.45)
       ++ when' (plPotions q < plPotions p) (here Drink 0.6)
       ++ when' (plWeapon p /= plWeapon q || plArmour p /= plArmour q) (here Equip 0.6)
 
     doors = concat
-      [ at (dX d) (dZ d) s loud (vary i)
+      [ at (headAt (dX d, dY d, dZ d)) s loud (vary i)
       | (i, DoorState o' opening') <- M.toList (gDoors new), Just d <- [lvDoors lv V.!? i]
       , let was = M.findWithDefault (DoorState 0 False) i (gDoors old), let DoorState o opening = was
-      , (s, loud) <- [ (DoorCreak, 0.7) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
+      , (s, loud) <- [ case dMake d of Hinged -> (DoorCreak, 0.7); Portcullis -> (BarsRise, 2); Flood _ -> (WaterDrains, 2); Secret _ _ -> (StoneGrind, 0.8) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
+
+    levers = concat [ at (leX l, leY l + 1.2, leZ l) LeverClunk 0.7 1 | l <- lvLevers lv, M.member (leDoor l) (gDoors new), M.notMember (leDoor l) (gDoors old) ]
+
+    traps = concat
+      [ at (tpX t, tpY t + 0.3, tpZ t) s loud (vary i)
+      | (i, now) <- M.toList (gTraps new), Just t <- [lvTraps lv V.!? i], let was = M.findWithDefault rearm i (gTraps old)
+      , (s, loud) <- [ (TrapClick, 0.8) | now < was ] ++ [ (SpikesRise, 0.9) | Spikes <- [tpMake t], was < 0.4, now >= 0.4 ] ]
 
     -- A pack announces itself from far off.
-    pack = take 1 [ c | m <- drop (length (mobs old)) (mobs new), mbLook m == LWolf, c <- at (mbX m) (mbZ m) WolfHowl 14 (vary 3) ]
+    pack = take 1 [ c | m <- drop (length (mobs old)) (mobs new), mbLook m == LWolf, c <- at (headAt (mobAt m)) WolfHowl 14 (vary 3) ]
 
     mobCues i a b
       | not (hostile (mbLook b)) = []
@@ -114,14 +123,14 @@ cuesBetween world old new
               _ -> [] ]
       where
         l = mbLook b
-        sound s loud rate = at (mbX b) (mbZ b) s loud (rate * vary i)
+        sound s loud rate = at (headAt (mobAt b)) s loud (rate * vary i)
         beat every t = ffloor ((t + 2.7 * fromIntegral i) / every)
 
     spells = concat
-      [ at (shX s) (shZ s) (if drunk s then SpellDrunk else case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
-      ++ concat [ at (shX s) (shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
+      [ at (shX s, shY s, shZ s) (if drunk s then SpellDrunk else case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
+      ++ concat [ at (shX s, shY s, shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
     -- Soaked up by an ironbound.
-    drunk s = shMine s && or [ mbCharged m && (mbX m - shX s) ^ (2 :: Int) + (mbZ m - shZ s) ^ (2 :: Int) < 2 | m <- mobs new ]
+    drunk s = shMine s && or [ mbCharged m && (mbX m - shX s) ^ (2 :: Int) + (mbZ m - shZ s) ^ (2 :: Int) < 2 && abs (mbY m - shY s) < 2.5 | m <- mobs new ]
     -- Knocked back by the player, rather than burst.
     turned a b = shMine b && not (shMine a) && (shDX a, shDY a, shDZ a) == (-(shDX b), -(shDY b), -(shDZ b))
     sameShot a b = shMine a == shMine b && (shDX a, shDY a, shDZ a) == (shDX b, shDY b, shDZ b)

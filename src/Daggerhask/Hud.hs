@@ -6,6 +6,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Word (Word8)
 
+import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as U
 
 import Daggerhask.Atlas
@@ -36,7 +37,7 @@ drawHud world fr g = case gScreen g of
     forM_ (focusName world g) $ \s -> drawCentered fr 112 parchment s
   Sheet -> sheet fr g
   Inventory -> inventory fr p
-  Automap -> automap world fr g
+  Automap up -> automap world fr g up
   Travel i -> travelMap world fr g i
   Talk who s svc -> do
     gauges
@@ -265,33 +266,47 @@ travelMap world fr g sel = do
           x' = if i + 8 + w > x0 + atlasW then i - 7 - w else i + 8; y' = max (y0 + 1) (min (y0 + atlasH - 9) (j - 3))
       in dimRect fr (x' - 1) (y' - 1) (w + 1) 9 9 >> drawTextShadow fr x' y' c s
 
-automap :: World -> Frame -> Game -> IO ()
-automap world fr g = do
+-- | Of the place around the player, or of another storey over or under it.
+automap :: World -> Frame -> Game -> Int -> IO ()
+automap world fr g up = do
   dimRect fr 0 0 screenW screenH 6
-  drawCentered fr 5 gold (placeName g)
+  drawCentered fr 5 gold (placeName g ++ (if lvStoreys lv > 1 then ", level " ++ show (lvStoreys lv - storey) ++ " of " ++ show (lvStoreys lv) else ""))
   forM_ [-(halfH `div` px) .. halfH `div` px] $ \j -> forM_ [-(150 `div` px) .. 150 `div` px] $ \i -> do
-    let c = lvMapCell lv (cx + i) (cz + j)
-    when (c /= 0 && (gArea g /= Crypt || S.member (cx + i, cz + j) (gSeen g))) $
+    let c = lvMapCell lv storey (cx + i) (cz + j)
+    when (c /= 0 && charted lv g (cx + i, cz + j, storey)) $
       fillRect fr (160 + i * px) (103 - j * px) (px - edge) (px - edge) c
   unless indoors $ drawCentered fr 191 dimText "[T] Travel map"
+  when (lvStoreys lv > 1) $ drawCentered fr 191 dimText "[W S] Up or down a level"
   when (gArea g == Crypt) $ forM_ (zip [0 ..] (foldr (:) [] (lvDoors lv))) $ \(i, d) -> do
     let di = ffloor (dX d / lvCell lv); dj = ffloor (dZ d / lvCell lv)
-    when (S.member (di, dj) (gSeen g)) $
-      fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else col Red 8)
-  forM_ (objective world g) $ \(x, z) -> mark x z (col Fire 11)
-  -- Creatures that True Sight shows, wherever they are.
-  forM_ [ (hostile (mbLook m), i, j) | m <- M.findWithDefault [] (gArea g) (gMobs g), revealed g m
+    when (S.member (di, dj, storey) (gSeen g) && on (dX d, dY d, dZ d) && known g i d && not (dry i d)) $
+      fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else case dMake d of Portcullis -> col Sky 9; Flood _ -> col Blue 11; _ -> col Red 8)
+  when (gArea g == Crypt) $ forM_ (lvLevers lv) $ \l -> do
+    let li = ffloor (leX l / lvCell lv); lj = ffloor (leZ l / lvCell lv)
+    when (S.member (li, lj, storey) (gSeen g) && on (leX l, leY l, leZ l)) $
+      fillRect fr (161 + (li - cx) * px) (104 - (lj - cz) * px) (px - 2) (px - 2) (if doorOpenness g (leDoor l) > 0.5 then col Brown 5 else col Sky 14)
+  when (gArea g == Crypt) $ forM_ (zip [0 ..] (V.toList (lvTraps lv))) $ \(i, t) -> do
+    let ti = ffloor (tpX t / lvCell lv); tj = ffloor (tpZ t / lvCell lv)
+    when (trapKnown g i && S.member (ti, tj, storey) (gSeen g) && on (tpX t, tpY t, tpZ t)) $
+      fillRect fr (161 + (ti - cx) * px) (104 - (tj - cz) * px) (px - 2) (px - 2) (col Fire 9)
+  when (up == 0) $ forM_ (objective world g) $ \(x, z) -> mark x z (col Fire 11)
+  -- Creatures that True Sight shows, wherever they are on this storey.
+  forM_ [ (hostile (mbLook m), i, j) | m <- M.findWithDefault [] (gArea g) (gMobs g), revealed g m, on (mbX m, mbY m, mbZ m)
         , let i = 160 + ffloor ((mbX m / lvCell lv - fromIntegral cx) * fromIntegral px), let j = 103 + px - ffloor ((mbZ m / lvCell lv - fromIntegral cz) * fromIntegral px)
         , abs (i - 160) < 150, abs (j - 103) < halfH ] $ \(foe, i, j) -> do
     fillRect fr (i - 2) (j - 2) 5 5 1
     fillRect fr (i - 1) (j - 1) 3 3 (if foe then col Violet 14 else col Teal 14)
   forM_ [0 .. 6] $ \k -> do
     let t = fromIntegral (k :: Int)
-    putPx fr (162 + round (sin (plYaw p) * t)) (105 - round (cos (plYaw p) * t)) (col Fire 14)
-  fillRect fr 161 104 3 3 (col Grey 15)
+    putPx fr (162 + round (sin (plYaw p) * t)) (105 - round (cos (plYaw p) * t)) (col Fire (if up == 0 then 14 else 7))
+  fillRect fr 161 104 3 3 (col Grey (if up == 0 then 15 else 8))
   where
+    -- Nothing is left to see once a dip is drained.
+    dry i d = case dMake d of Flood _ -> doorOpenness g i > 0.5; _ -> False
     p = gPlayer g
     lv = level world (gArea g)
+    storey = lvStorey lv (plX p, plY p, plZ p) + up
+    on q = lvStorey lv q == storey
     indoors = gArea g /= Wilds
     px = if indoors then 6 else 3
     edge = if gArea g == Crypt then 1 else 0

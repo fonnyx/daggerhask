@@ -1,16 +1,20 @@
 -- | Fixed situations for headless screenshots.
 module Scenes (scenes) where
 
+import Data.Char (toLower)
+import Data.List (sortOn)
 import qualified Data.Map.Strict as M
+import qualified Data.Set as S
 import qualified Data.Vector as V
 
-import Daggerhask.Dungeon (Goal (..))
+import Daggerhask.Dungeon (Cell (..), Chamber (..), Goal (..), Plan (..), cellSize, cryptPlan)
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomAt, roomBehind)
 import Daggerhask.Overworld (arrival)
 import Daggerhask.Province hiding (centre)
 import Daggerhask.Noise (hash)
 import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
+import Daggerhask.Texture (Theme (..))
 import Daggerhask.World
 
 scenes :: World -> Int -> [(String, Game)]
@@ -28,7 +32,7 @@ scenes world seed =
   , ("hamlet", visit [ t | t <- towns, tnKind t == Hamlet, landAt (tnX t) (tnZ t) == Highland ])
   , ("fen-road", along Fen), ("heath-road", along Heath), ("highland-road", along Highland), ("woods-road", along Woods)
   , ("lake", country Fen (\y -> y > waterLevel && y < waterLevel + 0.6)), ("heath", country Heath (const True)), ("woods", country Woods (const True)), ("peaks", country Highland (> 58))
-  , ("town-map", (visit [ t | t <- towns, tnKind t == City ]) { gScreen = Automap })
+  , ("town-map", (visit [ t | t <- towns, tnKind t == City ]) { gScreen = Automap 0 })
   , ("travel", step world 0.01 noInput { inPick = Just (1, 1) } (step world 0.01 noInput { inTravel = True } (at Wilds 256 250 0.4 playing)))
   , ("travel-job", step world 0.01 noInput { inTravel = True } (at Wilds 256 250 0.4 working))
   , ("signpost", settled (at Wilds 252 192.5 (-0.35) playing)), ("sign-text", step world 0.01 noInput { inUse = True } (at Wilds 250.5 198 pi playing))
@@ -40,7 +44,7 @@ scenes world seed =
   , ("crypt-gate", at Wilds 257 366 0 playing)
   , ("hills", at Wilds 180 330 2.4 playing)
   , ("talk", settled (step world 0.01 noInput { inUse = True } (at Wilds 259 250.4 0 playing)))
-  , ("tavern", tavernDay), ("tavern-evening", evening tavernDay), ("tavern-menu", served tavernDay), ("tavern-map", tavernDay { gScreen = Automap })
+  , ("tavern", tavernDay), ("tavern-evening", evening tavernDay), ("tavern-menu", served tavernDay), ("tavern-map", tavernDay { gScreen = Automap 0 })
   , ("tavern-hearth", turned 0.9 (evening tavernDay)), ("tavern-tables", turned (-0.9) (evening tavernDay)), ("tavern-back", turned pi (advanced 3.4 tavernDay))
   , ("shop", shopDay), ("shop-menu", served shopDay), ("shop-left", turned (-1.1) (advanced 1 shopDay)), ("shop-right", turned 1.1 (advanced 0.6 shopDay))
   , ("chapel", chapelDay), ("chapel-altar", advanced 3 chapelDay), ("chapel-menu", served chapelDay), ("chapel-roof", lookUp 0.8 chapelDay)
@@ -59,7 +63,7 @@ scenes world seed =
   , ("guard-start", guarded IronSword 0.02 0), ("guard-rising", guarded IronSword 0.05 0), ("guard-hit", guarded IronSword 0.4 0.9), ("guard-timed", guarded IronSword 0.1 1.7)
   , ("steel", equip SteelSword Leather crypt)
   , ("silver", equip SilverSword Plate crypt)
-  , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap })
+  , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap 0 })
   , ("crypt", crypt)
   , ("fight", withMobs [(LSkeleton, 0, 2.4, Winding 0.3), (LGhoul, 1.4, 3.6, Hunting), (LRat, -1.3, 2.8, Hunting)] crypt { gSwing = Just (SwingRight, 0.12) })
   ] ++ [ ("cast" ++ show i, iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } crypt) !! i) | i <- [0 .. 4 :: Int] ] ++
@@ -68,7 +72,7 @@ scenes world seed =
   , ("wolf-bite", lookUp (-0.35) $ pack [(-0.4, 2.2, Striking 1.3, 0), (0.9, 3.4, Dead, 0)])
   , ("wraith", withMobs [(LWraith, 0.3, 2.4, Hunting), (LWraith, -1.2, 3.4, Winding 0.2), (LWraith, 1.4, 2.8, Dead)] crypt)
   , ("mimic", lookUp (-0.35) $ withMobs [(LMimic, 0.9, 2.4, Winding 0.2), (LMimic, -0.2, 2.6, Hunting), (LMimic, -1.2, 2.8, Dead)] crypt)
-  , ("mimic-hidden", lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [Item (LootGold 9) (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) })
+  , ("mimic-hidden", lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) })
   , ("gravecaller", withMobs [(LCaller, 0.3, 3, Winding 0.5), (LCaller, -1.1, 3.2, Hunting), (LSkeleton, 1.3, 2.6, Dead)] crypt)
   , ("ironbound", withMobs [(LIronbound, 0.3, 2.6, Hunting), (LIronbound, -1.3, 3, Winding 0.3), (LIronbound, 1.5, 3, Dead)] crypt)
   , ("ironbound-charged", charged (withMobs [(LIronbound, -0.7, 2.4, Hunting), (LIronbound, 0.8, 2.4, Striking 0.4)] crypt))
@@ -81,16 +85,27 @@ scenes world seed =
   , ("frozen-wolf", lookUp (-0.35) $ pack [(-0.5, 2.8, Frozen 2, 0.2), (1.2, 3.6, Hunting, 0.6)])
   , ("door", door)
   , ("job-offer", offered)
-  , ("job-map", (at Wilds 256 250 0.4 working) { gScreen = Automap })
+  , ("job-map", (at Wilds 256 250 0.4 working) { gScreen = Automap 0 })
   , ("barrow", at Wilds 400 276 0.15 working)
   , ("hollow", at Wilds 110 205 0 working)
   , ("tomb", at Wilds 330 86 0.2 working)
   , ("job-crypt", jobCrypt)
   , ("job-sheet", working { gScreen = Sheet })
-  , ("crypt-map", crypt { gScreen = Automap, gSeen = gSeen explored })
-  , ("sight-map", (sighted crypt) { gScreen = Automap, gSeen = gSeen explored })
-  , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap })
-  , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [Item (LootGold 9) (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
+  , ("stairs-down", stairsDown), ("stairs-up", stairsUp), ("gallery", gallery), ("bridge", bridge)
+  , ("portcullis", barred 0), ("portcullis-rising", barred 0.5), ("lever", levered M.empty), ("lever-down", levered (M.fromList [ (leDoor l, DoorState 1 True) | l <- lvLevers (wCrypt world) ]))
+  , ("secret-shut", walled (const M.empty)), ("secret-sight", (walled (const M.empty)) { gPlayer = (gPlayer (walled (const M.empty))) { plSight = True } }), ("secret-opening", walled ($ 0.4)), ("secret-open", walled ($ 1))
+  , ("spike-plate", trapped' Spikes M.empty), ("spikes", trapped' Spikes (M.fromList (zip [0 .. 9] (repeat 0.4)))), ("spikes-sight", let g = trapped' Spikes M.empty in g { gPlayer = (gPlayer g) { plSight = True } })
+  , ("face", trapped' (Spitter 0 0 0 True) M.empty), ("face-lit", trapped' (Spitter 0 0 0 True) (M.fromList (zip [0 .. 9] (repeat 0.15))))
+  , ("crypt-map-traps", let g = trapped' Spikes M.empty in g { gScreen = Automap 0, gSeen = S.fromList [ (x, z, k) | x <- [0 .. 40], z <- [0 .. 40], k <- [0 .. 3] ], gTraps = M.fromList (zip [0 .. 9] (repeat rearm)) })
+  , ("pool", pooled), ("flood", flooded 0), ("flood-draining", flooded 0.5), ("flood-drained", flooded 1)
+  , ("crypt-map-water", (flooded 0) { gScreen = Automap 0, gSeen = S.fromList [ (x, z, k) | x <- [0 .. 40], z <- [0 .. 40], k <- [0 .. 3] ], gDoors = M.empty })
+  ] ++ [ ("crypt-" ++ map toLower (show t) ++ (if i == 0 then "" else "-other"), themed t i) | t <- [Ossuary ..], i <- [0, 1 :: Int] ] ++
+  [ ("crypt-map-found", crypt { gScreen = Automap 0, gSeen = gSeen explored, gDoors = allAt 1 })
+  , ("crypt-map-below", crypt { gScreen = Automap (-1), gSeen = gSeen explored })
+  , ("crypt-map", crypt { gScreen = Automap 0, gSeen = gSeen explored })
+  , ("sight-map", (sighted crypt) { gScreen = Automap 0, gSeen = gSeen explored })
+  , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap 0 })
+  , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
   , ("slain", crypt { gScreen = Slain })
   ]
   where
@@ -113,8 +128,8 @@ scenes world seed =
     offered = choose 3 tavern
     delivery = head' offered [ g | n <- [0 .. 7], let g = choose 3 tavern { gJobsOffered = n }, Deliver _ <- [jbGoal (jobOnOffer g)] ]
     working = choose 1 offered
-    jobCrypt = let w = worldFor world working; (x, z, yaw) = lvStart (wCrypt w)
-               in working { gArea = Crypt, gLog = [], gPlayer = (gPlayer working) { plX = x, plZ = z + 0.6, plY = lvFloor (wCrypt w) x z, plYaw = yaw } }
+    jobCrypt = let w = worldFor world working; ((x, y, z), yaw) = lvStart (wCrypt w)
+               in working { gArea = Crypt, gLog = [], gPlayer = (gPlayer working) { plX = x, plZ = z + 0.6, plY = y, plYaw = yaw } }
     -- Coming into the first of some towns, or standing somewhere typical.
     visit ts = let (x, z, yaw) = arrival (head' home ts) in settled (at Wilds x z yaw playing)
     along l = let (x, z, yaw) = head' (256, 256, 0) [ (a, b, atan2 (c - a) (d - b)) | r <- roads, let p = rdPath r, ((a, b), (c, d)) <- drop 9 (zip p (drop 1 p)), landAt a b == l, landAt c d == l, snd (townNear a b) > 280 ] in settled (at Wilds x z yaw playing)
@@ -128,18 +143,76 @@ scenes world seed =
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
     guarded w t k = (equip w Leather (withMobs [(LSkeleton, 0, 2, if k > 1 then Reeling 1 else Winding 0.3)] crypt)) { gGuard = Guard (Just t) 0 k }
     carrying ws g = g { gPlayer = (gPlayer g) { plWeapon = ws !! (length ws `div` 2), plPack = ws } }
-    at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw } }
-    (cx, cz, cyaw) = lvStart (wCrypt world)
+    at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = lvFloor (level world a) x 1000 z, plYaw = yaw } }
+    itemAt x z = Item (LootGold 9) x (lvFloor (wCrypt world) x 1000 z) z
+    ((cx, _, cz), cyaw) = lvStart (wCrypt world)
     crypt = settled (at Crypt cx (cz + 0.6) cyaw playing)
-    explored = foldl (\g (_, x, z) -> step world 0.01 noInput (at Crypt x z 0 g) { gScreen = Playing }) crypt (take 14 (lvSpawns (wCrypt world)))
+    explored = foldl (\g q -> step world 0.01 noInput (standing q 0 g) { gScreen = Playing }) crypt (concat [ [a, b] | (a, b, _) <- runs ] ++ map snd (take 14 (lvSpawns (wCrypt world))))
     withMobs ms g =
       let p = gPlayer g
-      in g { gMobs = M.insert Crypt [ Mob l (plX p + s) (plZ p + f) 20 0.1 0 False [] st | (l, s, f, st) <- ms ] (gMobs g) }
+      in g { gMobs = M.insert Crypt [ Mob l x (lvFloor (wCrypt world) x 1000 z) z 20 0.1 0 False [] st | (l, s, f, st) <- ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
     charged g = g { gMobs = M.map (map (\m -> m { mbCharged = True })) (gMobs g) }
     pack ms = let g = (at Wilds 256 345 0 playing) { gClock = 22 * 60 }
-              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }
+              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (groundOf (wWilds world) (256 + x) (345 + z)) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }
     door = case V.toList (lvDoors (wCrypt world)) of
-      (d : _) | dSpansX d -> facing (dX d) (dZ d - 3) 0
-              | otherwise -> facing (dX d - 3) (dZ d) 1.57
+      (d : _) | dSpansX d -> facing (dX d, dY d, dZ d - 3) 0
+              | otherwise -> facing (dX d - 3, dY d, dZ d) 1.57
       [] -> crypt
-    facing x z yaw = at Crypt x z yaw playing { gDoors = M.fromList [(0, DoorState 0.35 True)] }
+    -- Standing somewhere in the crypt, on the storey around some height.
+    standing (x, y, z) yaw g = g { gArea = Crypt, gPlayer = (gPlayer g) { plX = x, plY = lvFloor (wCrypt world) x (y + 0.3) z, plZ = z, plYaw = yaw } }
+    cells = plCells (cryptPlan (wSpec world))
+    cellAt (x, z, _) c = ((fromIntegral x + 0.5) * cellSize, cFloor c, (fromIntegral z + 0.5) * cellSize)
+    way (dx, dz) = atan2 (fromIntegral dx) (fromIntegral dz) :: Float
+    -- Where each run of stairs starts and ends, and the way it climbs.
+    runs = [ (cellAt a p, cellAt b q, d) | ((x, z, k), c) <- M.toList cells, Just d@(dx, dz) <- [cStairs c], let a = (x - dx, z - dz, k), let b = (x + 3 * dx, z + 3 * dz, k + 1)
+           , Just p <- [M.lookup a cells], cStairs p == Nothing, Just q <- [M.lookup b cells] ]
+    stairsUp = head' crypt [ settled (standing a (way d) playing) | (a, _, d) <- runs ]
+    stairsDown = lookUp (-0.45) (head' crypt [ settled (standing b (way d + pi) playing) | (_, b, d) <- runs ])
+    -- Two cells back from a portcullis, before a lever, and before a secret door.
+    allAt o = M.fromList [ (i, DoorState o True) | i <- [0 .. V.length (lvDoors (wCrypt world)) - 1] ]
+    barred o = head' crypt [ settled (standing (dX d - 4 * ox, dY d, dZ d - 4 * oz) (atan2 ox oz) playing { gDoors = if o > 0 then allAt o else M.empty })
+                           | d <- V.toList (lvDoors (wCrypt world)), Portcullis <- [dMake d], let (ox, oz) = if dSpansX d then (0, 1) else (1, 0) ]
+    levered ds = head' crypt [ settled (standing (x, leY l, z) (atan2 (leX l - x) (leZ l - z) + 0.2) playing { gDoors = ds })
+                             | l <- lvLevers (wCrypt world), let mid v = (fromIntegral (floor (v / cellSize) :: Int) + 0.5) * cellSize, let (x, z) = (2 * mid (leX l) - leX l, 2 * mid (leZ l) - leZ l) ]
+    -- In the first job's crypt that has a secret door.
+    walled f = head' crypt [ iterate (step w 0.05 noInput) h { gDoors = f (allAt' w) } !! 4
+                            | n <- [0 .. 30], let job = playing { gQuest = Rewarded, gJobsOffered = n, gJob = Just (jobOnOffer playing { gQuest = Rewarded, gJobsOffered = n }) }, let w = worldFor world job
+                            , d <- V.toList (lvDoors (wCrypt w)), Secret into _ <- [dMake d], let i = fromIntegral into, let (ox, oz) = if dSpansX d then (0, i) else (i, 0)
+                            , let h = job { gArea = Crypt, gPlayer = (gPlayer job) { plX = dX d - 3 * ox + 0.5 * oz, plY = dY d, plZ = dZ d - 3 * oz + 0.5 * ox, plYaw = atan2 ox oz } } ]
+    -- Before the plate of some trap, looking down at it, or up along to its face.
+    trapped' make ts = head' crypt
+      [ iterate (step w 0.05 noInput) h !! 4
+      | n <- [0 .. 30], let job = playing { gQuest = Rewarded, gJobsOffered = n, gJob = Just (jobOnOffer playing { gQuest = Rewarded, gJobsOffered = n }) }, let w = worldFor world job
+      , t <- V.toList (lvTraps (wCrypt w))
+      , (ox, oz, tilt) <- case (make, tpMake t) of
+          (Spikes, Spikes) -> [ (a, b, -0.35) | (a, b) <- take 1 [ d | d@(i, j) <- [(0, 1), (1, 0)], not (lvSolid (wCrypt w) (tpX t - 2.5 * i) (tpY t + 1) (tpZ t - 2.5 * j)) ] ]
+          (Spitter {}, Spitter x _ z _) -> let d = sqrt ((x - tpX t) ^ (2 :: Int) + (z - tpZ t) ^ (2 :: Int)) in [ ((x - tpX t) / d, (z - tpZ t) / d, -0.12) | d < 9 ]
+          _ -> []
+      , let h = job { gArea = Crypt, gTraps = ts, gPlayer = (gPlayer job) { plX = tpX t - 2.2 * ox, plY = tpY t, plZ = tpZ t - 2.2 * oz, plYaw = atan2 ox oz, plPitch = tilt } } ]
+    jobCrypts = [ (w, job { gArea = Crypt }) | n <- [0 .. 30], let job = playing { gQuest = Rewarded, gJobsOffered = n, gJob = Just (jobOnOffer playing { gQuest = Rewarded, gJobsOffered = n }) }, let w = worldFor world job ]
+    -- Before a dip full of water, and at the edge of a pool.
+    flooded o = head' crypt
+      [ iterate (step w 0.01 noInput) g { gDoors = if o > 0 then allAt' w o else M.empty, gPlayer = (gPlayer g) { plX = dX d - 4.6 * ox, plY = dY d + floodDepth, plZ = dZ d - 4.6 * oz, plYaw = atan2 ox oz, plPitch = -0.25 } } !! 2
+      | (w, g) <- jobCrypts, d <- V.toList (lvDoors (wCrypt w)), Flood _ <- [dMake d], let (ox, oz) = if dSpansX d then (0, 1) else (1, 0) , not (lvSolid (wCrypt w) (dX d - 4.6 * ox) (dY d + 2) (dZ d - 4.6 * oz)) ]
+    pooled = head' crypt
+      [ iterate (step w 0.01 noInput) g { gItems = M.insert Crypt [Item (LootGold 5) (px + 3) (py - 0.42) pz] (gItems g), gPlayer = (gPlayer g) { plX = px - 3.5, plY = py + 0.2, plZ = pz, plYaw = pi / 2, plPitch = -0.2 } } !! 20
+      | (w, g) <- jobCrypts, (py, ns) <- plPools (cryptPlan (wSpec w)), length ns > 20, (x, z, _) <- ns
+      , let (px, pz) = ((fromIntegral x + 0.5) * cellSize, (fromIntegral z + 0.5) * cellSize)
+      , and [ not (lvSolid (wCrypt w) (px + i) (py + 0.5) pz) | i <- [-4.5, -3 .. 6] ] ]
+    -- Across a room from one of its corners, where the most is lying about.
+    themed t i = head' crypt (drop i (map snd (sortOn (negate . fst)
+      [ (length near', job { gArea = Crypt, gMobs = M.empty, gPlayer = (gPlayer job) { plX = px, plY = cFloor c, plZ = pz, plYaw = atan2 (qx - px) (qz - pz), plPitch = -0.08 } })
+      | n <- take 1 [ k | (k, _) <- zip [0 ..] sites, themeAt k == t ]
+      , let job = playing { gQuest = Rewarded, gJob = Just (jobOnOffer playing { gQuest = Rewarded }) { jbSite = n, jbTier = 5, jbGoal = Fetch } }, let w = worldFor world job
+      , let cs = plCells (cryptPlan (wSpec w)), (_, Chamber x z k wide deep) <- drop 1 (plRooms (cryptPlan (wSpec w)))
+      , Just c <- [M.lookup (x, z, k) cs], and [ M.member (x + a, z + b, k) cs | (a, b) <- [(1, 0), (0, 1), (1, 1), (2, 2), (1, 2), (2, 1)] ]
+      , let (px, pz) = ((fromIntegral x + 0.5) * cellSize, (fromIntegral z + 0.5) * cellSize); (qx, qz) = (px + fromIntegral (wide - 1) * cellSize, pz + fromIntegral (deep - 1) * cellSize)
+      , let near' = [ () | Prop _ a b d _ _ <- lvPropsNear (wCrypt w) 0 0 99, a > px, a < qx + 1.2, d > pz, d < qz + 1.2, abs (b - cFloor c) < 3 ] ])))
+    allAt' w o = M.fromList [ (i, DoorState o True) | i <- [0 .. V.length (lvDoors (wCrypt w)) - 1] ]
+    -- Places above a hall with a drop into it.
+    tall c = cRoom c >= 0 && cCeil c - cFloor c > 5.5
+    over (x, z, k) = maybe False tall (M.lookup (x, z, k - 1) cells) && M.notMember (x, z, k) cells
+    edges = [ (n, c, d) | (n@(x, z, k), c) <- M.toList cells, d@(dx, dz) <- [(1, 0), (-1, 0), (0, 1), (0, -1)], and [ over (x + i * dx, z + i * dz, k) | i <- [1 .. 3] ] ]
+    gallery = lookUp (-0.45) (head' crypt [ settled (standing (cellAt n c) (way d + 0.3) playing) | (n, c, d) <- edges ])
+    bridge = lookUp 0.2 (head' crypt [ settled (standing (cellAt q c) (way (-dx, -dz) + 0.35) playing) | ((x, z, k), _, (dx, dz)) <- edges, i <- [4, 3, 2], let q = (x + i * dx, z + i * dz, k - 1), Just c <- [M.lookup q cells], tall c ])
+    facing q yaw = standing q yaw playing { gDoors = M.fromList [(0, DoorState 0.35 True)] }

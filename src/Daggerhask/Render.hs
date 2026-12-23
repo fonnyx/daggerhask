@@ -17,6 +17,7 @@ import Daggerhask.Noise (ffloor)
 import Daggerhask.Palette
 import Daggerhask.Raster
 import Daggerhask.Sprites
+import Daggerhask.Dungeon (CryptSpec (..))
 import Daggerhask.Texture
 import Daggerhask.World
 
@@ -26,6 +27,7 @@ data Assets = Assets
   , asSkies :: V.Vector Texture
   , asFogs :: V.Vector (U.Vector Word8)
   , asDark :: U.Vector Word8
+  , asGlooms :: V.Vector (U.Vector Word8)  -- ^ by a crypt's theme
   }
 
 loadAssets :: Assets
@@ -34,6 +36,7 @@ loadAssets = Assets
   , asSkies = V.fromList (map skyTexture kinds)
   , asFogs = V.fromList (map (fogTable . hazeOf) kinds)
   , asDark = fogTable (0, 0, 0)
+  , asGlooms = V.fromList (map (fogTable . gloomOf) [minBound .. maxBound])
   }
   where kinds = [minBound .. maxBound]
 
@@ -41,7 +44,7 @@ loadAssets = Assets
 preload :: Assets -> [IO ()]
 preload a =
   [ force t | t <- V.toList (asSkies a) ]
-  ++ [ V.mapM_ (`seq` pure ()) (asFogs a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
+  ++ [ V.mapM_ (`seq` pure ()) (asFogs a V.++ asGlooms a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
   ++ [ mapM_ force ts | ts <- splitEvery 12 (ML.elems (asSprites a)) ]
   ++ [mapM_ (force . castFrame) [0 .. castFrames - 1]]
   ++ [ mapM_ (\i -> force (weaponFrame w (Swung d i))) [0 .. weaponFrames - 1] | w <- [minBound .. maxBound], d <- [minBound .. maxBound] ]
@@ -78,9 +81,12 @@ toCam (Cam ex ey ez sy cy sp cp) x y z u v l =
 
 renderView :: Assets -> World -> Frame -> Float -> Game -> IO ()
 renderView assets world fr time g = do
-  clearFrame fr
+  -- What is too far off to draw is lost in the gloom.
+  clearFrame fr (if gArea g == Crypt then U.last (shFog shade) else 1)
   forM_ visible $ \c -> drawChunk (chTex c) (chData c)
   V.imapM_ drawDoor (lvDoors lv)
+  mapM_ drawLever (lvLevers lv)
+  V.imapM_ drawTrap (lvTraps lv)
   forM_ (lvPropsNear lv (plX p) (plZ p) viewDist) $ \(Prop s x y z w h) -> case s of
     STorch _ -> billboard (STorch (flicker x)) x y z w h 1.6
     SHearth _ -> billboard (SHearth (flicker x)) x y z w h 2
@@ -88,11 +94,12 @@ renderView assets world fr time g = do
     SCandle _ -> billboard (SCandle (flicker (x + 3 * z))) x y z w h 1.3
     SCandles _ -> billboard (SCandles (flicker (x + 3 * z))) x y z w h 1.3
     SLamp _ -> billboard (SLamp (flicker (x + 3 * z))) x y z w h 1.3
+    SCrystal -> billboard s x y z w h 1
     _ -> billboard s x y z w h (case gArea g of Wilds -> 0.95; Crypt -> 0.6; Indoors -> 0.85)
-  forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x z) -> case l of
-    LootGold _ -> billboard SGold x (lvFloor lv x z) z 0.7 0.7 0.9
-    LootPotion -> billboard SPotion x (lvFloor lv x z) z 0.6 0.6 0.9
-    LootRelic -> billboard SRelic x (lvFloor lv x z + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
+  forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x y z) -> case l of
+    LootGold _ -> billboard SGold x (afloat (x, y, z)) z 0.7 0.7 0.9
+    LootPotion -> billboard SPotion x (afloat (x, y, z)) z 0.6 0.6 0.9
+    LootRelic -> billboard SRelic x (y + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
   forM_ (M.findWithDefault [] (gArea g) (gMobs g)) drawMob
   -- Bolts kindle small in the hand and swell to full size as they leave it.
   forM_ (gShots g) $ \s -> do
@@ -106,9 +113,9 @@ renderView assets world fr time g = do
     (ambient, skyKind) = daylight g
     shade | outdoors = Shade ambient (asFogs assets V.! fromEnum skyKind) 45 viewDist
           | gArea g == Indoors = Shade (0.8 + 0.25 * ambient) (asDark assets) 6 40  -- a little daylight gets in
-          | otherwise = Shade 1.1 (asDark assets) 3 viewDist
+          | otherwise = Shade 1.1 (asGlooms assets V.! fromEnum (csTheme (wSpec world))) 3 viewDist
     viewDist = if outdoors then 170 else 30
-    eyeAt = min (lvCeil lv (plX p) (plZ p) - 0.15) (plY p + eyeHeight + 0.05 * sin (plBob p))
+    eyeAt = min (lvCeil lv (plX p) (plY p) (plZ p) - 0.15) (plY p + eyeHeight + 0.05 * sin (plBob p))
     cam = Cam (plX p) eyeAt (plZ p) (sin (plYaw p)) (cos (plYaw p)) (sin (plPitch p)) (cos (plPitch p))
     flicker x = ffloor (time * 7 + x) `mod` 2
 
@@ -134,10 +141,14 @@ renderView assets world fr time g = do
                   drawTri fr shade (V.unsafeIndex textures (U.unsafeIndex texs i)) (vert o) (vert (o + 6)) (vert (o + 12))
                   go (i + 1)
 
-    quadAt tex (x0, z0) (x1, z1) y0 y1 l = do
-      let w = fromIntegral (tW tex) - 0.02; h = fromIntegral (tH tex) - 0.02
+    quadAt = panelAt 0
+    -- With the top so many texels down the picture.
+    panelAt top tex = pieceAt top (fromIntegral (tH tex)) tex
+    -- With only some of its rows.
+    pieceAt top bottom tex (x0, z0) (x1, z1) y0 y1 l = do
+      let w = fromIntegral (tW tex) - 0.02; h = bottom - 0.02
           a = toCam cam x0 y0 z0 0.01 h l; b = toCam cam x1 y0 z1 w h l
-          c = toCam cam x1 y1 z1 w 0.01 l; d = toCam cam x0 y1 z0 0.01 0.01 l
+          c = toCam cam x1 y1 z1 w (top + 0.01) l; d = toCam cam x0 y1 z0 0.01 (top + 0.01) l
       drawTri fr shade tex a b c
       drawTri fr shade tex a c d
 
@@ -145,13 +156,59 @@ renderView assets world fr time g = do
       let ox = cCosY cam * w / 2; oz = -(cSinY cam) * w / 2
       in quadAt (art assets s) (x - ox, z - oz) (x + ox, z + oz) y (y + h) l
 
-    -- Doors hinge on one jamb.
-    drawDoor i d = when (inView (dX d) (dZ d) (dHalf d)) $
-      let a = doorOpenness g i * 1.45
-          len = 2 * dHalf d
-          (hx, hz) = if dSpansX d then (dX d - dHalf d, dZ d) else (dX d, dZ d - dHalf d)
-          (ux, uz) = if dSpansX d then (cos a, sin a) else (sin a, cos a)
-      in quadAt (V.unsafeIndex textures (fromEnum TDoor)) (hx, hz) (hx + ux * len, hz + uz * len) (dY d) (dY d + dHeight d) 0.75
+    drawDoor i d = when (inView (dX d) (dZ d) (dHalf d)) $ case dMake d of
+      Hinged ->
+        let (ux, uz) = if dSpansX d then (cos a, sin a) else (sin a, cos a)
+        in quadAt (V.unsafeIndex textures (fromEnum TDoor)) (hx, hz) (hx + ux * len, hz + uz * len) (dY d) (dY d + dHeight d) 0.75
+      -- The bars go up into the ceiling, all but the points.
+      Portcullis ->
+        let up = 0.92 * doorOpenness g i
+            far = if dSpansX d then (hx + len, hz) else (hx, hz + len)
+        in panelAt (up * 64) (V.unsafeIndex textures (fromEnum TBars)) (hx, hz) far (dY d + up * dHeight d) (dY d + dHeight d) 0.85
+      Flood ts | sunk < floodDepth -> forM_ ts $ \(Tri t v0 v1 v2) ->
+                   let low (Vtx x y z u v l) = toCam cam x (y - sunk) z u v l
+                   in drawTri fr shade (V.unsafeIndex textures (fromEnum t)) (low v0) (low v1) (low v2)
+               | otherwise -> pure ()
+        where sunk = floodDepth * doorOpenness g i
+      -- True Sight picks out the ones still hidden.
+      Secret into ts -> forM_ ts $ \(Tri t v0 v1 v2) ->
+        let glow = if plSight p && M.notMember i (gDoors g) then 0.5 + 0.2 * sin (time * 4) else 0
+            turned (Vtx x y z u v l)
+              | dSpansX d = let s = x - hx in toCam cam (hx + s * cos a) y (z + fromIntegral into * s * sin a) u v (l + glow)
+              | otherwise = let s = z - hz in toCam cam (x + fromIntegral into * s * sin a) y (hz + s * cos a) u v (l + glow)
+        in drawTri fr shade (V.unsafeIndex textures (fromEnum t)) (turned v0) (turned v1) (turned v2)
+      where
+        -- Doors hinge on one jamb.
+        a = doorOpenness g i * 1.45
+        len = 2 * dHalf d
+        (hx, hz) = if dSpansX d then (dX d - dHalf d, dZ d) else (dX d, dZ d - dHalf d)
+
+    drawTrap i t = do
+      let s = M.findWithDefault rearm i (gTraps g)
+          up = spikesOut s
+          x = tpX t; y = tpY t; z = tpZ t
+      -- The plate goes down underfoot, and True Sight picks it out.
+      when (plSight p && inView x z 1) $ do
+        let tex = V.unsafeIndex textures (fromEnum (case tpMake t of Spikes -> TSpikePlate; Spitter {} -> TPlate))
+            corner a b = toCam cam (x + a * 0.625) (y + 0.02) (z + b * 0.625) (32 + 16 * a) (32 + 16 * b) (1.5 + 0.2 * sin (time * 4))
+        drawTri fr shade tex (corner (-1) (-1)) (corner 1 (-1)) (corner 1 1)
+        drawTri fr shade tex (corner (-1) (-1)) (corner 1 1) (corner (-1) 1)
+      case tpMake t of
+        Spikes -> when (up > 0 && inView x z 1) $ forM_ [-0.46875, -0.15625, 0.15625, 0.46875] $ \o -> do
+          let tex = V.unsafeIndex textures (fromEnum TSpikes)
+          pieceAt 0 (64 * up) tex (x - 0.625, z + o) (x + 0.625, z + o) y (y + 0.95 * up) 1
+          pieceAt 0 (64 * up) tex (x + o, z - 0.625) (x + o, z + 0.625) y (y + 0.95 * up) 0.8
+        Spitter fx fy fz spansX -> when (inView fx fz 0.6) $ do
+          let (ox, oz) = if spansX then (0.55, 0) else (0, 0.55)
+              lit = s < 0.9
+          quadAt (art assets (SFace lit)) (fx - ox, fz - oz) (fx + ox, fz + oz) (fy - 0.4) (fy + 0.7) (if lit then 1.5 else 0.95)
+
+    drawLever l = when (inView (leX l) (leZ l) 0.4) $
+      let (ox, oz) = if leSpansX l then (0.3, 0) else (0, 0.3)
+      in quadAt (art assets (SLever (M.member (leDoor l) (gDoors g)))) (leX l - ox, leZ l - oz) (leX l + ox, leZ l + oz) (leY l + 0.7) (leY l + 1.9) 1.1
+
+    -- Things in water float, or they could not be seen.
+    afloat q@(_, y, _) = y + max 0 (waterOver world g q - 0.12)
 
     drawMob m
       -- A waiting mimic looks like any other gold, but for the odd blink.
@@ -166,7 +223,7 @@ renderView assets world fr time g = do
         lure | revealed g m = 2
              | fracOf (time / 4 + mbX m) < 0.09 = 1
              | otherwise = 0
-        ground = lvFloor lv (mbX m) (mbZ m)
+        ground = if mbState m == Dead || l == LMimic && mbState m == Calm then afloat (mobAt m) else mbY m
         hover = if l == LWraith && mbState m /= Dead then 0.12 + 0.08 * sin (mbAnim m * 2) else 0
         rat = l `elem` [LRat, LMimic]
         (w, h) | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)

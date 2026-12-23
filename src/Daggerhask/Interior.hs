@@ -61,20 +61,29 @@ buildIndoors :: Level
 buildIndoors = Level
   { lvArea = Indoors
   , lvChunksNear = \x z _ -> here [] rmChunks x z
-  , lvFloor = \x z -> here 0 (\r -> rmFloor r x z) x z
-  , lvCeil = \x z -> here 3 (\r -> rmCeil r x z) x z
-  , lvSolid = \x z -> here True (\r -> rmSolid r x z) x z
+  , lvFloor = \x _ z -> here 0 (\r -> rmFloor r x z) x z
+  , lvCeil = \x _ z -> here 3 (\r -> rmCeil r x z) x z
+  , lvFloors = \x z -> here [] (\r -> [rmFloor r x z]) x z
+  , lvSolid = \x _ z -> here True (\r -> rmSolid r x z) x z
   , lvDeep = \_ _ -> False
   , lvPropsNear = \x z _ -> here [] rmProps x z
   , lvObstacles = here [] rmObstacles
   , lvPortals = concatMap rmPortals (M.elems rooms)
   , lvPortalsNear = here [] rmPortals
   , lvDoors = V.empty
+  , lvLevers = []
+  , lvTraps = V.empty
+  , lvWater = const Nothing
+  , lvHidden = const Nothing
   , lvSpawns = []  -- people come and go: see 'rmFolk'
   , lvLoot = []
-  , lvStart = case M.elems rooms of (r : _) -> rmInside r; [] -> (0, 0, 0)
+  , lvStart = case M.elems rooms of (r : _) | (x, z, yaw) <- rmInside r -> ((x, rmFloor r x z, z), yaw); _ -> ((0, 0, 0), 0)
   , lvCell = mapCell
-  , lvMapCell = \i j -> let x = (fromIntegral i + 0.5) * mapCell; z = (fromIntegral j + 0.5) * mapCell in here 0 (drawn x z) x z
+  , lvStoreys = 1
+  , lvStorey = const 0
+  , lvMapCell = \_ i j -> let x = (fromIntegral i + 0.5) * mapCell; z = (fromIntegral j + 0.5) * mapCell in here 0 (drawn x z) x z
+  , lvLead = id
+  , lvWay = \_ _ to -> to
   }
   where
     here d f x z = maybe d f (roomAt x z)
@@ -116,7 +125,7 @@ furnish b = Room
   , rmChunks = V.toList (mkChunks 4 (shell ++ concatMap box (plBoxes pl) ++ concatMap panel (plPanels pl)))
   , rmProps = [ Prop s x (foot + y) z w h | Thing s (u, d, y) (w, h) _ <- plThings pl, let (x, z) = at u d ]
   , rmObstacles = [ Obstacle x z r (foot + y + h) | Thing _ (u, d, y) (_, h) r <- plThings pl, r > 0, let (x, z) = at u d ]
-  , rmPortals = let (x, z) = doorOf b in Portal x z LeaveHouse "Way out" : [ Portal px pz s n | (s, n, u, d) <- plSpots pl, let (px, pz) = at u d ]
+  , rmPortals = let (x, z) = doorOf b in Portal x foot z LeaveHouse "Way out" : [ Portal px foot pz s n | (s, n, u, d) <- plSpots pl, let (px, pz) = at u d ]
   , rmSolid = \x z -> let (u, d) = within x z in abs u > half || d < 0 || d > deep || blockTop u d > 1.6
   , rmFloor = \x z -> foot + uncurry blockTop (within x z)
   , rmCeil = \x z -> foot + uncurry ceiling' (within x z)
