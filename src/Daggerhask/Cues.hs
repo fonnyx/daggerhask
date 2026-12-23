@@ -46,11 +46,12 @@ cuesBetween world old new
     vary i = 0.93 + 0.14 * hash 601 (ffloor (gClock new * 1000)) i
 
     -- Quieter with distance, much quieter through walls, panned by direction.
-    at x z s loud rate = [ Cue s g pan rate | g > 0.012 ]
+    at (x, y, z) s loud rate = [ Cue s g pan rate | g > 0.012 ]
       where
         dx = x - plX q; dz = z - plZ q
-        d = sqrt (dx * dx + dz * dz)
-        clear = d < 1 || sightline world new (plX q, plZ q) (x, z)
+        ears = headAt (playerAt q)
+        d = between ears (x, y, z)
+        clear = d < 1 || sightline world new ears (x, y, z)
         g = loud * (if clear then 1 else 0.4) / (1 + (d / 5) * (d / 5))
         pan = 0.85 * min 1 (d / 1.5) * sin (atan2 dx dz - plYaw q)
 
@@ -84,13 +85,13 @@ cuesBetween world old new
       ++ when' (plWeapon p /= plWeapon q || plArmour p /= plArmour q) (here Equip 0.6)
 
     doors = concat
-      [ at (dX d) (dZ d) s loud (vary i)
+      [ at (headAt (dX d, dY d, dZ d)) s loud (vary i)
       | (i, DoorState o' opening') <- M.toList (gDoors new), Just d <- [lvDoors lv V.!? i]
       , let was = M.findWithDefault (DoorState 0 False) i (gDoors old), let DoorState o opening = was
       , (s, loud) <- [ (DoorCreak, 0.7) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
 
     -- A pack announces itself from far off.
-    pack = take 1 [ c | m <- drop (length (mobs old)) (mobs new), mbLook m == LWolf, c <- at (mbX m) (mbZ m) WolfHowl 14 (vary 3) ]
+    pack = take 1 [ c | m <- drop (length (mobs old)) (mobs new), mbLook m == LWolf, c <- at (headAt (mobAt m)) WolfHowl 14 (vary 3) ]
 
     mobCues i a b
       | not (hostile (mbLook b)) = []
@@ -113,14 +114,14 @@ cuesBetween world old new
               _ -> [] ]
       where
         l = mbLook b
-        sound s loud rate = at (mbX b) (mbZ b) s loud (rate * vary i)
+        sound s loud rate = at (headAt (mobAt b)) s loud (rate * vary i)
         beat every t = ffloor ((t + 2.7 * fromIntegral i) / every)
 
     spells = concat
-      [ at (shX s) (shZ s) (if drunk s then SpellDrunk else case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
-      ++ concat [ at (shX s) (shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
+      [ at (shX s, shY s, shZ s) (if drunk s then SpellDrunk else case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
+      ++ concat [ at (shX s, shY s, shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
     -- Soaked up by an ironbound.
-    drunk s = shMine s && or [ mbCharged m && (mbX m - shX s) ^ (2 :: Int) + (mbZ m - shZ s) ^ (2 :: Int) < 2 | m <- mobs new ]
+    drunk s = shMine s && or [ mbCharged m && (mbX m - shX s) ^ (2 :: Int) + (mbZ m - shZ s) ^ (2 :: Int) < 2 && abs (mbY m - shY s) < 2.5 | m <- mobs new ]
     -- Knocked back by the player, rather than burst.
     turned a b = shMine b && not (shMine a) && (shDX a, shDY a, shDZ a) == (-(shDX b), -(shDY b), -(shDZ b))
     sameShot a b = shMine a == shMine b && (shDX a, shDY a, shDZ a) == (shDX b, shDY b, shDZ b)

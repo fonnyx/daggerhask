@@ -7,7 +7,7 @@ module Daggerhask.Game
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
-  , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
+  , doorOpenness, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
 
 import Data.Char (toLower, toUpper)
@@ -31,8 +31,10 @@ import Daggerhask.World
 data World = World { wWilds, wCrypt, wIndoors :: Level, wSpec :: CryptSpec }
 
 buildWorld :: Int -> World
-buildWorld seed = World buildWilds (buildCrypt spec) buildIndoors spec
-  where spec = CryptSpec seed 0 Story
+buildWorld seed = worldWith (CryptSpec seed 0 Story)
+
+worldWith :: CryptSpec -> World
+worldWith spec = World buildWilds (buildCrypt spec) buildIndoors spec
 
 -- | The world with whichever crypt the game now needs. Call after 'step',
 -- since taking a job opens a new one.
@@ -75,7 +77,7 @@ data MobState = Calm | Hunting | Winding !Float | Striking !Float | Reeling !Flo
   deriving (Eq, Show, Read)
 
 data Mob = Mob
-  { mbLook :: !Look, mbX, mbZ, mbHealth, mbAnim, mbYaw :: !Float
+  { mbLook :: !Look, mbX, mbY, mbZ, mbHealth, mbAnim, mbYaw :: !Float
   , mbCharged :: !Bool     -- ^ whether an ironbound has drunk a spell since its last blow
   , mbPath :: [(Float, Float)]  -- ^ where to walk next to get round something in the way; see 'route'
   , mbState :: !MobState }
@@ -84,7 +86,7 @@ data Mob = Mob
 data Shot = Shot { shX, shY, shZ, shDX, shDY, shDZ, shLife :: !Float, shSpell :: !Spell, shMine :: !Bool }
   deriving (Eq, Show, Read)
 
-data Item = Item { itLoot :: !Loot, itX, itZ :: !Float } deriving (Eq, Show, Read)
+data Item = Item { itLoot :: !Loot, itX, itY, itZ :: !Float } deriving (Eq, Show, Read)
 
 -- | The player's guard. It can only catch a blow perfectly if it was raised
 -- just before, and after being well rested; see 'guardAgainst'.
@@ -196,7 +198,7 @@ steering d = maybe True (< 0.15) (drHeld d) && not (drStruck d)
 newGame :: World -> Int -> Game
 newGame world seed = Game
   { gSeed = seed, gArea = Wilds
-  , gPlayer = Player { plX = x, plY = lvFloor (wWilds world) x z, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
+  , gPlayer = Player { plX = x, plY = y, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
                      , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
                      , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plSight = False, plBlade = 32, plAthletics = 25, plDestruction = 28 }
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
@@ -206,24 +208,24 @@ newGame world seed = Game
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gRolls = 0
   }
   where
-    (x, z, yaw) = lvStart (wWilds world)
+    ((x, y, z), yaw) = lvStart (wWilds world)
     areas = [minBound .. maxBound]
 
 -- | A level's creatures and loot as they are before anyone disturbs them.
 mobsIn :: CryptSpec -> Level -> [Mob]
 mobsIn (CryptSpec _ tier goal) lv =
-  [ Mob l x z (health i l) (hash 3 i 0) 0 False [] Calm | (i, (l, x, z)) <- zip [0 ..] (lvSpawns lv) ]
+  [ Mob l x y z (health i l) (hash 3 i 0) 0 False [] Calm | (i, (l, (x, y, z))) <- zip [0 ..] (lvSpawns lv) ]
   where
     health i l | Slay _ <- goal, i == 0 = 40 + 14 * fromIntegral tier
                | hostile l && lvArea lv == Crypt = maxHealthOf l * (1 + 0.12 * fromIntegral tier)
                | otherwise = maxHealthOf l
 
 itemsIn :: Level -> [Item]
-itemsIn lv = [ Item l x z | (l, x, z) <- lvLoot lv ]
+itemsIn lv = [ Item l x y z | (l, (x, y, z)) <- lvLoot lv ]
 
 -- | Parse a saved game, filling in fields that older versions did not have.
 readSave :: String -> Maybe Game
-readSave s0 = readMaybe (foldl upgrade (unready s0)
+readSave s0 = (if flat then grounded else id) <$> readMaybe (foldl upgrade (unready s0)
   [ ("gCast = ", "Nothing, ", "gLog = ")
   , ("gGuard = ", "Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, ", "gCast = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
@@ -235,10 +237,18 @@ readSave s0 = readMaybe (foldl upgrade (unready s0)
   , ("gMark = ", "Nothing, ", "gQuest = ")
   , ("mbCharged = ", "False, ", "mbState = ")
   , ("mbPath = ", "[], ", "mbState = ")
+  , ("mbY = ", "0.0, ", "mbZ = ")
+  , ("itY = ", "0.0, ", "itZ = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
   , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
   where
+    -- Creatures and loot once had no height of their own, and there was only
+    -- one floor for them to be on.
+    flat = not (any (`isInfixOf` s0) ["mbY = ", "itY = "])
+    grounded g = g { gMobs = M.mapWithKey (\a -> map (\m -> m { mbY = ground a (mbX m) (mbZ m) })) (gMobs g)
+                   , gItems = M.mapWithKey (\a -> map (\i -> i { itY = ground a (itX i) (itZ i) })) (gItems g) }
+      where ground = groundOf . level (worldWith (cryptSpec g))
     -- Blink was once a spell to be readied like the others.
     unready s | blinking `isPrefixOf` s = "plSpell = Firebolt" ++ drop (length blinking) s
     unready (c : t) = c : unready t
@@ -272,11 +282,12 @@ doorOpenness :: Game -> Int -> Float
 doorOpenness g i = case M.lookup i (gDoors g) of Just (DoorState o _) -> o; Nothing -> 0
 
 -- | Is a point inside a wall, building or closed door?
-blockedAt :: World -> Game -> Float -> Float -> Bool
-blockedAt world g x z = lvSolid lv x z || (gArea g == Crypt && V.any id (V.imap shut (lvDoors lv)))
+blockedAt :: World -> Game -> Float -> Float -> Float -> Bool
+blockedAt world g x y z = lvSolid lv x y z || (gArea g == Crypt && V.any id (V.imap shut (lvDoors lv)))
   where
     lv = level world (gArea g)
-    shut i d = abs (across d) < 0.2 && abs (along d) <= dHalf d && doorOpenness g i < 0.6
+    -- Someone about to step up into a doorway is still a little below it.
+    shut i d = y >= dY d - climb && y <= dY d + dHeight d && abs (across d) < 0.2 && abs (along d) <= dHalf d && doorOpenness g i < 0.6
     across d = if dSpansX d then z - dZ d else x - dX d
     along d = if dSpansX d then x - dX d else z - dZ d
 
@@ -296,7 +307,7 @@ slide world g r y (x, z) (dx, dz)
     lv = level world (gArea g)
     x' = if free (x + dx) z then x + dx else x
     z' = if free x' (z + dz) then z + dz else z
-    free a b = and [ not (blockedAt world g p q) && lvFloor lv p q <= y + climb && not (lvDeep lv p q && not (lvDeep lv x z)) | (p, q) <- underBody r a b ]
+    free a b = and [ not (blockedAt world g p y q) && lvFloor lv p y q <= y + climb && not (lvDeep lv p q && not (lvDeep lv x z)) | (p, q) <- underBody r a b ]
     touching (a, b) = or [ apart o a b < obRadius o + r - 0.001 | o <- lvObstacles lv a b ]
     apart o a b = sqrt ((a - obX o) ^ (2 :: Int) + (b - obZ o) ^ (2 :: Int))
     -- Pushing straight out of a round obstacle carries the body around it.
@@ -313,15 +324,17 @@ climb = 0.65
 
 -- | Would a bolt stop at this point, leaving creatures aside?
 stopsBolt :: World -> Game -> Float -> Float -> Float -> Bool
-stopsBolt world g x y z = blockedAt world g x z || y < lvFloor lv x z || y > lvCeil lv x z || or
+stopsBolt world g x y z = blockedAt world g x y z || y < lvFloor lv x y z || y > lvCeil lv x y z || or
   [ y < obTop o && (x - obX o) ^ (2 :: Int) + (z - obZ o) ^ (2 :: Int) < obRadius o * obRadius o | o <- lvObstacles lv x z ]
   where lv = level world (gArea g)
 
-sightline :: World -> Game -> (Float, Float) -> (Float, Float) -> Bool
-sightline world g (x0, z0) (x1, z1) = not (any blocked [1 .. n - 1])
+-- | Is there nothing solid between two points? Whether people can see each
+-- other goes by their heads; see 'headAt'.
+sightline :: World -> Game -> Place -> Place -> Bool
+sightline world g (x0, y0, z0) (x1, y1, z1) = not (any blocked [1 .. n - 1])
   where
     n = max 1 (ceiling (sqrt ((x1 - x0) ^ (2 :: Int) + (z1 - z0) ^ (2 :: Int)) / 0.3)) :: Int
-    blocked i = let t = fromIntegral i / fromIntegral n in blockedAt world g (x0 + (x1 - x0) * t) (z0 + (z1 - z0) * t)
+    blocked i = let t = fromIntegral i / fromIntegral n in blockedAt world g (x0 + (x1 - x0) * t) (y0 + (y1 - y0) * t) (z0 + (z1 - z0) * t)
 
 maxHealthOf, damageOf, speedOf, armourOf :: Look -> Float
 maxHealthOf l = case l of LRat -> 9; LSkeleton -> 24; LGhoul -> 34; LLich -> 80; LWolf -> 16; LWraith -> 26; LMimic -> 24; LCaller -> 30; LIronbound -> 45; _ -> 1000
@@ -470,8 +483,27 @@ practise get set amount g
     grown = p' { plMaxHealth = plMaxHealth p' + 8, plHealth = plHealth p' + 8
                , plMaxMagicka = plMaxMagicka p' + 5, plMaxFatigue = plMaxFatigue p' + 5 }
 
-distTo :: Player -> Float -> Float -> Float
-distTo p x z = sqrt ((x - plX p) ^ (2 :: Int) + (z - plZ p) ^ (2 :: Int))
+playerAt :: Player -> Place
+playerAt p = (plX p, plY p, plZ p)
+
+mobAt :: Mob -> Place
+mobAt m = (mbX m, mbY m, mbZ m)
+
+-- | Where the head is of someone standing at a place, near enough.
+headAt :: Place -> Place
+headAt (x, y, z) = (x, y + 1.4, z)
+
+-- | Too far apart in height to be on the same storey.
+storeysApart :: Float -> Float -> Bool
+storeysApart y y' = abs (y - y') > 2.5
+
+-- | How far apart two places are. Differences in height count only between
+-- storeys, so that steps and slopes shorten nobody's reach.
+between :: Place -> Place -> Float
+between (x, y, z) (x', y', z') = sqrt ((x - x') ^ (2 :: Int) + (z - z') ^ (2 :: Int) + (if storeysApart y y' then (y - y') ^ (2 :: Int) else 0))
+
+distTo :: Player -> Place -> Float
+distTo = between . playerAt
 
 -- | Absolute angle between where the player faces and a point.
 angleOff :: Player -> Float -> Float -> Float
@@ -536,16 +568,16 @@ inDanger world g = any (not . shMine) (gShots g) || any threat (mobsHere g)
     p = gPlayer g
     threat m = hostile (mbLook m) && mbState m `notElem` [Calm, Dead] && (d < 12 || d < 26 && seen)
       where
-        d = distTo p (mbX m) (mbZ m)
-        seen = sightline world g (mbX m, mbZ m) (plX p, plZ p)
+        d = distTo p (mobAt m)
+        seen = sightline world g (headAt (mobAt m)) (headAt (playerAt p))
 
 -- | The height the player would stand at, coming to a point at some height.
 -- Furniture bears anyone with so much as a foot on it. They would sink in
 -- beside it otherwise, and be held fast.
 footing :: World -> Game -> Float -> Float -> Float -> Float
 footing world g y x z
-  | gArea g == Indoors = maximum (lvFloor lv x z : [ h | i <- [-0.35, 0, 0.35], j <- [-0.35, 0, 0.35], let h = lvFloor lv (x + i) (z + j), h <= y + 0.65 ])
-  | otherwise = lvFloor lv x z
+  | gArea g == Indoors = maximum (lvFloor lv x y z : [ h | i <- [-0.35, 0, 0.35], j <- [-0.35, 0, 0.35], let h = lvFloor lv (x + i) y (z + j), h <= y + 0.65 ])
+  | otherwise = lvFloor lv x y z
   where lv = level world (gArea g)
 
 movePlayer :: World -> Float -> Input -> Game -> Game
@@ -591,12 +623,15 @@ focus world g
   where
     p = gPlayer g
     lv = level world (gArea g)
-    near = [ (d, t) | (x, z, reach, t) <- things, let d = distTo p x z, d < reach, angleOff p x z < 0.7 || d < 0.6 ]
-    things = [ (dX d, dZ d, 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)), not (within d) ]
-          ++ [ (ptX q, ptZ q, 3, AtPortal q) | q <- lvPortalsNear lv (plX p) (plZ p) ]
-          ++ [ (mbX m, mbZ m, 3, AtMob m) | m <- mobsHere g, not (hostile (mbLook m)) ]
+    near = [ (d, t) | (at@(x, _, z), reach, t) <- things, let d = distTo p at, d < reach, angleOff p x z < 0.7 || d < 0.6 ]
     -- A door cannot shut on the player, so standing in one must not hide the next.
-    within d = abs (plX p - dX d) < 0.9 && abs (plZ p - dZ d) < 0.9
+    things = [ ((dX d, dY d, dZ d), 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)), not (inDoorway d (playerAt p)) ]
+          ++ [ ((ptX q, ptY q, ptZ q), 3, AtPortal q) | q <- lvPortalsNear lv (plX p) (plZ p) ]
+          ++ [ (mobAt m, 3, AtMob m) | m <- mobsHere g, not (hostile (mbLook m)) ]
+
+-- | Is someone standing in a doorway?
+inDoorway :: Door -> Place -> Bool
+inDoorway d (x, y, z) = abs (x - dX d) < 0.9 && abs (z - dZ d) < 0.9 && not (storeysApart y (dY d))
 
 focusName :: World -> Game -> Maybe String
 focusName world g = case focus world g of
@@ -612,7 +647,7 @@ useThing world inp g
   | otherwise = case focus world g of
       Nothing -> g
       Just (AtDoor i) -> case M.lookup i (gDoors g) of
-        Just (DoorState o True) | not (inDoorway i) -> g { gDoors = M.insert i (DoorState o False) (gDoors g) }
+        Just (DoorState o True) | not (occupied i) -> g { gDoors = M.insert i (DoorState o False) (gDoors g) }
         Just (DoorState _ True) -> say "Something blocks the door." g
         Just (DoorState o False) -> g { gDoors = M.insert i (DoorState o True) (gDoors g) }
         Nothing -> g { gDoors = M.insert i (DoorState 0 True) (gDoors g) }
@@ -620,30 +655,29 @@ useThing world inp g
                      | otherwise -> talkTo (mbLook m) g
       Just (AtPortal q) -> enter q
   where
-    inDoorway i = let d = lvDoors (level world (gArea g)) V.! i
-                  in any (\(x, z) -> abs (x - dX d) < 0.9 && abs (z - dZ d) < 0.9)
-                       ((plX (gPlayer g), plZ (gPlayer g)) : [ (mbX m, mbZ m) | m <- mobsHere g, mbState m /= Dead ])
+    occupied i = any (inDoorway (lvDoors (level world (gArea g)) V.! i)) (playerAt (gPlayer g) : [ mobAt m | m <- mobsHere g, mbState m /= Dead ])
     enter q = case ptService q of
       EnterCrypt i | i == openSite g -> say "The air turns cold and stale." (travel Crypt (lvStart (wCrypt world)))
                    | otherwise -> say "The way is barred. You have no business here." g
       LeaveCrypt -> say "You step out into the open air." (travel Wilds (outside (wWilds world)))
-      LeaveHouse | Just r <- roomAt (plX (gPlayer g)) (plZ (gPlayer g)) -> travel Wilds (rmOutside r)
+      LeaveHouse | Just r <- roomAt (plX (gPlayer g)) (plZ (gPlayer g)) -> travel Wilds (onto (wWilds world) (rmOutside r))
                  | otherwise -> g
-      s | s `elem` [Tavern, Store, Temple], Just r <- roomBehind (ptX q) (ptZ q) -> peopled (travel Indoors (rmInside r))
+      s | s `elem` [Tavern, Store, Temple], Just r <- roomBehind (ptX q) (ptZ q) -> peopled (travel Indoors (onto (wIndoors world) (rmInside r)))
       House | isNight g -> say "The door is barred for the night." g
             | otherwise -> say "The door is locked. Nobody answers." g
       Signpost i -> g { gScreen = Talk (ptName q) (signText (signs !! i)) Nothing }
       s -> serve (ptName q) s g
     outside lv = case [ q | q <- lvPortals lv, ptService q == EnterCrypt (openSite g) ] of
-      (q : _) -> (ptX q, ptZ q - 1.6, pi)
+      (q : _) -> onto lv (ptX q, ptZ q - 1.6, pi)
       [] -> lvStart lv
-    travel a (x, z, yaw) = onPlayer (\p -> p { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw, plPitch = 0, plVelY = 0 })
+    onto lv (x, z, yaw) = ((x, groundOf lv x z, z), yaw)
+    travel a ((x, y, z), yaw) = onPlayer (\p -> p { plX = x, plZ = z, plY = y, plYaw = yaw, plPitch = 0, plVelY = 0 })
                              g { gArea = a, gShots = [], gSwing = Nothing, gCast = Nothing }
 
 -- | Fill the room the player is in with whoever is there at this hour.
 peopled :: Game -> Game
 peopled g = case roomAt (plX (gPlayer g)) (plZ (gPlayer g)) of
-  Just r | gArea g == Indoors -> setMobs [ Mob l x z (maxHealthOf l) 0 0 False [] Calm | (l, x, z) <- rmFolk r (gClock g) ] g
+  Just r | gArea g == Indoors -> setMobs [ Mob l x (rmFloor r x z) z (maxHealthOf l) 0 0 False [] Calm | (l, x, z) <- rmFolk r (gClock g) ] g
   _ -> g
 
 -- | Open a service's menu.
@@ -801,7 +835,7 @@ towards (ux, uz) i g = case [ (d * (1.6 - along / d), k) | (k, q) <- zip [0 ..] 
 
 -- | Metres to a place, and minutes to walk there. Roads wind a little.
 journey :: Game -> Dest -> (Float, Float)
-journey g q = (d, d * 1.25 / 3.2 * 0.2) where d = distTo (gPlayer g) (dsX q) (dsZ q)
+journey g q = (d, d * 1.25 / 3.2 * 0.2) where p = gPlayer g; d = distTo p (dsX q, plY p, dsZ q)
 
 -- | How far along a journey each stretch of darkness falls, from 0 to 1.
 afterDark :: Game -> Dest -> [Float]
@@ -829,7 +863,7 @@ setOut world q g
       in case [ c | r <- roads, c@(a, b) <- rdPath r, not (nearVillage a b) ] of
            [] -> []
            cs -> let (a, b) = minimumBy (comparing gap) cs in [(a, b, atan2 (dsX q - a) (dsZ q - b))]
-    goTo (x, z, yaw) t h = onPlayer (\v -> v { plX = x, plZ = z, plY = lvFloor (wWilds world) x z, plYaw = yaw, plPitch = 0, plVelY = 0, plFatigue = plMaxFatigue v, plMagicka = magickaCap v })
+    goTo (x, z, yaw) t h = onPlayer (\v -> v { plX = x, plZ = z, plY = groundOf (wWilds world) x z, plYaw = yaw, plPitch = 0, plVelY = 0, plFatigue = plMaxFatigue v, plMagicka = magickaCap v })
       (setMobs [ m | m <- mobsHere h, mbLook m /= LWolf ] h) { gClock = t, gShots = [], gSwing = Nothing, gCast = Nothing }
 
 -- Jobs -----------------------------------------------------------------------
@@ -991,7 +1025,7 @@ magickaCap p = plMaxMagicka p - (if plSight p then spellCost TrueSight else 0)
 -- | Does True Sight show the player this creature? It reaches through walls
 -- and disguises, for thirty metres.
 revealed :: Game -> Mob -> Bool
-revealed g m = plSight p && mbState m /= Dead && distTo p (mbX m) (mbZ m) < 30 where p = gPlayer g
+revealed g m = plSight p && mbState m /= Dead && distTo p (mobAt m) < 30 where p = gPlayer g
 
 -- | Does this creature soak up spells? An ironbound does, unless its visor is
 -- open: while it reels from a blow turned aside, or is caught in ice then.
@@ -1041,7 +1075,7 @@ blink :: World -> Input -> Game -> Game
 blink world inp g
   | not (inBlink inp || inBlinkHeld inp) || gBlink g > 0 = g
   | plMagicka p < blinkCost = refuse "You do not have enough magicka."
-  | distTo p x z < 1 = refuse "There is no room to blink."
+  | distTo p (x, y, z) < 1 = refuse "There is no room to blink."
   | otherwise = learn
       g { gBlink = blinkCooldown, gPlayer = p { plX = x, plY = y, plZ = z, plMagicka = plMagicka p - blinkCost } }
   where
@@ -1077,7 +1111,7 @@ recall world k g
         g { gArea = mkArea k, gShots = [], gSwing = Nothing, gBlink = blinkCooldown, gDoors = foldr open (gDoors g) (zip [0 ..] (V.toList (lvDoors (level world (mkArea k))))) }
   where
     -- A door shut since on the very spot would hold the player fast.
-    open (i, d) | abs (mkX k - dX d) < 0.9 && abs (mkZ k - dZ d) < 0.9 = M.insert i (DoorState 1 True)
+    open (i, d) | inDoorway d (mkX k, mkY k, mkZ k) = M.insert i (DoorState 1 True)
                 | otherwise = id
 
 magic :: World -> Input -> Game -> Game
@@ -1099,21 +1133,20 @@ magic world inp g0 = drink (cast g)
       _ -> h { gShots = bolt : gShots h }
     bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
       where k = 13 / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
-    lv = level world (gArea g)
     (sy, cy, sp, cp) = (sin (plYaw p), cos (plYaw p), sin (plPitch p), cos (plPitch p))
     -- A point ahead of the eye, offset right and up as fractions of the depth.
     ahead d r u = ( plX p + d * (sy * cp + r * cy - u * sy * sp), plY p + eyeHeight + d * (sp + u * cp)
                   , plZ p + d * (cy * cp - r * sy - u * cy * sp) )
     -- The hand is drawn at the lower left; stay on the near side of any wall.
     reach = case [ d | d <- [0.8, 0.6, 0.4, 0.2], let (x, y, z) = ahead d (-0.29) (-0.17)
-                 , not (stopsBolt world g x y z), sightline world g (plX p, plZ p) (x, z) ] of
+                 , not (stopsBolt world g x y z), sightline world g (plX p, plY p + eyeHeight, plZ p) (x, y, z) ] of
       (d : _) -> d
       [] -> 0
     (hx, hy, hz) = ahead reach (-0.29) (-0.17)
     -- Aim at whatever is under the crosshair, so the bolt lands there.
     (ax, ay, az) = ahead (max (reach + 1) aimed) 0 0
     aimed = case [ d | i <- [1 .. 120 :: Int], let d = fromIntegral i * 0.25, let (x, y, z) = ahead d 0 0
-                 , stopsBolt world g x y z || not (null (struckAt lv g x y z)) ] of
+                 , stopsBolt world g x y z || not (null (struckAt g x y z)) ] of
       (d : _) -> d
       [] -> 30
     drink h | not (inDrink inp) = h
@@ -1149,7 +1182,7 @@ swinging world dt inp g = case gSwing g of
     strike d h = case partition inReach (zip [0 :: Int ..] (mobsHere h)) of
       ([], _) -> h
       (hits, _) ->
-        let (i, m) = minimumBy (comparing (\(_, q) -> distTo p (mbX q) (mbZ q))) hits
+        let (i, m) = minimumBy (comparing (\(_, q) -> distTo p (mobAt q))) hits
             (r1, h1) = roll h; (r2, h2) = roll h1
             (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, 1)
             chance = (plBlade p + 35 + accuracy - armourOf (mbLook m)) / 100
@@ -1159,8 +1192,8 @@ swinging world dt inp g = case gSwing g of
         in if r1 < chance
              then practise plBlade (\v q -> q { plBlade = v }) 0.9 (damageMob i dmg (maybe id say feel h2))
              else say "You miss." (practise plBlade (\v q -> q { plBlade = v }) 0.2 (rouse i h2))
-    inReach (_, m) = mbState m /= Dead && hostile (mbLook m) && distTo p (mbX m) (mbZ m) < 2.7
-      && angleOff p (mbX m) (mbZ m) < 0.65 && sightline world g (plX p, plZ p) (mbX m, mbZ m)
+    inReach (_, m) = mbState m /= Dead && hostile (mbLook m) && distTo p (mobAt m) < 2.7
+      && angleOff p (mbX m) (mbZ m) < 0.65 && sightline world g (headAt (playerAt p)) (headAt (mobAt m))
     rouse i h = setMobs [ if j == i && mbState m == Calm then m { mbState = Hunting } else m | (j, m) <- zip [0 ..] (mobsHere h) ] h
 
 damageMob :: Int -> Float -> Game -> Game
@@ -1170,7 +1203,7 @@ damageMob i dmg g = foldr say (spill (setMobs (map snd results) g)) [ "You have 
     hit m | mbHealth m <= dmg = (True, m { mbHealth = 0, mbState = Dead })
           | otherwise = (False, m { mbHealth = mbHealth m - dmg, mbState = case mbState m of Winding t -> Winding (t + 0.15); Calm -> Hunting; s -> s })
     -- A mimic's gold is real enough.
-    spill h = h { gItems = M.insertWith (flip (++)) (gArea h) [ Item (LootGold (20 + 5 * csTier (cryptSpec g))) (mbX m) (mbZ m) | (True, m) <- results, mbLook m == LMimic ] (gItems h) }
+    spill h = h { gItems = M.insertWith (flip (++)) (gArea h) [ Item (LootGold (20 + 5 * csTier (cryptSpec g))) (mbX m) (mbY m) (mbZ m) | (True, m) <- results, mbLook m == LMimic ] (gItems h) }
     victim j l = case gJob g of
       Just job | gArea g == Crypt, j == 0, Slay _ <- jbGoal job -> jbTarget job
                | l == LLich -> "a dead sorcerer"
@@ -1246,7 +1279,7 @@ gather g
   where
     p = gPlayer g
     (t, d) = townNear (plX p) (plZ p)
-    folk = [ Mob l x z (maxHealthOf l) (hash 3 i 0) 0 False [] Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
+    folk = [ Mob l x (groundAt x z) z (maxHealthOf l) (hash 3 i 0) 0 False [] Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
 
 -- | Now and then a wolf pack picks up the player's trail, given the time
 -- before this step. A pack left far behind is forgotten.
@@ -1260,16 +1293,16 @@ prowl world before g
   where
     p = gPlayer g
     (wolves, others) = partition ((== LWolf) . mbLook) (mobsHere g)
-    far m = distTo p (mbX m) (mbZ m) > 60
+    far m = distTo p (mobAt m) > 60
     beat t = ffloor (t / 5)  -- every 25 seconds of play
     (r1, g1) = roll g; (r2, g2) = roll g1; (r3, g3) = roll g2
     lairs = lairsBehind world r2 g
 
 -- | Places for a pack to come from: behind the player, a few metres apart.
 lairsBehind :: World -> Float -> Game -> [Mob]
-lairsBehind world r g = [ Mob LWolf x z (maxHealthOf LWolf) 0 0 False [] Hunting | k <- [0 .. 7]
-            , let a = plYaw p + pi + (r - 0.5) * 1.5 + (k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a
-            , not (nearVillage x z), not (blockedAt world g x z), null (lvObstacles (wWilds world) x z) ]
+lairsBehind world r g = [ Mob LWolf x y z (maxHealthOf LWolf) 0 0 False [] Hunting | k <- [0 .. 7]
+            , let a = plYaw p + pi + (r - 0.5) * 1.5 + (k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a, let y = groundOf (wWilds world) x z
+            , not (nearVillage x z), not (blockedAt world g x y z), null (lvObstacles (wWilds world) x z) ]
   where p = gPlayer g
 
 moveMobs :: World -> Float -> Game -> Game
@@ -1287,17 +1320,17 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
         l = mbLook m0
         m = m0 { mbAnim = mbAnim m0 + dt }
         p = gPlayer g
-        d = distTo p (mbX m) (mbZ m)
+        d = distTo p (mobAt m)
         lv = level world (gArea g)
         put q = setMobs [ if j == i then q else o | (j, o) <- zip [0 :: Int ..] (mobsHere g) ]
-        sees = d < 15 && sightline world g (mbX m, mbZ m) (plX p, plZ p)
-        levelWith = abs (lvFloor lv (mbX m) (mbZ m) - plY p) < 1.6
+        sees = d < 15 && sightline world g (headAt (mobAt m)) (headAt (playerAt p))
+        levelWith = abs (mbY m - plY p) < 1.6
         walk yaw speed q =
-          let to = slide world g mobRadius (lvFloor lv (mbX q) (mbZ q)) (mbX q, mbZ q) (sin yaw * speed * dt, cos yaw * speed * dt)
-              crowded (x, z) = or [ mbState o /= Dead && (mbX o - x) ^ (2 :: Int) + (mbZ o - z) ^ (2 :: Int) < 0.5
+          let to = slide world g mobRadius (mbY q) (mbX q, mbZ q) (sin yaw * speed * dt, cos yaw * speed * dt)
+              crowded (x, z) = or [ mbState o /= Dead && (mbX o - x) ^ (2 :: Int) + (mbZ o - z) ^ (2 :: Int) < 0.5 && not (storeysApart (mbY o) (mbY q))
                                   | (j, o) <- zip [0 ..] (mobsHere g), j /= i ]
               (x', z') = if crowded to && not (crowded (mbX q, mbZ q)) then (mbX q, mbZ q) else to
-          in q { mbX = x', mbZ = z', mbYaw = yaw }
+          in q { mbX = x', mbY = lvFloor lv x' (mbY q) z', mbZ = z', mbYaw = yaw }
         -- Straight away from the player.
         flee = veer (toPlayer + pi)
         -- One way, or aside if something is there.
@@ -1313,18 +1346,19 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
           [] -> walk toPlayer (speedOf l) m { mbPath = [] }
           where
             way | fracOf (mbAnim m / routeEvery + 0.38 * fromIntegral i) < dt / routeEvery || null left && not (null (mbPath m)) =
-                    route climb spotAt (\q -> sightline world g q (plX p, plZ p)) (lvFloor lv (mbX m) (mbZ m)) (mbX m, mbZ m) (plX p, plZ p)
+                    route climb spotAt (\(x, z) -> sightline world g (headAt (x, floorAt x z, z)) (headAt (playerAt p))) (mbY m) (mbX m, mbZ m) (plX p, plZ p)
                 | otherwise = left
             left = dropWhile ((< 0.05) . distFrom) (mbPath m)
         distFrom (x, z) = sqrt ((mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int))
+        floorAt x = lvFloor lv x (mbY m)
         spotAt x z
-          | or [ blockedAt world g a b || lvDeep lv a b | (a, b) <- body ] = Nothing
-          | otherwise = Just (Spot (lvFloor lv x z) (maximum [ lvFloor lv a b | (a, b) <- body ])
-              [ c | c@(a, b, near) <- [ (obX o, obZ o, obRadius o + mobRadius) | o <- lvObstacles lv x z ] ++ others, abs (a - x) < near + 1, abs (b - z) < near + 1 ])
+          | or [ blockedAt world g a (floorAt a b) b || lvDeep lv a b | (a, b) <- body ] = Nothing
+          | otherwise = Just (Spot (floorAt x z) (maximum [ floorAt a b | (a, b) <- body ])
+              [ c | c@(a, b, near) <- [ (obX o, obZ o, obRadius o + mobRadius) | o <- lvObstacles lv x z ] ++ [ (mbX o, mbZ o, 0.72) | o <- others, not (storeysApart (mbY o) (floorAt x z)) ], abs (a - x) < near + 1, abs (b - z) < near + 1 ])
           where body = underBody mobRadius x z
         -- A little more room than 'walk' insists on. Those on the move will be
         -- elsewhere by the time this one gets there, unless they are close.
-        others = [ (mbX o, mbZ o, 0.72) | (j, o) <- zip [0 ..] (mobsHere g), j /= i, mbState o /= Dead, mbState o /= Hunting || distFrom (mbX o, mbZ o) < 3 ]
+        others = [ o | (j, o) <- zip [0 ..] (mobsHere g), j /= i, mbState o /= Dead, mbState o /= Hunting || distFrom (mbX o, mbZ o) < 3 ]
         toPlayer = atan2 (plX p - mbX m) (plZ p - mbZ m)
         hunt = case mbState m of
           Calm | l == LMimic -> put (if d < 1.8 && levelWith && sees then m { mbState = Winding 0.35 } else m) g  -- sprung, so quicker than its later blows
@@ -1374,11 +1408,11 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
         -- creature in a crypt is a job's quarry, and stays dead.
         bodies = sortOn (\(_, o) -> apart o)
           [ (j, o) | (j, o) <- zip [0 :: Int ..] (mobsHere g), j > 0, mbState o == Dead, mbLook o `elem` [LSkeleton, LGhoul]
-          , apart o < 12, sightline world g (mbX m, mbZ m) (mbX o, mbZ o) ]
-        apart o = sqrt ((mbX o - mbX m) ^ (2 :: Int) + (mbZ o - mbZ m) ^ (2 :: Int))
+          , apart o < 12, sightline world g (headAt (mobAt m)) (headAt (mobAt o)) ]
+        apart o = between (mobAt o) (mobAt m)
         raise j h = say "The gravecaller raises the dead!"
           (setMobs [ if k == j then o { mbState = Hunting, mbHealth = 0.5 * maxHealthOf (mbLook o) } else o | (k, o) <- zip [0 ..] (mobsHere h) ] h)
-        hex = let k = 8 / max 0.1 d; y = lvFloor lv (mbX m) (mbZ m) + 1.5
+        hex = let k = 8 / max 0.1 d; y = mbY m + 1.5
               in Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife Firebolt False
         wander
           | l == LElder || gArea g /= Wilds || d < 3 = put m { mbAnim = 0 } g
@@ -1418,17 +1452,16 @@ fracOf x = x - fromIntegral (ffloor x)
 moveShots :: World -> Float -> Game -> Game
 moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
   where
-    lv = level world (gArea g0)
     go g s
       | shLife s <= 0 || stopsBolt world g x y z = g
-      | shMine s, i : _ <- struckAt lv g x y z, any warded (take 1 (drop i (mobsHere g))) =
+      | shMine s, i : _ <- struckAt g x y z, any warded (take 1 (drop i (mobsHere g))) =
           study $ say "The ironbound drinks your spell."
             (setMobs [ if j == i then m { mbCharged = True, mbState = if mbState m == Calm then Hunting else mbState m } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g)
-      | shMine s, i : _ <- struckAt lv g x y z = study $ case shSpell s of
+      | shMine s, i : _ <- struckAt g x y z = study $ case shSpell s of
           Firebolt -> damageMob i dmg g'
           Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
           _ -> g  -- the others are not thrown
-      | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
+      | not (shMine s), distTo p (x, y, z) < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
           TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife (shSpell s) True : gShots g })
           HeldBlock -> takeOnGuard 0.8 burn g'  -- steel does little against flames
           Unguarded -> hurtPlayer burn g'
@@ -1441,17 +1474,17 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
         burn = (6 + 8 * r) * menace g
 
 -- | Living monsters whose bodies contain a point.
-struckAt :: Level -> Game -> Float -> Float -> Float -> [Int]
-struckAt lv g x y z =
+struckAt :: Game -> Float -> Float -> Float -> [Int]
+struckAt g x y z =
   [ i | (i, m) <- zip [0 ..] (mobsHere g), hostile (mbLook m), mbState m /= Dead
   , (mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int) < 0.45
-  , let h = y - lvFloor lv (mbX m) (mbZ m), h > -0.1, h < bodyHeight m ]
+  , let h = y - mbY m, h > -0.1, h < bodyHeight m ]
 
 pickUp :: Game -> Game
 pickUp g = foldl collect g { gItems = M.insert (gArea g) rest (gItems g) } taken
   where
     p = gPlayer g
-    (taken, rest) = partition (\i -> distTo p (itX i) (itZ i) < 1) (M.findWithDefault [] (gArea g) (gItems g))
+    (taken, rest) = partition (\i -> distTo p (itX i, itY i, itZ i) < 1) (M.findWithDefault [] (gArea g) (gItems g))
     collect h i = case itLoot i of
       LootGold n -> say ("You find " ++ show n ++ " gold.") (onPlayer (\q -> q { plGold = plGold q + n }) h)
       LootPotion -> say "You find a healing potion." (onPlayer (\q -> q { plPotions = plPotions q + 1 }) h)

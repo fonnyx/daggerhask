@@ -68,7 +68,7 @@ scenes world seed =
   , ("wolf-bite", lookUp (-0.35) $ pack [(-0.4, 2.2, Striking 1.3, 0), (0.9, 3.4, Dead, 0)])
   , ("wraith", withMobs [(LWraith, 0.3, 2.4, Hunting), (LWraith, -1.2, 3.4, Winding 0.2), (LWraith, 1.4, 2.8, Dead)] crypt)
   , ("mimic", lookUp (-0.35) $ withMobs [(LMimic, 0.9, 2.4, Winding 0.2), (LMimic, -0.2, 2.6, Hunting), (LMimic, -1.2, 2.8, Dead)] crypt)
-  , ("mimic-hidden", lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [Item (LootGold 9) (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) })
+  , ("mimic-hidden", lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) })
   , ("gravecaller", withMobs [(LCaller, 0.3, 3, Winding 0.5), (LCaller, -1.1, 3.2, Hunting), (LSkeleton, 1.3, 2.6, Dead)] crypt)
   , ("ironbound", withMobs [(LIronbound, 0.3, 2.6, Hunting), (LIronbound, -1.3, 3, Winding 0.3), (LIronbound, 1.5, 3, Dead)] crypt)
   , ("ironbound-charged", charged (withMobs [(LIronbound, -0.7, 2.4, Hunting), (LIronbound, 0.8, 2.4, Striking 0.4)] crypt))
@@ -90,7 +90,7 @@ scenes world seed =
   , ("crypt-map", crypt { gScreen = Automap, gSeen = gSeen explored })
   , ("sight-map", (sighted crypt) { gScreen = Automap, gSeen = gSeen explored })
   , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap })
-  , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [Item (LootGold 9) (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
+  , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
   , ("slain", crypt { gScreen = Slain })
   ]
   where
@@ -113,8 +113,8 @@ scenes world seed =
     offered = choose 3 tavern
     delivery = head' offered [ g | n <- [0 .. 7], let g = choose 3 tavern { gJobsOffered = n }, Deliver _ <- [jbGoal (jobOnOffer g)] ]
     working = choose 1 offered
-    jobCrypt = let w = worldFor world working; (x, z, yaw) = lvStart (wCrypt w)
-               in working { gArea = Crypt, gLog = [], gPlayer = (gPlayer working) { plX = x, plZ = z + 0.6, plY = lvFloor (wCrypt w) x z, plYaw = yaw } }
+    jobCrypt = let w = worldFor world working; ((x, y, z), yaw) = lvStart (wCrypt w)
+               in working { gArea = Crypt, gLog = [], gPlayer = (gPlayer working) { plX = x, plZ = z + 0.6, plY = y, plYaw = yaw } }
     -- Coming into the first of some towns, or standing somewhere typical.
     visit ts = let (x, z, yaw) = arrival (head' home ts) in settled (at Wilds x z yaw playing)
     along l = let (x, z, yaw) = head' (256, 256, 0) [ (a, b, atan2 (c - a) (d - b)) | r <- roads, let p = rdPath r, ((a, b), (c, d)) <- drop 9 (zip p (drop 1 p)), landAt a b == l, landAt c d == l, snd (townNear a b) > 280 ] in settled (at Wilds x z yaw playing)
@@ -128,16 +128,17 @@ scenes world seed =
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
     guarded w t k = (equip w Leather (withMobs [(LSkeleton, 0, 2, if k > 1 then Reeling 1 else Winding 0.3)] crypt)) { gGuard = Guard (Just t) 0 k }
     carrying ws g = g { gPlayer = (gPlayer g) { plWeapon = ws !! (length ws `div` 2), plPack = ws } }
-    at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw } }
-    (cx, cz, cyaw) = lvStart (wCrypt world)
+    at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = groundOf (level world a) x z, plYaw = yaw } }
+    itemAt x z = Item (LootGold 9) x (groundOf (wCrypt world) x z) z
+    ((cx, _, cz), cyaw) = lvStart (wCrypt world)
     crypt = settled (at Crypt cx (cz + 0.6) cyaw playing)
-    explored = foldl (\g (_, x, z) -> step world 0.01 noInput (at Crypt x z 0 g) { gScreen = Playing }) crypt (take 14 (lvSpawns (wCrypt world)))
+    explored = foldl (\g (_, (x, _, z)) -> step world 0.01 noInput (at Crypt x z 0 g) { gScreen = Playing }) crypt (take 14 (lvSpawns (wCrypt world)))
     withMobs ms g =
       let p = gPlayer g
-      in g { gMobs = M.insert Crypt [ Mob l (plX p + s) (plZ p + f) 20 0.1 0 False [] st | (l, s, f, st) <- ms ] (gMobs g) }
+      in g { gMobs = M.insert Crypt [ Mob l x (groundOf (wCrypt world) x z) z 20 0.1 0 False [] st | (l, s, f, st) <- ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
     charged g = g { gMobs = M.map (map (\m -> m { mbCharged = True })) (gMobs g) }
     pack ms = let g = (at Wilds 256 345 0 playing) { gClock = 22 * 60 }
-              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }
+              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (groundOf (wWilds world) (256 + x) (345 + z)) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }
     door = case V.toList (lvDoors (wCrypt world)) of
       (d : _) | dSpansX d -> facing (dX d) (dZ d - 3) 0
               | otherwise -> facing (dX d - 3) (dZ d) 1.57

@@ -1,6 +1,6 @@
 -- | Static level data shared by the overworld and the dungeon.
 module Daggerhask.World
-  ( Area (..), Level (..), Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), Loot (..)
+  ( Area (..), Place, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), Loot (..)
   , Vtx (..), Tri (..), Chunk (..), quad, mkChunk, mkChunks
   ) where
 
@@ -16,6 +16,9 @@ import Daggerhask.Texture (Tex)
 -- | All the building interiors are one area, each where its building stands.
 data Area = Wilds | Crypt | Indoors deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
+-- | A point: x, height and z. Where somebody is means where their feet are.
+type Place = (Float, Float, Float)
+
 -- | What happens when a portal is used. Crypts are numbered by site.
 data Service = Tavern | Store | Temple | House | LeaveHouse | EnterCrypt !Int | LeaveCrypt
   | JobOffer | JobTerms  -- ^ conversations with the innkeeper
@@ -30,31 +33,37 @@ data Prop = Prop { pSprite :: !Sprite, pX, pY, pZ, pW, pH :: !Float }
 -- | An upright cylinder that bodies slide around: the solid part of a prop.
 data Obstacle = Obstacle { obX, obZ, obRadius, obTop :: !Float }
 
-data Portal = Portal { ptX, ptZ :: !Float, ptService :: !Service, ptName :: String }
+data Portal = Portal { ptX :: !Float, ptY :: Float, ptZ :: !Float, ptService :: !Service, ptName :: String }
 
 -- | A hinged door filling one corridor cell. 'dSpansX' doors run along x.
 data Door = Door { dX, dY, dZ, dHalf, dHeight :: !Float, dSpansX :: !Bool }
 
 data Loot = LootGold !Int | LootPotion | LootRelic deriving (Eq, Show, Read)
 
+-- | Heights given to a level are those of someone's feet, or of a point in the
+-- air, and say which storey is meant. Places with only one ignore them.
 data Level = Level
   { lvArea :: !Area
   , lvChunksNear :: Float -> Float -> Float -> [Chunk]  -- ^ those within a distance of a point, and perhaps others
-  , lvFloor :: Float -> Float -> Float  -- ^ ground height
-  , lvCeil :: Float -> Float -> Float
-  , lvSolid :: Float -> Float -> Bool   -- ^ inside a wall or building
+  , lvFloor :: Float -> Float -> Float -> Float  -- ^ ground height, at x, a height and z
+  , lvCeil :: Float -> Float -> Float -> Float
+  , lvSolid :: Float -> Float -> Float -> Bool   -- ^ inside a wall or building
   , lvDeep :: Float -> Float -> Bool    -- ^ in water too deep to wade
   , lvPropsNear :: Float -> Float -> Float -> [Prop]  -- ^ as 'lvChunksNear'
   , lvObstacles :: Float -> Float -> [Obstacle]  -- ^ those within a metre of a point, and perhaps others
   , lvPortals :: [Portal]               -- ^ every one, nearest the start first
   , lvPortalsNear :: Float -> Float -> [Portal]  -- ^ those within a few metres of a point, and perhaps others
   , lvDoors :: V.Vector Door
-  , lvSpawns :: [(Look, Float, Float)]  -- ^ creatures there at the start of the game
-  , lvLoot :: [(Loot, Float, Float)]
-  , lvStart :: (Float, Float, Float)    -- ^ x, z, yaw
+  , lvSpawns :: [(Look, Place)]         -- ^ creatures there at the start of the game
+  , lvLoot :: [(Loot, Place)]
+  , lvStart :: (Place, Float)           -- ^ with yaw
   , lvCell :: !Float                    -- ^ automap cell size
   , lvMapCell :: Int -> Int -> Word8    -- ^ automap colour, 0 for nothing
   }
+
+-- | The ground at x and z, where a level has only one storey.
+groundOf :: Level -> Float -> Float -> Float
+groundOf lv x = lvFloor lv x 0
 
 -- | World position, texel coordinates, baked light.
 data Vtx = Vtx !Float !Float !Float !Float !Float !Float

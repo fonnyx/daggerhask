@@ -89,10 +89,10 @@ renderView assets world fr time g = do
     SCandles _ -> billboard (SCandles (flicker (x + 3 * z))) x y z w h 1.3
     SLamp _ -> billboard (SLamp (flicker (x + 3 * z))) x y z w h 1.3
     _ -> billboard s x y z w h (case gArea g of Wilds -> 0.95; Crypt -> 0.6; Indoors -> 0.85)
-  forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x z) -> case l of
-    LootGold _ -> billboard SGold x (lvFloor lv x z) z 0.7 0.7 0.9
-    LootPotion -> billboard SPotion x (lvFloor lv x z) z 0.6 0.6 0.9
-    LootRelic -> billboard SRelic x (lvFloor lv x z + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
+  forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x y z) -> case l of
+    LootGold _ -> billboard SGold x y z 0.7 0.7 0.9
+    LootPotion -> billboard SPotion x y z 0.6 0.6 0.9
+    LootRelic -> billboard SRelic x (y + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
   forM_ (M.findWithDefault [] (gArea g) (gMobs g)) drawMob
   -- Bolts kindle small in the hand and swell to full size as they leave it.
   forM_ (gShots g) $ \s -> do
@@ -108,7 +108,7 @@ renderView assets world fr time g = do
           | gArea g == Indoors = Shade (0.8 + 0.25 * ambient) (asDark assets) 6 40  -- a little daylight gets in
           | otherwise = Shade 1.1 (asDark assets) 3 viewDist
     viewDist = if outdoors then 170 else 30
-    eyeAt = min (lvCeil lv (plX p) (plZ p) - 0.15) (plY p + eyeHeight + 0.05 * sin (plBob p))
+    eyeAt = min (lvCeil lv (plX p) (plY p) (plZ p) - 0.15) (plY p + eyeHeight + 0.05 * sin (plBob p))
     cam = Cam (plX p) eyeAt (plZ p) (sin (plYaw p)) (cos (plYaw p)) (sin (plPitch p)) (cos (plPitch p))
     flicker x = ffloor (time * 7 + x) `mod` 2
 
@@ -166,7 +166,7 @@ renderView assets world fr time g = do
         lure | revealed g m = 2
              | fracOf (time / 4 + mbX m) < 0.09 = 1
              | otherwise = 0
-        ground = lvFloor lv (mbX m) (mbZ m)
+        ground = mbY m
         hover = if l == LWraith && mbState m /= Dead then 0.12 + 0.08 * sin (mbAnim m * 2) else 0
         rat = l `elem` [LRat, LMimic]
         (w, h) | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)
