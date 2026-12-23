@@ -114,14 +114,17 @@ cuesBetween world old new
         beat every t = ffloor ((t + 2.7 * fromIntegral i) / every)
 
     spells = concat
-      [ at (shX s) (shZ s) (case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
+      [ at (shX s) (shZ s) (if drunk s then SpellDrunk else case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
       ++ concat [ at (shX s) (shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
+    -- Soaked up by an ironbound.
+    drunk s = shMine s && or [ mbCharged m && (mbX m - shX s) ^ (2 :: Int) + (mbZ m - shZ s) ^ (2 :: Int) < 2 | m <- mobs new ]
     -- Knocked back by the player, rather than burst.
     turned a b = shMine b && not (shMine a) && (shDX a, shDY a, shDZ a) == (-(shDX b), -(shDY b), -(shDZ b))
     sameShot a b = shMine a == shMine b && (shDX a, shDY a, shDZ a) == (shDX b, shDY b, shDZ b)
 
 voiceOf, hitOf :: Look -> Sound
-voiceOf l = case l of LRat -> RatSqueak; LSkeleton -> BoneRattle; LGhoul -> GhoulMoan; LWolf -> WolfGrowl; LWraith -> WraithSigh; LMimic -> MimicSnarl; LCaller -> CallerChant; _ -> LichWhisper
+voiceOf l = case l of LRat -> RatSqueak; LSkeleton -> BoneRattle; LGhoul -> GhoulMoan; LWolf -> WolfGrowl; LWraith -> WraithSigh; LMimic -> MimicSnarl; LCaller -> CallerChant; LIronbound -> IronGroan; _ -> LichWhisper
 hitOf l | l `elem` [LSkeleton, LLich, LCaller] = HitBone
         | l == LWraith = WraithSigh
+        | l == LIronbound = HitIron
         | otherwise = HitFlesh

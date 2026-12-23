@@ -4,7 +4,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
@@ -73,7 +73,9 @@ data MobState = Calm | Hunting | Winding !Float | Striking !Float | Reeling !Flo
   deriving (Eq, Show, Read)
 
 data Mob = Mob
-  { mbLook :: !Look, mbX, mbZ, mbHealth, mbAnim, mbYaw :: !Float, mbState :: !MobState }
+  { mbLook :: !Look, mbX, mbZ, mbHealth, mbAnim, mbYaw :: !Float
+  , mbCharged :: !Bool     -- ^ whether an ironbound has drunk a spell since its last blow
+  , mbState :: !MobState }
   deriving (Eq, Show, Read)
 
 data Shot = Shot { shX, shY, shZ, shDX, shDY, shDZ, shLife :: !Float, shSpell :: !Spell, shMine :: !Bool }
@@ -202,7 +204,7 @@ newGame world seed = Game
 -- | A level's creatures and loot as they are before anyone disturbs them.
 mobsIn :: CryptSpec -> Level -> [Mob]
 mobsIn (CryptSpec _ tier goal) lv =
-  [ Mob l x z (health i l) (hash 3 i 0) 0 Calm | (i, (l, x, z)) <- zip [0 ..] (lvSpawns lv) ]
+  [ Mob l x z (health i l) (hash 3 i 0) 0 False Calm | (i, (l, x, z)) <- zip [0 ..] (lvSpawns lv) ]
   where
     health i l | Slay _ <- goal, i == 0 = 40 + 14 * fromIntegral tier
                | hostile l && lvArea lv == Crypt = maxHealthOf l * (1 + 0.12 * fromIntegral tier)
@@ -222,6 +224,7 @@ readSave s0 = readMaybe (foldl upgrade (unready s0)
   , ("plSight = ", "False, ", "plBlade = ")
   , ("shSpell = ", "Firebolt, ", "shMine = ")
   , ("gBlink = ", "0.0, ", "gQuest = ")
+  , ("mbCharged = ", "False, ", "mbState = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
   , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
@@ -303,10 +306,10 @@ sightline world g (x0, z0) (x1, z1) = not (any blocked [1 .. n - 1])
     blocked i = let t = fromIntegral i / fromIntegral n in blockedAt world g (x0 + (x1 - x0) * t) (z0 + (z1 - z0) * t)
 
 maxHealthOf, damageOf, speedOf, armourOf :: Look -> Float
-maxHealthOf l = case l of LRat -> 9; LSkeleton -> 24; LGhoul -> 34; LLich -> 80; LWolf -> 16; LWraith -> 26; LMimic -> 24; LCaller -> 30; _ -> 1000
-damageOf l = case l of LRat -> 4; LSkeleton -> 8; LGhoul -> 10; LLich -> 12; LWolf -> 6; LWraith -> 5; LMimic -> 11; LCaller -> 6; _ -> 0
-speedOf l = case l of LRat -> 3.4; LSkeleton -> 2.7; LGhoul -> 1.9; LLich -> 1.8; LWolf -> 5; LWraith -> 2.3; LMimic -> 2.4; LCaller -> 2; _ -> 0.9
-armourOf l = case l of LRat -> 5; LSkeleton -> 15; LGhoul -> 5; LLich -> 25; LWolf -> 8; LWraith -> 10; LMimic -> 12; LCaller -> 5; _ -> 0
+maxHealthOf l = case l of LRat -> 9; LSkeleton -> 24; LGhoul -> 34; LLich -> 80; LWolf -> 16; LWraith -> 26; LMimic -> 24; LCaller -> 30; LIronbound -> 45; _ -> 1000
+damageOf l = case l of LRat -> 4; LSkeleton -> 8; LGhoul -> 10; LLich -> 12; LWolf -> 6; LWraith -> 5; LMimic -> 11; LCaller -> 6; LIronbound -> 12; _ -> 0
+speedOf l = case l of LRat -> 3.4; LSkeleton -> 2.7; LGhoul -> 1.9; LLich -> 1.8; LWolf -> 5; LWraith -> 2.3; LMimic -> 2.4; LCaller -> 2; LIronbound -> 1.7; _ -> 0.9
+armourOf l = case l of LRat -> 5; LSkeleton -> 15; LGhoul -> 5; LLich -> 25; LWolf -> 8; LWraith -> 10; LMimic -> 12; LCaller -> 5; LIronbound -> 20; _ -> 0
 
 -- | How tall a creature stands, for bolts to hit.
 bodyHeight :: Mob -> Float
@@ -331,6 +334,7 @@ weakness t l = case (l, t) of
   (LGhoul, Slashing) -> 1.25; (LGhoul, Bludgeoning) -> 0.75
   (LWolf, Piercing) -> 1.3
   (LMimic, Piercing) -> 1.3; (LMimic, Slashing) -> 0.8
+  (LIronbound, Slashing) -> 0.8; (LIronbound, Bludgeoning) -> 1.3; (LIronbound, Piercing) -> 0.5
   _ -> 1
 
 -- | A weapon's multiplier against a creature, and what the player notices.
@@ -338,8 +342,8 @@ weaponBite :: Weapon -> Mob -> (Float, Maybe String)
 weaponBite w m
   | l == LWraith && material /= Silver = (0.3 * weak, Just ("Your " ++ kind ++ " passes through it like smoke."))
   | Frozen _ <- mbState m, damageType w == Bludgeoning = (1.5 * weak, Just ("The ice cracks under your " ++ kind ++ "."))
-  | weak < 1 = (weak, Just (if l `elem` [LSkeleton, LLich, LCaller] then "Your " ++ kind ++ " glances off the bone." else "Your " ++ kind ++ " does it little harm."))
-  | weak > 1 = (weak, Just (if damageType w == Bludgeoning then "Bones crack under your " ++ kind ++ "." else "Your " ++ kind ++ " bites deep."))
+  | weak < 1 = (weak, Just (if l `elem` [LSkeleton, LLich, LCaller] then "Your " ++ kind ++ " glances off the bone." else if l == LIronbound then "Your " ++ kind ++ " skids off the iron." else "Your " ++ kind ++ " does it little harm."))
+  | weak > 1 = (weak, Just (if l == LIronbound then "The iron buckles under your " ++ kind ++ "." else if damageType w == Bludgeoning then "Bones crack under your " ++ kind ++ "." else "Your " ++ kind ++ " bites deep."))
   | otherwise = (1, Nothing)
   where
     l = mbLook m
@@ -409,7 +413,7 @@ hostile l = l `elem` monsters
 nameOf :: Look -> String
 nameOf l = case l of
   LRat -> "giant rat"; LSkeleton -> "skeletal warrior"; LGhoul -> "ghoul"; LLich -> "Veldrane the Unburied"
-  LWolf -> "wolf"; LWraith -> "wraith"; LMimic -> "mimic"; LCaller -> "gravecaller"
+  LWolf -> "wolf"; LWraith -> "wraith"; LMimic -> "mimic"; LCaller -> "gravecaller"; LIronbound -> "ironbound"
   LElder -> "Elder Maerwyn"
   LVillager n -> ["Tobin", "Ysolde", "Garrick", "Linnet", "Corwin", "Hesper"] !! (n `mod` 6)
   LPatron n -> ["Hob", "Agnes", "Diccon", "Marjory", "Rafe", "Edith"] !! (n `mod` 6)
@@ -420,6 +424,10 @@ nameOf l = case l of
 -- | Next pseudo-random number in [0,1).
 roll :: Game -> (Float, Game)
 roll g = (hash (gSeed g + 977) (gRolls g) 5, g { gRolls = gRolls g + 1 })
+
+-- | A noun with "a" or "an" before it.
+withArticle :: String -> String
+withArticle s = (if take 1 s `elem` map pure "aeiou" then "an " else "a ") ++ s
 
 say :: String -> Game -> Game
 say s g = g { gLog = take 4 ((5, s) : gLog g) }
@@ -617,7 +625,7 @@ useThing world inp g
 -- | Fill the room the player is in with whoever is there at this hour.
 peopled :: Game -> Game
 peopled g = case roomAt (plX (gPlayer g)) (plZ (gPlayer g)) of
-  Just r | gArea g == Indoors -> setMobs [ Mob l x z (maxHealthOf l) 0 0 Calm | (l, x, z) <- rmFolk r (gClock g) ] g
+  Just r | gArea g == Indoors -> setMobs [ Mob l x z (maxHealthOf l) 0 0 False Calm | (l, x, z) <- rmFolk r (gClock g) ] g
   _ -> g
 
 -- | Open a service's menu.
@@ -719,6 +727,7 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
       , "\"A downward chop hits hardest, but it's the easiest to dodge.\""
       , "\"Wolves come down from the hills after dark. You'll hear them before you see them.\""
       , "\"Steel goes through a wraith like smoke. Fire doesn't, nor silver.\""
+      , "\"There's armour walks some crypts with nobody in it. It drinks spells. Turn its blow aside and the visor drops, and then you can burn it.\""
       , "\"If a heap of gold winks at you, hit it.\"" ]
 
 -- | What to call the part of the surface the player is in.
@@ -835,7 +844,7 @@ jobOnOffer g = Job
     distance x z = sqrt ((x - tnX t) ^ (2 :: Int) + (z - tnZ t) ^ (2 :: Int))
     away = case goal of Deliver i -> distance (tnX (townAt i)) (tnZ (townAt i)); _ -> distance (stX (siteAt site)) (stZ (siteAt site))
     (goal, target) = case (n + gSeed g) `mod` 4 of
-      0 -> (Slay (choose ([LSkeleton, LGhoul] ++ [ LWraith | tier >= 2 ] ++ [ LLich | tier >= 3 ] ++ [ LCaller | tier >= 4 ]) 4), choose ["Old Marrow", "the Pale Warden", "Hollow Bess", "Sir Aldous the Unquiet", "the Gravewright", "Mother Tallow", "the Lame Reeve"] 5)
+      0 -> (Slay (choose ([LSkeleton, LGhoul] ++ [ LWraith | tier >= 2 ] ++ [ l | tier >= 3, l <- [LLich, LIronbound] ] ++ [ LCaller | tier >= 4 ]) 4), choose ["Old Marrow", "the Pale Warden", "Hollow Bess", "Sir Aldous the Unquiet", "the Gravewright", "Mother Tallow", "the Lame Reeve"] 5)
       1 -> (Fetch, choose ["the Widow's Cup", "the Saltmarsh Chalice", "the Bellfounder's Goblet", "the Bishop's Cup", "the Wedding Cup of Harrow"] 6)
       2 -> (Deliver (tnId (choose (take 8 (drop 1 (sortOn (\o -> distance (tnX o) (tnZ o)) towns))) 10)), choose ["a sealed letter", "a locked casket", "a crate of medicines", "a bundle of deeds", "a wrapped blade", "a purse of rents"] 11)
       _ -> let who = pick 6 7 in (Rescue (LVillager who), choose (if odd who then ["Maud", "Elsbeth", "Rowena"] else ["Osric", "Wat", "Piers"]) 8)
@@ -857,7 +866,7 @@ jobPitch j = case jbGoal j of
          | otherwise = "near " ++ tnName (townAt (stTown site)) ++ ", " ++ bearingName (stX site - tnX t) (stZ site - tnZ t)
     place = lowerThe (stName site)
     story = case jbGoal j of
-      Slay l -> "Something has moved into " ++ place ++ ". They call it " ++ jbTarget j ++ ", a " ++ kindOf l ++ " and stronger than most. " ++ (if l == LWraith then "Bring silver or fire." else "Put it down.")
+      Slay l -> "Something has moved into " ++ place ++ ". They call it " ++ jbTarget j ++ ", " ++ withArticle (kindOf l) ++ " and stronger than most. " ++ (case l of LWraith -> "Bring silver or fire."; LIronbound -> "Bring a mace, and don't count on spells."; _ -> "Put it down.")
       Rescue _ -> jbTarget j ++ " went into " ++ place ++ " on a dare and hasn't come out. Find them, and clear the way home."
       _ -> capital (jbTarget j) ++ " lies in the deepest room of " ++ place ++ ", and the family wants it back."
     kindOf l = if l == LLich then "dead sorcerer" else nameOf l
@@ -955,6 +964,11 @@ magickaCap p = plMaxMagicka p - (if plSight p then spellCost TrueSight else 0)
 -- and disguises, for thirty metres.
 revealed :: Game -> Mob -> Bool
 revealed g m = plSight p && mbState m /= Dead && distTo p (mbX m) (mbZ m) < 30 where p = gPlayer g
+
+-- | Does this creature soak up spells? An ironbound does, unless its visor is
+-- open: while it reels from a blow turned aside, or is caught in ice then.
+warded :: Mob -> Bool
+warded m = mbLook m == LIronbound && case mbState m of Reeling _ -> False; Frozen _ -> False; _ -> True
 
 -- | Seconds that Frostbind holds a creature, growing with skill.
 frostTime :: Player -> Float
@@ -1099,7 +1113,7 @@ damageMob i dmg g = foldr say (spill (setMobs (map snd results) g)) [ "You have 
       Just job | gArea g == Crypt, j == 0, Slay _ <- jbGoal job -> jbTarget job
                | l == LLich -> "a dead sorcerer"
       _ | l == LLich -> nameOf l
-        | otherwise -> "a " ++ nameOf l
+        | otherwise -> withArticle (nameOf l)
 
 -- | Raise or lower the guard. A swing lowers it, and it comes back up
 -- afterwards if the button is still held. Rest only counts with the button
@@ -1170,7 +1184,7 @@ gather g
   where
     p = gPlayer g
     (t, d) = townNear (plX p) (plZ p)
-    folk = [ Mob l x z (maxHealthOf l) (hash 3 i 0) 0 Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
+    folk = [ Mob l x z (maxHealthOf l) (hash 3 i 0) 0 False Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
 
 -- | Now and then a wolf pack picks up the player's trail, given the time
 -- before this step. A pack left far behind is forgotten.
@@ -1191,7 +1205,7 @@ prowl world before g
 
 -- | Places for a pack to come from: behind the player, a few metres apart.
 lairsBehind :: World -> Float -> Game -> [Mob]
-lairsBehind world r g = [ Mob LWolf x z (maxHealthOf LWolf) 0 0 Hunting | k <- [0 .. 7]
+lairsBehind world r g = [ Mob LWolf x z (maxHealthOf LWolf) 0 0 False Hunting | k <- [0 .. 7]
             , let a = plYaw p + pi + (r - 0.5) * 1.5 + (k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a
             , not (nearVillage x z), not (blockedAt world g x z), null (lvObstacles (wWilds world) x z) ]
   where p = gPlayer g
@@ -1245,12 +1259,12 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
             | t > dt -> put m { mbState = Winding (t - dt) } g
             | l == LCaller, (j, _) : _ <- bodies -> raise j (put m { mbState = Striking 0.5 } g)
             -- Timing comes before luck, so that no dodge wastes a good block.
-            | d < 2.4 && levelWith && block == TimedBlock -> say "You turn the blow aside." (jolt 2 (put m { mbState = Reeling reelTime } g))
+            | d < 2.4 && levelWith && block == TimedBlock -> say (if l == LIronbound then "You turn the blow aside, and its visor drops open." else "You turn the blow aside.") (jolt 2 (put spent { mbState = Reeling reelTime } g))
             | d < 2.4 && levelWith ->
-                let (r1, g1) = roll (put m { mbState = Striking (if l == LWolf then 0.4 + wolfRetreat else 0.5) } g); (r2, g2) = roll g1
+                let (r1, g1) = roll (put spent { mbState = Striking (if l == LWolf then 0.4 + wolfRetreat else 0.5) } g); (r2, g2) = roll g1
                     meet = if block == HeldBlock then takeOnGuard (guardLets (plWeapon p)) else hurtPlayer
-                in if r1 < 0.78 - plAthletics p / 300 then sap (meet (damageOf l * menace g * (0.5 + r2)) g2) else say "You dodge the blow." g2
-            | otherwise -> put m { mbState = Striking 0.4 } g
+                in if r1 < 0.78 - plAthletics p / 300 then sap (meet (damageOf l * drunk * menace g * (0.5 + r2)) g2) else say "You dodge the blow." g2
+            | otherwise -> put spent { mbState = Striking 0.4 } g
           Striking t
             | l == LWolf && t > dt && t < wolfRetreat -> put (flee m { mbState = Striking (t - dt) }) g
             | t > dt -> put m { mbState = Striking (t - dt) } g
@@ -1261,6 +1275,9 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
             | otherwise -> put m { mbState = Hunting } g
           _ -> g  -- the frozen and the dead were dealt with above
         block = guardAgainst (mbX m) (mbZ m) g
+        -- An ironbound puts what it drank into its next blow, landed or not.
+        spent = m { mbCharged = False }
+        drunk = if mbCharged m then 1.5 else 1
         -- A wraith's touch drains magicka.
         sap | l == LWraith = say "The wraith's touch drains your magicka." . onPlayer (\q -> q { plMagicka = max 0 (plMagicka q - 12) })
             | otherwise = id
@@ -1293,7 +1310,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
 
 -- | Seconds of warning a creature gives before a blow lands.
 windUp :: Look -> Float
-windUp l = case l of LRat -> 0.35; LWolf -> 0.4; LGhoul -> 0.65; LWraith -> 0.55; LLich -> 0.5; LCaller -> 0.5; _ -> 0.45
+windUp l = case l of LRat -> 0.35; LWolf -> 0.4; LGhoul -> 0.65; LWraith -> 0.55; LLich -> 0.5; LCaller -> 0.5; LIronbound -> 0.7; _ -> 0.45
 
 -- | Seconds a creature is off balance after its blow is turned aside.
 reelTime :: Float
@@ -1312,6 +1329,9 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
     lv = level world (gArea g0)
     go g s
       | shLife s <= 0 || stopsBolt world g x y z = g
+      | shMine s, i : _ <- struckAt lv g x y z, any warded (take 1 (drop i (mobsHere g))) =
+          say "The ironbound drinks your spell."
+            (setMobs [ if j == i then m { mbCharged = True, mbState = if mbState m == Calm then Hunting else mbState m } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g)
       | shMine s, i : _ <- struckAt lv g x y z = case shSpell s of
           Firebolt -> damageMob i dmg g'
           Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g

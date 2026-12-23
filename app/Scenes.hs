@@ -70,6 +70,9 @@ scenes world seed =
   , ("mimic", lookUp (-0.35) $ withMobs [(LMimic, 0.9, 2.4, Winding 0.2), (LMimic, -0.2, 2.6, Hunting), (LMimic, -1.2, 2.8, Dead)] crypt)
   , ("mimic-hidden", lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [Item (LootGold 9) (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) })
   , ("gravecaller", withMobs [(LCaller, 0.3, 3, Winding 0.5), (LCaller, -1.1, 3.2, Hunting), (LSkeleton, 1.3, 2.6, Dead)] crypt)
+  , ("ironbound", withMobs [(LIronbound, 0.3, 2.6, Hunting), (LIronbound, -1.3, 3, Winding 0.3), (LIronbound, 1.5, 3, Dead)] crypt)
+  , ("ironbound-charged", charged (withMobs [(LIronbound, -0.7, 2.4, Hunting), (LIronbound, 0.8, 2.4, Striking 0.4)] crypt))
+  , ("ironbound-open", withMobs [(LIronbound, -0.7, 2.4, Reeling 1), (LIronbound, 0.7, 2.4, Frozen 2)] crypt)
   , ("frostbolt", iterate (step world 0.05 noInput) (step world 0.01 noInput { inSpell = True, inCast = True } crypt) !! 3)
   , ("blink", let g = withMobs [(LGhoul, 0, 1.6, Winding 0.2)] crypt in step world 0.03 noInput { inBlink = True, inForward = -1 } g)
   , ("frozen", withMobs [(LSkeleton, -0.9, 2.6, Frozen 2), (LGhoul, 0.2, 2.9, Frozen 2), (LWraith, 1.3, 2.8, Frozen 2)] crypt)
@@ -130,9 +133,10 @@ scenes world seed =
     explored = foldl (\g (_, x, z) -> step world 0.01 noInput (at Crypt x z 0 g) { gScreen = Playing }) crypt (take 14 (lvSpawns (wCrypt world)))
     withMobs ms g =
       let p = gPlayer g
-      in g { gMobs = M.insert Crypt [ Mob l (plX p + s) (plZ p + f) 20 0.1 0 st | (l, s, f, st) <- ms ] (gMobs g) }
+      in g { gMobs = M.insert Crypt [ Mob l (plX p + s) (plZ p + f) 20 0.1 0 False st | (l, s, f, st) <- ms ] (gMobs g) }
+    charged g = g { gMobs = M.map (map (\m -> m { mbCharged = True })) (gMobs g) }
     pack ms = let g = (at Wilds 256 345 0 playing) { gClock = 22 * 60 }
-              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (345 + z) 16 a 0 st | (x, z, st, a) <- ms ] (gMobs g) }
+              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (345 + z) 16 a 0 False st | (x, z, st, a) <- ms ] (gMobs g) }
     door = case V.toList (lvDoors (wCrypt world)) of
       (d : _) | dSpansX d -> facing (dX d) (dZ d - 3) 0
               | otherwise -> facing (dX d - 3) (dZ d) 1.57

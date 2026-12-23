@@ -157,9 +157,12 @@ renderView assets world fr time g = do
       -- A waiting mimic looks like any other gold, but for the odd blink.
       | l == LMimic && mbState m == Calm = billboard (SLure lure) (mbX m) ground (mbZ m) 0.7 0.7 (if lure == 2 then 1.4 else 0.9)
       | Frozen _ <- mbState m = billboard (SIce l frame) (mbX m) (ground + hover) (mbZ m) w h 1.2
-      | otherwise = billboard (SMob l frame) (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.3; _ -> 0.85)
+      | otherwise = billboard look (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.3; _ -> 0.85)
       where
         l = mbLook m
+        look | l == LIronbound, Reeling _ <- mbState m = SAgape frame
+             | l == LIronbound, mbCharged m, mbState m /= Dead = SCharged frame
+             | otherwise = SMob l frame
         lure | revealed g m = 2
              | fracOf (time / 4 + mbX m) < 0.09 = 1
              | otherwise = 0
@@ -169,6 +172,7 @@ renderView assets world fr time g = do
         (w, h) | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)
                | rat = (1.1, 1.1)
                | l == LWolf = (2, 1)
+               | l == LIronbound = (1.1, 2.2)
                | otherwise = (1, 2)
         walking = [FWalkA, FIdle, FWalkB, FIdle] !! (ffloor (mbAnim m * 5) `mod` 4)
         frame = case mbState m of

@@ -209,8 +209,11 @@ buildCrypt (CryptSpec seed tier goal) = Level
       [ zipWith (\j (x, z) -> (haunt i j (kind (hash (seed + 15) i j)), x, z)) [0 ..] (spots r 20 (1 + hashI (3 + tier `div` 4) (seed + 16) i 0))
       | r@(i, _) <- otherRooms ]
     kind h | h < 0.4 - harder = LRat | h < 0.75 - harder = LSkeleton | h < 1.28 - harder = LGhoul | otherwise = LLich
-    -- From the second tier, wraiths take the place of some of the others.
-    haunt i j l = if tier >= 2 && hash (seed + 21) i j < 0.08 + 0.012 * fromIntegral tier then LWraith else l
+    -- From the second tier, wraiths take the place of some of the others, and
+    -- from the third, ironbound do too.
+    haunt i j l | tier >= 2 && hash (seed + 21) i j < 0.08 + 0.012 * fromIntegral tier = LWraith
+                | tier >= 3 && hash (seed + 24) i j < 0.05 + 0.01 * fromIntegral tier = LIronbound
+                | otherwise = l
     -- Mimics wait in some rooms; from the fourth tier, one room (later two)
     -- holds a gravecaller with servants to raise.
     extras = mimics ++ callers

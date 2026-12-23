@@ -85,9 +85,9 @@ come in iron, steel and silver, and share one skill.
 
 | Weapon | Damage | Handling | Good against | Poor against |
 | --- | --- | --- | --- | --- |
-| Longsword | Slashing | Balanced | Ghouls | Skeletons, mimics |
-| Mace | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers | Ghouls |
-| Dagger | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers |
+| Longsword | Slashing | Balanced | Ghouls | Skeletons, mimics, ironbound |
+| Mace | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers, ironbound | Ghouls |
+| Dagger | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers, ironbound |
 
 ## Spells
 
@@ -111,7 +111,8 @@ Every monster draws back before it strikes. Raise your weapon in time and it
 takes about half of the blow, at the cost of fatigue; when you are exhausted,
 your guard gives way. Raise it at the last moment, within 0.15 seconds of the
 blow, and you turn it aside: no harm, no fatigue, and the attacker reels for a
-second. A firebolt met that way flies back at whoever threw it, though a guard
+second. An ironbound's visor hangs open while it reels, and spells work on it until
+it recovers; Frostbind cast then keeps the visor open until it thaws. A firebolt met that way flies back at whoever threw it, though a guard
 merely held does little against fire.
 
 You can only block what is in front of you, and not while swinging. A lowered
@@ -128,6 +129,7 @@ and ghouls slow.
 | Wolf pack | The hills at night, away from the village | Listen for the howl. They circle and lunge in turn |
 | Mimic | Any crypt | Looks like gold, but blinks |
 | Wraith | Jobs of danger 2 and up | Drains magicka. Only silver and fire hurt it much |
+| Ironbound | Jobs of danger 3 and up | Empty armour that drinks spells, and puts them into its next blow. Turn a blow aside to open its visor, or bring a mace |
 | Gravecaller | Jobs of danger 4 and up | Raises fallen skeletons and ghouls until it dies |
 | Dead sorcerer | The story's crypt, and dangerous jobs | Throws fire |
 

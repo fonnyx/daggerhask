@@ -11,11 +11,11 @@ import qualified Data.Vector.Unboxed as U
 import Daggerhask.Noise (ffloor, hash)
 
 data Sound
-  = StepStone | StepDirt | StepWood | Swing | Clang | Parry | HitFlesh | HitBone | Grunt | Groan
+  = StepStone | StepDirt | StepWood | Swing | Clang | Parry | HitFlesh | HitBone | HitIron | Grunt | Groan
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
-  | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant
+  | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant | IronGroan
   | DoorCreak | DoorThud | Gate
-  | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink | CastSight
+  | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink | CastSight | SpellDrunk
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
   | BedDay | BedNight | BedCrypt | BedHearth   -- ^ looping ambience
   deriving (Eq, Ord, Show, Enum, Bounded)
@@ -122,6 +122,7 @@ synth s = case s of
   Parry -> finish 0.85 (mix [gain 0.5 (bell 1480 0.9), gain 0.35 (bell 2230 0.7), gain 0.2 (bell 3710 0.4), gain 0.8 (shape (decay 0.03) (highpass 1500 (white 9 0.08)))])
   HitFlesh -> finish 0.95 (mix [gain 0.7 (knock 135 0.18), gain 1.8 (shape (decay 0.12) (lowpass 1100 (white 5 0.2))), after 0.03 (shape (decay 0.09) (resonate 480 300 (white 6 0.15)))])
   HitBone -> finish 0.9 (mix ([after d (gain g (resonate f 60 (shape (decay 0.012) (white (7 + i) 0.2)))) | (i, (d, f, g)) <- zip [0 ..] [(0, 1150, 1), (0.018, 1900, 0.7), (0.06, 840, 0.6), (0.11, 1500, 0.35)]] ++ [gain 0.12 (knock 110 0.12)]))
+  HitIron -> finish 0.85 (mix [gain 0.6 (knock 150 0.16), gain 0.4 (bell 430 0.6), gain 0.3 (bell 1130 0.4), gain 0.9 (shape (decay 0.05) (lowpass 2600 (white 50 0.1)))])
   Grunt -> finish 0.85 (shape (swell 0.03 0.28) (throat 11 0.28 (\t -> 150 - 170 * t) 0.25 [(620, 110, 1), (1050, 140, 0.6), (2400, 250, 0.2)]))
   Groan -> finish 0.9 (shape (swell 0.08 1.3) (throat 12 1.3 (\t -> 135 - 60 * t) 0.35 [(560, 110, 1), (900, 140, 0.6), (2300, 250, 0.15)]))
   RatSqueak -> finish 0.6 (mix [ after d (tone 0.11 (\t -> swell 0.015 0.1 t * sin (2 * pi * (f * t + 2600 * t * t) + 1.6 * sin (2 * pi * 75 * t)))) | (d, f) <- [(0, 1900), (0.13, 2250), (0.23, 2050)] ])
@@ -134,6 +135,8 @@ synth s = case s of
   WraithSigh -> finish 0.65 (shape (swell 0.35 1.3) (mix [resonate 620 60 (white 42 1.3), gain 0.7 (resonate 1240 90 (white 43 1.3)), gain 0.3 (resonate 2500 200 (white 44 1.3))]))
   MimicSnarl -> finish 0.85 (mix [shape (swell 0.02 0.45) (throat 45 0.45 (\t -> 190 - 150 * t) 1.2 [(700, 160, 1), (1500, 220, 0.7)]), gain 0.25 (bell 2300 0.35), after 0.07 (gain 0.2 (bell 2900 0.3))])
   CallerChant -> finish 0.75 (shape (swell 0.2 1.2) (throat 46 1.2 (\t -> if t < 0.45 then 98 else if t < 0.8 then 116 else 87) 0.2 [(330, 70, 1), (870, 100, 0.6), (2300, 200, 0.15)]))
+  -- Plates grinding, then settling with a hollow clank.
+  IronGroan -> finish 0.75 (mix [gain 0.8 creak, gain 0.12 (shape (swell 0.2 0.8) (throat 51 0.8 (const 46) 0.9 [(210, 60, 1), (640, 90, 0.6)])), after 0.5 (gain 0.35 (bell 310 0.6)), after 0.58 (gain 0.2 (bell 505 0.4))])
   DoorCreak -> finish 0.7 (mix [gain 0.9 creak, gain 0.25 (knock 120 0.08)])
   DoorThud -> finish 0.9 (mix [gain 0.7 (knock 115 0.3), gain 1.6 (shape (decay 0.1) (lowpass 900 (white 15 0.15))), after 0.05 (gain 0.12 (resonate 1400 70 (shape (decay 0.02) (white 16 0.2))))])
   Gate -> finish 0.95 (echo 0.19 0.45 5 (mix [gain 0.35 creak, after 0.55 (gain 0.8 (knock 88 0.6)), after 0.55 (gain 2 $ shape (decay 0.25) (lowpass 600 (white 17 0.4)))]))
@@ -148,6 +151,8 @@ synth s = case s of
                                 , after 0.1 (gain 0.16 (tone 0.4 (\t -> decay 0.35 t * sin (2 * pi * (760 * t - 600 * t * t)))))])
   -- A held chord like a wet finger on glass.
   CastSight -> finish 0.6 (shape (swell 0.25 1.1) (tone 1.1 (\t -> sum [ a * (1 + 0.4 * sin (2 * pi * 6 * t + f)) * sin (2 * pi * f * t) | (f, a) <- [(587.3, 1), (880, 0.7), (1318.5, 0.5), (2217, 0.2)] ])))
+  -- A burst swallowed: a hum that sinks as it swells, and stops short.
+  SpellDrunk -> finish 0.8 (mix [tone 0.55 (\t -> swell 0.4 0.55 t * (sin (2 * pi * (420 * t - 270 * t * t)) + 0.5 * sin (2 * pi * (634 * t - 410 * t * t)))), gain 0.5 (shape (swell 0.3 0.5) (lowpass 500 (white 52 0.5))), after 0.42 (gain 0.4 (bell 215 0.6))])
   Coins -> finish 0.55 (mix [ after d (gain g (bell f 0.3)) | (d, f, g) <- [(0, 3100, 1), (0.05, 3900, 0.8), (0.085, 3450, 0.7), (0.15, 4300, 0.5), (0.2, 3250, 0.4)] ])
   Glass -> finish 0.5 (mix [bell 2100 0.35, after 0.06 (gain 0.5 (bell 2780 0.3))])
   Drink -> finish 0.7 (mix [ after (0.17 * i) (tone 0.13 (\t -> swell 0.03 0.12 t * sin (2 * pi * ((230 + 40 * i) * t + 1100 * t * t)))) | i <- [0 .. 3] ])
