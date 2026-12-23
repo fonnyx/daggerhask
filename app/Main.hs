@@ -78,7 +78,7 @@ screenshots dir names = do
     let w = worldFor world g
     renderView assets w fr 0.3 g
     drawHud w fr g
-    pixels <- toRGBA fr (gHurt g) (gBlink g)
+    pixels <- toRGBA fr (gHurt g) (blinkFlash g)
     B.writeFile (dir </> (name ++ ".bmp")) (bmp pixels)
 
 -- | Time simulating and drawing each scene, turning a full circle.
@@ -174,7 +174,7 @@ play seed = do
         _ <- SDL.setMouseLocationMode (if gScreen g == Playing then SDL.RelativeLocation else SDL.AbsoluteLocation)
         renderView assets (ssWorld s) fr (realToFrac (now - start)) g
         drawHud (ssWorld s) fr g
-        pixels <- toRGBA fr (gHurt g) (gBlink g)
+        pixels <- toRGBA fr (gHurt g) (blinkFlash g)
         _ <- SDL.updateTexture target Nothing pixels (fromIntegral (screenW * 4))
         size <- SDL.get (SDL.windowSize window)
         out <- SDL.get (SDL.rendererViewport renderer)
@@ -230,7 +230,7 @@ update ref dt events pressed = do
         { inForward = axis SDL.ScancodeW SDL.ScancodeS, inStrafe = axis SDL.ScancodeD SDL.ScancodeA
         , inTurn = mx * look + axis SDL.ScancodeRight SDL.ScancodeLeft * 2.2 * dt
         , inLook = -my * look + axis SDL.ScancodeUp SDL.ScancodeDown * 1.4 * dt
-        , inRun = held SDL.ScancodeLShift || held SDL.ScancodeRShift, inJump = hit SDL.ScancodeSpace
+        , inRun = held SDL.ScancodeLShift || held SDL.ScancodeRShift, inJump = hit SDL.ScancodeF, inBlink = hit SDL.ScancodeSpace
         , inUse = hit SDL.ScancodeE, inCast = hit SDL.ScancodeQ, inDrink = hit SDL.ScancodeH, inSpell = hit SDL.ScancodeR
         , inSwing = stroke, inGuard = buttons SDL.ButtonRight
         , inSheet = hit SDL.ScancodeTab, inInventory = hit SDL.ScancodeI, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape

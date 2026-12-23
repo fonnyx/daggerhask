@@ -32,7 +32,8 @@ sees files that have been `git add`ed.
 | Key | Action |
 | --- | --- |
 | W A S D, mouse or arrows | Move, look |
-| Shift, Space | Run, jump |
+| Shift, F | Run, jump |
+| Space | Blink the way you are moving, or forwards |
 | Left click | Swing, when you let go |
 | Hold left button and drag | Swing in that direction: down hits hardest, up is most accurate |
 | Hold right button | Block with your weapon |
@@ -91,9 +92,11 @@ come in iron, steel and silver, and share one skill.
 ## Spells
 
 You know every spell from the start, and they share the Destruction skill. The
-mark beside the gauges shows which is readied, and dims when you lack the magicka
-for it. You can cast once a second at most. Magicka refills quickly when nothing
-is hunting you, and barely at all when something is.
+first mark beside the gauges shows which is readied, and dims when you lack the
+magicka for it. The second is for Blink, which has a key of its own, and also dims
+until you can blink again. You can cast once a second at most, and blink once a
+second besides. Magicka refills quickly when nothing is hunting you, and barely at
+all when something is.
 
 | Spell | Magicka | Effect |
 | --- | --- | --- |

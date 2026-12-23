@@ -91,19 +91,21 @@ drawHud world fr g = case gScreen g of
       -- What True Sight is holding back, and a mark while it lasts.
       when (plSight p) $ do
         fillRect fr 26 (screenH - 56) 6 (round (48 * (1 - magickaCap p / plMaxMagicka p))) (col Teal 6)
-        spellMark 165 0 TrueSight
+        spellMark 35 165 False (spellIcon TrueSight)
       -- The readied spell, dim when there is not enough magicka for it.
-      spellMark 180 (if plMagicka p < spellCost (plSpell p) && not (plSpell p == TrueSight && plSight p) then 7 else 0) (plSpell p)
-    spellMark y faint s = do
-      bevel fr 35 y 13 13
-      fillRect fr 36 (y + 1) 11 11 1
-      let (ramp, rows) = case s of
-            Firebolt -> (Fire, ["    1    ", "   12    ", "   121   ", "  1232 1 ", " 1233211 ", " 1234321 ", " 1234321 ", "  12321  ", "   111   "])
-            Frostbind -> (Sky, ["    3    ", " 2  4  2 ", "  2 4 2  ", "   242   ", "344444443", "   242   ", "  2 4 2  ", " 2  4  2 ", "    3    "])
-            Blink -> (Violet, ["         ", "1   3    ", " 1   4   ", "  2   4  ", "   3   4 ", "  2   4  ", " 1   4   ", "1   3    ", "         "])
-            TrueSight -> (Teal, ["         ", "  12221  ", " 2     2 ", "2  343  2", "2  444  2", "2  343  2", " 2     2 ", "  12221  ", "         "])
+      spellMark 35 180 (plMagicka p < spellCost (plSpell p) && not (plSpell p == TrueSight && plSight p)) (spellIcon (plSpell p))
+      -- Likewise for blinking, which must also wait between uses.
+      spellMark 50 180 (plMagicka p < blinkCost || gBlink g > 0) blinkIcon
+    blinkIcon = (Violet, ["         ", "1   3    ", " 1   4   ", "  2   4  ", "   3   4 ", "  2   4  ", " 1   4   ", "1   3    ", "         "])
+    spellIcon s = case s of
+      Firebolt -> (Fire, ["    1    ", "   12    ", "   121   ", "  1232 1 ", " 1233211 ", " 1234321 ", " 1234321 ", "  12321  ", "   111   "])
+      Frostbind -> (Sky, ["    3    ", " 2  4  2 ", "  2 4 2  ", "   242   ", "344444443", "   242   ", "  2 4 2  ", " 2  4  2 ", "    3    "])
+      TrueSight -> (Teal, ["         ", "  12221  ", " 2     2 ", "2  343  2", "2  444  2", "2  343  2", " 2     2 ", "  12221  ", "         "])
+    spellMark x y faint (ramp, rows) = do
+      bevel fr x y 13 13
+      fillRect fr (x + 1) (y + 1) 11 11 1
       forM_ (zip [0 ..] rows) $ \(j, row) -> forM_ (zip [0 ..] row) $ \(i, c) ->
-        when (c /= ' ') $ putPx fr (37 + i) (y + 2 + j) (col ramp (5 + 2.5 * fromIntegral (fromEnum c - fromEnum '0') - faint))
+        when (c /= ' ') $ putPx fr (x + 2 + i) (y + 2 + j) (col ramp (5 + 2.5 * fromIntegral (fromEnum c - fromEnum '0') - (if faint then 7 else 0)))
     gauge x ramp frac = do
       let h = 48; filled = max 0 (min h (round (frac * fromIntegral h)))
       bevel fr (x - 1) (screenH - 9 - h) 8 (h + 2)
@@ -122,7 +124,7 @@ titleCard fr = do
     drawTextShadow fr 150 (88 + i * 9) parchment v
   drawCentered fr 154 gold "Press E to begin"
   where
-    keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, Space", "run, jump"), ("Left click, drag", "swing, aimed swing")
+    keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, F, Space", "run, jump, blink"), ("Left click, drag", "swing, aimed swing")
                , ("Right button", "block"), ("E  Q  R  H", "use, cast, spell, potion"), ("Tab  I  M  T", "sheet, pack, map, travel"), ("F5  F9  -  =  Esc", "save, load, volume, quit") ]
     -- Double-size lettering drawn by stretching a scratch frame.
     big y s = do

@@ -60,6 +60,7 @@ tests =
     , ("blink: goes the way the player is moving, or forwards", blinkAims)
     , ("blink: gets clear of a blow and past monsters", blinkDodges)
     , ("blink: stops at walls and closed doors, and costs nothing without room", blinkStops)
+    , ("blink: has its own cooldown, and leaves the readied spell alone", blinkApart)
     , ("true sight: shows nearby living creatures, while it lasts", sightShows)
     , ("true sight: holds back magicka until cast again", sightHolds)
     , ("casting: spells take turns in the hand, each at its own cost", spellsSwitch)
@@ -170,7 +171,7 @@ fuzz n = go (1500 :: Int) (if even n then start else inCrypt world start)
              in not (lvSolid lv (plX p) (plZ p)) && plY p >= lvFloor lv (plX p) (plZ p) - 0.7
     inputs k = let r i = hash n (k `div` 12) i in noInput
       { inForward = if r 1 < 0.8 then 1 else -1, inStrafe = r 2 * 2 - 1, inTurn = (r 3 - 0.5) * 0.2, inRun = r 4 < 0.5
-      , inJump = r 5 < 0.2, inUse = hash n k 6 < 0.1, inCast = hash n k 7 < 0.05, inSpell = hash n k 9 < 0.02, inSwing = if r 8 < 0.3 then Just SwingLeft else Nothing, inGuard = r 9 < 0.3 }
+      , inJump = r 5 < 0.2, inUse = hash n k 6 < 0.1, inCast = hash n k 7 < 0.05, inSpell = hash n k 9 < 0.02, inBlink = hash n k 10 < 0.05, inSwing = if r 8 < 0.3 then Just SwingLeft else Nothing, inGuard = r 9 < 0.3 }
 
 -- | Every obstacle on the surface with its prop, found through the level.
 obstacles :: [(Prop, Obstacle)]
@@ -242,14 +243,11 @@ frosty g = g { gPlayer = (gPlayer g) { plSpell = Frostbind } }
 frozen :: Mob -> Bool
 frozen m = case mbState m of Frozen _ -> True; _ -> False
 
--- | With Blink in hand, and cast while pressing towards some direction.
-blinky :: Game -> Game
-blinky g = g { gPlayer = (gPlayer g) { plSpell = Blink } }
-
+-- | Blink while pressing towards some direction.
 blink :: Float -> Float -> Game -> Game
-blink f s = step world 0.01 noInput { inCast = True, inForward = f, inStrafe = s } . blinky
+blink f s = step world 0.01 noInput { inBlink = True, inForward = f, inStrafe = s }
 
-blinkAims, blinkDodges, blinkStops :: Bool
+blinkAims, blinkDodges, blinkStops, blinkApart :: Bool
 blinkAims = and
   [ abs (plX p - plX p0 - 6 * sin a) < 0.15 && abs (plZ p - plZ p0 - 6 * cos a) < 0.15 && plYaw p == plYaw p0 && abs (plY p - lvFloor (wWilds world) (plX p) (plZ p)) < 0.1
   | yaw <- [0, 1.2, -2.5], (f, s, turn) <- [(0, 0, 0), (1, 0, 0), (-1, 0, pi), (0, 1, pi / 2), (0, -1, -(pi / 2)), (1, 1, pi / 4), (-1, -1, -(3 * pi / 4))]
@@ -262,7 +260,7 @@ blinkDodges = any harmed [ struck k | k <- rolls ] && not (any harmed [ blink (-
     harmed g = any ((> 0) . gHurt) (waiting 6 g)
     past g = and [ plZ (gPlayer g) > mbZ m + 1 | m <- cryptMobs g ]
 blinkStops = through 1 && not (through 0)
-    && gCast stuck == Nothing && plMagicka (gPlayer stuck) == plMagicka (gPlayer start)
+    && gBlink stuck == 0 && plMagicka (gPlayer stuck) == plMagicka (gPlayer start)
   where
     (atDoor, across) = case foldr (:) [] (lvDoors (wCrypt world)) of
       (d : _) -> let (ox, oz) = if dSpansX d then (0, 1) else (1, 0)
@@ -272,6 +270,15 @@ blinkStops = through 1 && not (through 0)
       [] -> (\_ _ -> start, const 0)
     through open = across (blink 1 0 (atDoor open 2)) > 0.5
     stuck = blink 1 0 (atDoor 0 0.7)
+-- Right after a spell and the other way about, but not twice in a second.
+blinkApart = moved (cast road) && length (gShots (cast (blink 1 0 road))) == 1 && plSpell (gPlayer (blink 1 0 road)) == Firebolt
+    && not (moved (rest 10 (blink 1 0 road))) && moved (rest 21 (blink 1 0 road))
+    && not (moved road { gPlayer = (gPlayer road) { plMagicka = 7 } })
+  where
+    road = onRoad 9 []
+    cast = step world 0.01 noInput { inCast = True }
+    rest n g = iterate (step world 0.05 noInput) g !! n
+    moved g = near (plX (gPlayer g), plZ (gPlayer g)) (blink 1 0 g) > 5
 
 -- | Cast True Sight, or end it, and wait out the cooldown.
 sight :: Game -> Game
@@ -330,7 +337,7 @@ frostBrittle = and [ near' 1.5 (dealt w True / dealt w False) | w <- [IronMace, 
     dealt w cold = let g = armed w (facing LSkeleton 1.5)
                        g' = g { gMobs = M.map (map (\m -> m { mbHealth = 5000, mbState = if cold then Frozen 999 else Striking 999 })) (gMobs g) }
                    in sum [ 5000 - mbHealth m | m <- cryptMobs (last (swinging 200 g')) ]
-spellsSwitch = map (plSpell . gPlayer) (take 5 (iterate turn start)) == [Firebolt, Frostbind, Blink, TrueSight, Firebolt]
+spellsSwitch = map (plSpell . gPlayer) (take 4 (iterate turn start)) == [Firebolt, Frostbind, TrueSight, Firebolt]
     && spent start == 8 && spent once == 12 && map shSpell (gShots (cast once)) == [Frostbind]
     && null (gShots (cast (poor once))) && length (gShots (cast (poor start))) == 1
   where
@@ -518,6 +525,8 @@ castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step w
   where cast = step world 0.05 noInput { inCast = True } start
 oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip eyes (show start), strip eyes (strip flash (show start)), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell]
     && readSave (strip shot (strip shot (strip spell (strip eyes (show flying))))) == Just flying
+    -- Saved with Blink readied, when it could be.
+    && readSave (let (a, b) = breakOn spell (show start) in a ++ "plSpell = Blink, " ++ drop (length spell) b) == Just start
     -- Whatever was in hand is kept, beside the sword everyone began with.
     && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } }))) == Just [IronSword, SilverSword]
   where
@@ -534,6 +543,8 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip ey
     noPack = strip "plPack = [IronSword], " noTown
     noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
     noGear = strip "plWeapon = IronSword, plArmour = Clothes, " noJobs
+    breakOn field t | take (length field) t == field || null t = ([], t)
+    breakOn field t = let (a, b) = breakOn field (drop 1 t) in (take 1 t ++ a, b)
     strip field t | take (length field) t == field = drop (length field) t
     strip field (c : t) = c : strip field t
     strip _ [] = []
@@ -641,7 +652,7 @@ missingCues =
       , ("a gravecaller", heard noInput 200 (facing LCaller 3), [CallerChant])
       , ("a firebolt", heard noInput { inCast = True } 1 empty ++ heard noInput 40 (step world 0.05 noInput { inCast = True } empty), [CastFire, FireBurst])
       , ("frostbind", heard noInput { inCast = True } 1 (frosty empty) ++ heard noInput 40 (step world 0.05 noInput { inCast = True } (frosty empty)), [CastFrost, FrostBurst])
-      , ("blinking", heard noInput { inCast = True } 1 (blinky (onRoad 9 [])), [CastBlink])
+      , ("blinking", heard noInput { inBlink = True } 1 (onRoad 9 []), [CastBlink])
       , ("true sight", heard noInput { inCast = True } 1 start { gPlayer = (gPlayer start) { plSpell = TrueSight } }, [CastSight])
       , ("a creature breaking free", heard noInput 2 (facing LRat 5) { gMobs = M.map (map (\m -> m { mbState = Frozen 0.05 })) (gMobs (facing LRat 5)) }, [FrostBurst])
       , ("a held block", heard noInput { inGuard = True } 60 (facing LRat 1.5), [Clang])
@@ -963,7 +974,7 @@ folkGather = and [ length (people (visit t start)) == length (folkOf t) && gTown
 waterStops = not (null shores) && and
   [ not (lvDeep wilds (plX p) (plZ p)) && sightline world g (x, z) (x + 30 * sin a, z + 30 * cos a) && not (blockedAt world g (x + 30 * sin a) (z + 30 * cos a))
   | (x, z, a) <- shores, let g0 = standing (x, z) start { gMobs = M.empty, gPlayer = (gPlayer start) { plYaw = a } }
-  , g <- [last (walk 250 g0), iterate (step world 0.05 noInput { inCast = True }) (blinky g0) !! 250], let p = gPlayer g ]
+  , g <- [last (walk 250 g0), iterate (step world 0.05 noInput { inBlink = True }) g0 !! 250], let p = gPlayer g ]
   where
     -- Dry places looking straight at a wide stretch of deep water.
     shores = take 6 [ (x, z, a) | j <- [-60 .. 60], i <- [-60 .. 60 :: Int], let x = 256 + 64 * fromIntegral i, let z = 256 + 64 * fromIntegral (j :: Int), a <- [0, 1.57]

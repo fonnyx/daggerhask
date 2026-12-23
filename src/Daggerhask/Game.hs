@@ -4,7 +4,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), spellName, spellCost, magickaCap, revealed, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
@@ -50,9 +50,9 @@ level w Indoors = wIndoors w
 data Armour = Clothes | Leather | Chain | Plate
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
--- | What the casting hand can do. The bolts are thrown, Blink moves the player
--- and True Sight lasts until it is cast again.
-data Spell = Firebolt | Frostbind | Blink | TrueSight
+-- | What the casting hand can do. The bolts are thrown, and True Sight lasts
+-- until it is cast again. Blinking needs no hand; see 'blink'.
+data Spell = Firebolt | Frostbind | TrueSight
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
 data Player = Player
@@ -123,7 +123,7 @@ data Game = Game
   , gScreen :: Screen
   , gClock :: !Float                   -- ^ minutes since midnight on day one
   , gHurt :: !Float                    -- ^ red flash, fading
-  , gBlink :: !Float                   -- ^ violet flash, fading
+  , gBlink :: !Float                   -- ^ seconds until the player can blink again
   , gQuest :: Quest
   , gSeen :: S.Set (Int, Int)          -- ^ explored crypt cells
   , gJob :: Maybe Job
@@ -137,6 +137,7 @@ data Input = Input
   , inTurn, inLook :: !Float           -- ^ radians this step
   , inRun, inJump, inUse, inCast, inDrink :: !Bool
   , inSpell :: !Bool                   -- ^ change to the next spell
+  , inBlink :: !Bool
   , inSwing :: Maybe SwingDir
   , inGuard :: !Bool                   -- ^ held, not just pressed
   , inSheet, inInventory, inMap, inBack :: !Bool
@@ -146,7 +147,7 @@ data Input = Input
   }
 
 noInput :: Input
-noInput = Input 0 0 0 0 False False False False False False Nothing False False False False False Nothing False Nothing
+noInput = Input 0 0 0 0 False False False False False False False Nothing False False False False False Nothing False Nothing
 
 -- | What the button for swinging has done since it was pressed.
 data Drag = Drag
@@ -212,7 +213,7 @@ itemsIn lv = [ Item l x z | (l, x, z) <- lvLoot lv ]
 
 -- | Parse a saved game, filling in fields that older versions did not have.
 readSave :: String -> Maybe Game
-readSave s0 = readMaybe (foldl upgrade s0
+readSave s0 = readMaybe (foldl upgrade (unready s0)
   [ ("gCast = ", "Nothing, ", "gLog = ")
   , ("gGuard = ", "Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, ", "gCast = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
@@ -225,6 +226,11 @@ readSave s0 = readMaybe (foldl upgrade s0
   , ("gTown = ", "0, ", "gRolls = ")
   , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
   where
+    -- Blink was once a spell to be readied like the others.
+    unready s | blinking `isPrefixOf` s = "plSpell = Firebolt" ++ drop (length blinking) s
+    unready (c : t) = c : unready t
+    unready [] = []
+    blinking = "plSpell = Blink"
     -- If a field is missing, put it and its value in front of the next field,
     -- everywhere that one appears.
     upgrade s (field, value, next)
@@ -482,13 +488,13 @@ step world dt inp g = case gScreen g of
     | otherwise -> live g
   where
     live = checkDeath . checkQuarry . pickUp . explore . gather . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
-         . magic world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt
+         . magic world inp . blink world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt
 
 tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
   { gClock = gClock g + dt * 0.2
   , gHurt = max 0 (gHurt g - dt * 2)
-  , gBlink = max 0 (gBlink g - dt * 4)
+  , gBlink = max 0 (gBlink g - dt)
   , gCast = case gCast g of Just t | t + dt < castCooldown -> Just (t + dt); _ -> Nothing
   , gLog = [ (t - dt, s) | (t, s) <- gLog g, t > dt ] }
   where
@@ -938,7 +944,7 @@ spellName s = case s of TrueSight -> "True Sight"; _ -> show s
 
 -- | Magicka used by a casting.
 spellCost :: Spell -> Float
-spellCost s = case s of Firebolt -> 8; Frostbind -> 12; Blink -> 8; TrueSight -> 15
+spellCost s = case s of Firebolt -> 8; Frostbind -> 12; TrueSight -> 15
 
 -- | The most magicka the player can have now. True Sight keeps hold of what it
 -- cost for as long as it lasts, or the quick refill would make it free.
@@ -953,6 +959,18 @@ revealed g m = plSight p && mbState m /= Dead && distTo p (mbX m) (mbZ m) < 30 w
 -- | Seconds that Frostbind holds a creature, growing with skill.
 frostTime :: Player -> Float
 frostTime p = 3 + plDestruction p / 50
+
+-- | Magicka used by a blink.
+blinkCost :: Float
+blinkCost = 8
+
+-- | Seconds from one blink until the next, whatever else is cast.
+blinkCooldown :: Float
+blinkCooldown = 1
+
+-- | How strong the flash of the last blink still is, from 1 down to 0.
+blinkFlash :: Game -> Float
+blinkFlash g = max 0 (1 - 4 * (blinkCooldown - gBlink g))
 
 -- | How far a blink goes, in metres, if nothing is in the way.
 blinkReach :: Float
@@ -975,6 +993,18 @@ blinkTo world inp g = iterate stride (plX p, plY p, plZ p) !! strides
           ground = footing world g y x' z'
       in (x', if y - ground < 0.7 then ground else y, z')
 
+-- | Jump out of harm's way.
+blink :: World -> Input -> Game -> Game
+blink world inp g
+  | not (inBlink inp) || gBlink g > 0 = g
+  | plMagicka p < blinkCost = say "You do not have enough magicka." g
+  | distTo p x z < 1 = say "There is no room to blink." g
+  | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+      g { gBlink = blinkCooldown, gPlayer = p { plX = x, plY = y, plZ = z, plMagicka = plMagicka p - blinkCost } }
+  where
+    p = gPlayer g
+    (x, y, z) = blinkTo world inp g
+
 magic :: World -> Input -> Game -> Game
 magic world inp g0 = drink (cast g)
   where
@@ -986,14 +1016,11 @@ magic world inp g0 = drink (cast g)
     cast h | not (inCast inp) || gCast h /= Nothing = h
            | spell == TrueSight, plSight p = say "Your sight returns to normal." (onPlayer (\q -> q { plSight = False }) h { gCast = Just 0 })
            | plMagicka p < spellCost spell = say "You do not have enough magicka." h
-           | spell == Blink, distTo p bx bz < 1 = say "There is no room to blink." h
            | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
                (work (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost spell }) h { gCast = Just 0 }))
     work h = case spell of
-      Blink -> onPlayer (\q -> q { plX = bx, plY = by, plZ = bz }) h { gBlink = 1 }
       TrueSight -> say "Nothing can hide from you." (onPlayer (\q -> q { plSight = True }) h)
       _ -> h { gShots = bolt : gShots h }
-    (bx, by, bz) = blinkTo world inp g
     bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
       where k = 13 / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
     lv = level world (gArea g)
