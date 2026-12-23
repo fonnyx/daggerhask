@@ -1,7 +1,7 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art.
 module Daggerhask.Sprites
-  ( Sprite (..), Look (..), MobFrame (..), sprite, allSprites, SwingDir (..), weaponFrame, weaponFrames, castFrame, castFrames
+  ( Sprite (..), Look (..), MobFrame (..), sprite, allSprites, SwingDir (..), Weapon (..), weaponFrame, weaponFrames, castFrame, castFrames
   ) where
 
 import qualified Data.Vector as V
@@ -193,20 +193,25 @@ corpse l = render 128 32 (Ell Red 3 50 28 34 4 : map lie (figure l FIdle))
 data SwingDir = SwingDown | SwingUp | SwingLeft | SwingRight
   deriving (Eq, Show, Read, Enum, Bounded)
 
+-- | Swords, from worst to best.
+data Weapon = IronSword | SteelSword | SilverSword
+  deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
 weaponFrames :: Int
 weaponFrames = 7
 
 -- | First-person sword, full screen. 'Nothing' is the resting pose.
-weaponFrame :: Maybe (SwingDir, Int) -> Texture
-weaponFrame Nothing = restImage
-weaponFrame (Just (d, i)) = swingImages V.! (fromEnum d * weaponFrames + max 0 (min (weaponFrames - 1) i))
+weaponFrame :: Weapon -> Maybe (SwingDir, Int) -> Texture
+weaponFrame w pose = weaponImages V.! fromEnum w V.! case pose of
+  Nothing -> 0
+  Just (d, i) -> 1 + fromEnum d * weaponFrames + max 0 (min (weaponFrames - 1) i)
 
-restImage :: Texture
-restImage = sword (252, 196) (214, 78)
+weaponImages :: V.Vector (V.Vector Texture)
+weaponImages = V.fromList [ V.fromList (sword w (252, 196) (214, 78) : swings w) | w <- [minBound .. maxBound] ]
 
-swingImages :: V.Vector Texture
-swingImages = V.fromList
-  [ sword (path hand t) (path tip t)
+swings :: Weapon -> [Texture]
+swings w =
+  [ sword w (path hand t) (path tip t)
   | d <- [minBound .. maxBound], let (hand, tip) = keys d
   , i <- [0 .. weaponFrames - 1], let t = fromIntegral i / fromIntegral (weaponFrames - 1) ]
   where
@@ -243,16 +248,20 @@ castImages = V.fromList [ render 160 200 (map (lower d) arm) | d <- [34, 8, 0, 0
       Foliage r b cx cy rx ry -> Foliage r b cx (cy + d) rx ry
       Glow r b cx cy rx ry -> Glow r b cx (cy + d) rx ry
 
-sword :: (Float, Float) -> (Float, Float) -> Texture
-sword (hx, hy) (tx, ty) = render 320 200 $
+sword :: Weapon -> (Float, Float) -> (Float, Float) -> Texture
+sword weapon (hx, hy) (tx, ty) = render 320 200 $
   [ Cap Brown 5 (hx + 46) (hy + 62) 21 (hx + ux * 2) (hy + uy * 2 + 6) 11
-  , Bar Grey 8 (hx + ux * 12) (hy + uy * 12) 6 (hx + ux * (len - 12)) (hy + uy * (len - 12)) 4.4
-  , Bar Grey 9 (hx + ux * (len - 12.5)) (hy + uy * (len - 12.5)) 4.4 tx ty 0.4
+  , Bar blade shine (hx + ux * 12) (hy + uy * 12) 6 (hx + ux * (len - 12)) (hy + uy * (len - 12)) 4.4
+  , Bar blade (shine + 1) (hx + ux * (len - 12.5)) (hy + uy * (len - 12.5)) 4.4 tx ty 0.4
   , Cap Brown 5 (hx - ux * 12) (hy - uy * 12) 4 (hx + ux * 12) (hy + uy * 12) 4
-  , Cap Gold 8 (hx + ux * 14 - uy * 15) (hy + uy * 14 + ux * 15) 3 (hx + ux * 14 + uy * 15) (hy + uy * 14 - ux * 15) 3
-  , Ell Gold 8 (hx - ux * 14) (hy - uy * 14) 5 5
+  , Cap guard 8 (hx + ux * 14 - uy * 15) (hy + uy * 14 + ux * 15) 3 (hx + ux * 14 + uy * 15) (hy + uy * 14 - ux * 15) 3
+  , Ell guard 8 (hx - ux * 14) (hy - uy * 14) 5 5
   , Cap Skin 6 (hx + 9) (hy + 8) 9 (hx + 2) hy 8 ]
   ++ [ Cap Skin 8 (hx - 7 + ux * k) (hy + 2 + uy * k) 3.6 (hx + 5 + ux * k) (hy - 1 + uy * k) 3.6 | k <- [-6, -1, 4, 9] ]
   where
+    (blade, shine, guard) = case weapon of
+      IronSword -> (Stone, 6, Stone)
+      SteelSword -> (Grey, 8, Gold)
+      SilverSword -> (Sky, 11, Blue)
     len = max 1 (sqrt ((tx - hx) ^ (2 :: Int) + (ty - hy) ^ (2 :: Int)))
     ux = (tx - hx) / len; uy = (ty - hy) / len

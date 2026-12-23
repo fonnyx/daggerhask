@@ -2,11 +2,12 @@
 -- by a time slice given the player's input.
 module Daggerhask.Game
   ( World (..), buildWorld, level
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, DoorState (..)
   , Input (..), noInput, newGame, readSave, step, castTime, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, blockedAt, choices, focusName, questLine
   ) where
 
+import Data.Char (toLower)
 import Data.List (isInfixOf, isPrefixOf, minimumBy, partition)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
@@ -17,7 +18,7 @@ import Text.Read (readMaybe)
 import Daggerhask.Dungeon (buildCrypt)
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Overworld (buildWilds)
-import Daggerhask.Sprites (Look (..), SwingDir (..))
+import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
 import Daggerhask.World
 
 -- | Static levels, rebuilt from the seed rather than saved.
@@ -30,10 +31,16 @@ level :: World -> Area -> Level
 level w Wilds = wWilds w
 level w Crypt = wCrypt w
 
+-- | Body armour, from worst to best.
+data Armour = Clothes | Leather | Chain | Plate
+  deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
 data Player = Player
   { plX, plY, plZ, plYaw, plPitch, plVelY, plBob :: !Float
   , plHealth, plMaxHealth, plFatigue, plMaxFatigue, plMagicka, plMaxMagicka :: !Float
   , plGold, plPotions :: !Int
+  , plWeapon :: !Weapon
+  , plArmour :: !Armour
   , plBlade, plAthletics, plDestruction :: !Float  -- ^ skills, rising with use
   } deriving (Eq, Show, Read)
 
@@ -93,7 +100,7 @@ newGame world seed = Game
   { gSeed = seed, gArea = Wilds
   , gPlayer = Player { plX = x, plY = lvFloor (wWilds world) x z, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
                      , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
-                     , plGold = 20, plPotions = 1, plBlade = 32, plAthletics = 25, plDestruction = 28 }
+                     , plGold = 20, plPotions = 1, plWeapon = IronSword, plArmour = Clothes, plBlade = 32, plAthletics = 25, plDestruction = 28 }
   , gMobs = M.fromList [ (a, [ Mob l mx mz (maxHealthOf l) (hash 3 i 0) 0 Calm | (i, (l, mx, mz)) <- zip [0 ..] (lvSpawns (level world a)) ]) | a <- areas ]
   , gItems = M.fromList [ (a, [ Item l ix iz | (l, ix, iz) <- lvLoot (level world a) ]) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing
@@ -103,15 +110,20 @@ newGame world seed = Game
     (x, z, yaw) = lvStart (wWilds world)
     areas = [minBound .. maxBound]
 
--- | Parse a saved game. Saves from before casting was animated lack 'gCast'.
+-- | Parse a saved game, filling in fields that older versions did not have.
 readSave :: String -> Maybe Game
-readSave s
-  | "gCast = " `isInfixOf` s = readMaybe s
-  | otherwise = readMaybe (addCast s)
+readSave s0 = readMaybe (foldl upgrade s0
+  [ ("gCast = ", "Nothing, ", "gLog = ")
+  , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ") ])
   where
-    addCast t | "gLog = " `isPrefixOf` t = "gCast = Nothing, " ++ t
-    addCast (c : t) = c : addCast t
-    addCast [] = []
+    -- If a field is missing, put it and its value in front of the next field.
+    upgrade s (field, value, next)
+      | field `isInfixOf` s = s
+      | otherwise = insert s
+      where
+        insert t | next `isPrefixOf` t = field ++ value ++ t
+        insert (c : t) = c : insert t
+        insert [] = []
 
 -- Queries --------------------------------------------------------------------
 
@@ -159,6 +171,25 @@ maxHealthOf l = case l of LRat -> 9; LSkeleton -> 24; LGhoul -> 34; LLich -> 80;
 damageOf l = case l of LRat -> 4; LSkeleton -> 8; LGhoul -> 10; LLich -> 12; _ -> 0
 speedOf l = case l of LRat -> 3.4; LSkeleton -> 2.7; LGhoul -> 1.9; LLich -> 1.8; _ -> 0.9
 armourOf l = case l of LRat -> 5; LSkeleton -> 15; LGhoul -> 5; LLich -> 25; _ -> 0
+
+-- | Damage multiplier of a sword, and the share of damage armour lets through.
+weaponPower :: Weapon -> Float
+weaponPower w = case w of IronSword -> 1; SteelSword -> 1.25; SilverSword -> 1.6
+
+armourLets :: Armour -> Float
+armourLets a = case a of Clothes -> 1; Leather -> 0.85; Chain -> 0.7; Plate -> 0.55
+
+weaponName :: Weapon -> String
+weaponName w = case w of IronSword -> "Iron longsword"; SteelSword -> "Steel longsword"; SilverSword -> "Silver longsword"
+
+armourName :: Armour -> String
+armourName a = case a of Clothes -> "Travelling clothes"; Leather -> "Leather armour"; Chain -> "Chain mail"; Plate -> "Plate armour"
+
+weaponPrice :: Weapon -> Int
+weaponPrice w = case w of IronSword -> 10; SteelSword -> 70; SilverSword -> 180
+
+armourPrice :: Armour -> Int
+armourPrice a = case a of Clothes -> 5; Leather -> 45; Chain -> 120; Plate -> 260
 
 hostile :: Look -> Bool
 hostile l = l `elem` [LRat, LSkeleton, LGhoul, LLich]
@@ -340,7 +371,7 @@ useThing world inp g
 greeting :: Service -> String
 greeting s = case s of
   Tavern -> "A low fire, a sour smell of ale. \"Bed's clean enough. Mostly.\""
-  Store -> "Shelves of rope, tallow and stoppered glass. \"Going up to the crypt? Then you'll want these.\""
+  Store -> "Blades on the wall, mail on a stand, stoppered glass on the shelves. \"Going up to the crypt? Not dressed like that.\""
   Temple -> "A single flame burns without smoke. The acolyte looks over your wounds."
   _ -> ""
 
@@ -348,11 +379,19 @@ greeting s = case s of
 choices :: Service -> Game -> [(String, World -> Game -> Game)]
 choices s g = case s of
   Tavern -> [("Rest until morning (8 gold)", \_ -> pay 8 sleep), leave]
-  Store -> [("Buy a healing potion (15 gold)", \_ -> pay 15 (say "You pocket the potion." . onPlayer (\p -> p { plPotions = plPotions p + 1 }))), leave]
+  Store -> [("Healing potion (15 gold)", \_ -> pay 15 (say "You pocket the potion." . onPlayer (\p -> p { plPotions = plPotions p + 1 })))]
+    ++ [ (weaponName w ++ ", +" ++ percent (weaponPower w - 1) ++ " damage (" ++ show (weaponPrice w) ++ " gold)"
+         , \_ -> pay (weaponPrice w) (say ("You buckle on the " ++ map toLower (weaponName w) ++ ".") . onPlayer (\p -> p { plWeapon = w })))
+       | w <- [minBound .. maxBound], w > plWeapon p0 ]
+    ++ [ (armourName a ++ ", blocks " ++ percent (1 - armourLets a) ++ " (" ++ show (armourPrice a) ++ " gold)"
+         , \_ -> pay (armourPrice a) (say ("You put on the " ++ map toLower (armourName a) ++ ".") . onPlayer (\p -> p { plArmour = a })))
+       | a <- [minBound .. maxBound], a > plArmour p0 ]
+    ++ [leave]
   Temple -> [("Be healed (" ++ show healCost ++ " gold)", \_ -> pay healCost (say "Warmth spreads through you." . onPlayer (\p -> p { plHealth = plMaxHealth p }))), leave]
   _ -> [leave]
   where
     leave = ("Leave", const id)
+    percent x = show (round (x * 100) :: Int) ++ "%"
     p0 = gPlayer g
     healCost = ceiling ((plMaxHealth p0 - plHealth p0) / 5) :: Int
     pay n act h
@@ -374,7 +413,7 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
     (r, g') = roll g
     rumours =
       [ "\"The Drowned Lantern has beds, west side of the crossroads. Don't ask how it got the name.\""
-      , "\"Oswin sells potions across from the tavern. Red ones. They work, mostly.\""
+      , "\"Oswin sells steel and mail across from the tavern. There's silver too, if you've the coin.\""
       , "\"Skeletons turn a clumsy blade. Take your time, or practise on the rats.\""
       , "\"A downward chop hits hardest, but it's the easiest to dodge.\""
       , "\"Lights up at the crypt again last night. The elder is beside herself.\""
@@ -445,7 +484,7 @@ fight world dt inp g = case gSwing g of
             (r1, h1) = roll h; (r2, h2) = roll h1
             (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, 1)
             chance = (plBlade p + 35 + accuracy - armourOf (mbLook m)) / 100
-            dmg = (4 + 7 * r2) * power * (1 + plBlade p / 150)
+            dmg = (4 + 7 * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150)
         in if r1 < chance
              then practise plBlade (\v q -> q { plBlade = v }) 0.9 (damageMob i dmg h2)
              else say "You miss." (practise plBlade (\v q -> q { plBlade = v }) 0.2 (rouse i h2))
@@ -462,7 +501,8 @@ damageMob i dmg g = foldr say (setMobs (map snd results) g) [ "You have slain " 
     article l = if l == LLich then nameOf l else "a " ++ nameOf l
 
 hurtPlayer :: Float -> Game -> Game
-hurtPlayer dmg g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }
+hurtPlayer raw g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }
+  where dmg = raw * armourLets (plArmour (gPlayer g))
 
 moveMobs :: World -> Float -> Game -> Game
 moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))

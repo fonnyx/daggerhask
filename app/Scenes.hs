@@ -6,7 +6,7 @@ import Data.Maybe (fromMaybe, listToMaybe)
 import qualified Data.Vector as V
 
 import Daggerhask.Game
-import Daggerhask.Sprites (Look (..), SwingDir (..))
+import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
 import Daggerhask.World
 
 scenes :: World -> Int -> [(String, Game)]
@@ -20,7 +20,10 @@ scenes world seed =
   , ("hills", at Wilds 180 330 2.4 playing)
   , ("talk", settled (step world 0.01 noInput { inUse = True } (at Wilds 259 250.4 0 playing)))
   , ("tavern", step world 0.01 noInput { inUse = True } (at Wilds (tx + 1.5) tz (-1.57) playing))
-  , ("sheet", playing { gScreen = Sheet })
+  , ("shop", step world 0.01 noInput { inUse = True } (at Wilds (sx - 1.5) sz 1.57 playing))
+  , ("sheet", (equip SilverSword Plate playing) { gScreen = Sheet })
+  , ("steel", equip SteelSword Leather crypt)
+  , ("silver", equip SilverSword Plate crypt)
   , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap })
   , ("crypt", crypt)
   , ("fight", withMobs [(LSkeleton, 0, 2.4, Winding 0.3), (LGhoul, 1.4, 3.6, Hunting), (LRat, -1.3, 2.8, Hunting)] crypt { gSwing = Just (SwingRight, 0.12) })
@@ -34,7 +37,10 @@ scenes world seed =
     start = newGame world seed
     playing = start { gScreen = Playing }
     settled g = iterate (step world 0.05 noInput) g !! 4
-    (tx, tz) = fromMaybe (256, 256) (listToMaybe [ (ptX p, ptZ p) | p <- lvPortals (wWilds world), ptService p == Tavern ])
+    equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
+    (tx, tz) = portal Tavern
+    (sx, sz) = portal Store
+    portal s = fromMaybe (256, 256) (listToMaybe [ (ptX p, ptZ p) | p <- lvPortals (wWilds world), ptService p == s ])
     at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw } }
     (cx, cz, cyaw) = lvStart (wCrypt world)
     crypt = settled (at Crypt cx (cz + 0.6) cyaw playing)

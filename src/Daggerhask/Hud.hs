@@ -6,7 +6,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Word (Word8)
 
-import Daggerhask.Font (wrapText)
+import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Palette
@@ -40,6 +40,7 @@ drawHud world fr g = case gScreen g of
         y = 96 - h `div` 2
     panel fr 34 y 252 h
     drawTextShadow fr 42 (y + 7) gold who
+    when (not (null opts)) $ let purse = show (plGold p) ++ " gold" in drawTextShadow fr (278 - textWidth purse) (y + 7) dimText purse
     forM_ (zip [0 ..] body) $ \(i, l) -> drawTextShadow fr 42 (y + 19 + i * 10) parchment l
     let y' = y + 23 + 10 * length body
     if null opts then drawTextShadow fr 42 y' dimText "[E] Farewell"
@@ -57,8 +58,8 @@ drawHud world fr g = case gScreen g of
   where
     p = gPlayer g
     weapon = case gSwing g of
-      Nothing -> blit fr (round (3 * sin (plBob p / 2))) (round (4 + 3 * abs (cos (plBob p / 2)))) (weaponFrame Nothing)
-      Just (d, t) -> blit fr 0 0 (weaponFrame (Just (d, floor (t / 0.42 * fromIntegral weaponFrames))))
+      Nothing -> blit fr (round (3 * sin (plBob p / 2))) (round (4 + 3 * abs (cos (plBob p / 2)))) (weaponFrame (plWeapon p) Nothing)
+      Just (d, t) -> blit fr 0 0 (weaponFrame (plWeapon p) (Just (d, floor (t / 0.42 * fromIntegral weaponFrames))))
     gauges = do
       gauge 8 Red (plHealth p / plMaxHealth p)
       gauge 17 Leaf (plFatigue p / plMaxFatigue p)
@@ -134,8 +135,8 @@ sheet fr g = do
   panel fr 50 22 220 156
   drawCentered fr 32 gold ("Wanderer, level " ++ show (charLevel p))
   forM_ (zip [0 ..] rows) $ \(i, (k, v)) -> unless (null k) $ do
-    drawTextShadow fr 66 (50 + i * 10) dimText k
-    drawTextShadow fr 170 (50 + i * 10) parchment v
+    drawTextShadow fr 66 (46 + i * 9) dimText k
+    drawTextShadow fr 160 (46 + i * 9) parchment v
   forM_ (zip [0 ..] (wrapText 190 (questLine g))) $ \(i, l) -> drawTextShadow fr 66 (152 + i * 10) gold l
   where
     p = gPlayer g
@@ -145,6 +146,7 @@ sheet fr g = do
     two n = (if n < 10 then "0" else "") ++ show n
     rows = [ ("Health", of' (plHealth p) (plMaxHealth p)), ("Fatigue", of' (plFatigue p) (plMaxFatigue p)), ("Magicka", of' (plMagicka p) (plMaxMagicka p))
            , ("Long Blade", pct (plBlade p)), ("Athletics", pct (plAthletics p)), ("Destruction", pct (plDestruction p))
+           , ("Weapon", weaponName (plWeapon p)), ("Armour", armourName (plArmour p))
            , ("Gold", show (plGold p)), ("Healing potions", show (plPotions p))
            , ("Time", "Day " ++ show (minutes `div` 1440 + 1) ++ ", " ++ two (minutes `div` 60 `mod` 24) ++ ":" ++ two (minutes `mod` 60)) ]
 

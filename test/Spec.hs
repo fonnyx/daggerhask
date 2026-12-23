@@ -9,9 +9,10 @@ import Data.Ord (comparing)
 import System.Exit (exitFailure)
 
 import Daggerhask.Dungeon
+import Daggerhask.Font (textWidth)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
-import Daggerhask.Sprites (Look (..), SwingDir (..))
+import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
 import Daggerhask.World
 
 main :: IO ()
@@ -28,9 +29,12 @@ main = do
     , ("casting: a bolt cannot pass a closed door", doorStopsBolt)
     , ("magicka: refills quickly in safety, slowly when hunted", magickaWorks)
     , ("casting: the hand appears, then goes away", castShows)
-    , ("saves: games saved before the casting hand still load", oldSaveLoads)
+    , ("saves: games saved by older versions still load", oldSaveLoads)
     , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) [start, questDone])
     , ("services: resting takes gold, heals and advances to morning", restWorks)
+    , ("shop: gear can be bought once, and only with enough gold", shopWorks)
+    , ("shop: every option fits its panel and has a number key", optionsFit)
+    , ("gear: better swords hit harder and better armour blocks more", gearHelps)
     , ("quest: a bot can finish it (crypt seeds " ++ show questSeeds ++ ")", all (\s -> gQuest (playQuest s) == Rewarded) questSeeds)
     ]
   unless (and results) exitFailure
@@ -83,7 +87,7 @@ facing :: Look -> Float -> Game
 facing l d = g { gMobs = M.insert Crypt [Mob l (plX p) (plZ p + d) 9 0 0 Calm] (gMobs g) }
   where g = inCrypt world start; p = gPlayer g
 
-swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, restWorks :: Bool
+swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, shopWorks, optionsFit, gearHelps, restWorks :: Bool
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
@@ -122,12 +126,35 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (const True) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = readSave (strip (show start)) == Just start && length (strip (show start)) < length (show start)
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noGear, strip "gCast = Nothing, " noGear]
   where
-    field = "gCast = Nothing, "
-    strip t | take (length field) t == field = drop (length field) t
-    strip (c : t) = c : strip t
-    strip [] = []
+    noGear = strip "plWeapon = IronSword, plArmour = Clothes, " (show start)
+    strip field t | take (length field) t == field = drop (length field) t
+    strip field (c : t) = c : strip field t
+    strip _ [] = []
+
+shopWorks = owned (buy SteelSword 70) == (SteelSword, 0) && owned (buy SteelSword 69) == (IronSword, 69)
+    && length (choices Store (buy SilverSword 500)) == length (choices Store start) - 2
+    && plArmour (gPlayer (pick "Plate" 300)) == Plate && plGold (gPlayer (pick "Plate" 300)) == 40
+  where
+    owned g = (plWeapon (gPlayer g), plGold (gPlayer g))
+    buy = pick . weaponName
+    pick name gold =
+      let g = start { gPlayer = (gPlayer start) { plGold = gold }, gScreen = Talk "" "" (Just Store) }
+          n = length (takeWhile ((/= name) . take (length name) . fst) (choices Store g)) + 1
+      in step world 0.01 noInput { inChoice = Just n } g
+optionsFit = and [ length opts <= 9 && all ((<= 232) . textWidth . ("9. " ++) . fst) opts | s <- [Tavern, Store, Temple], let opts = choices s start ]
+
+-- The same dice are rolled each time, so only the gear differs.
+gearHelps = increasing [ dealt w | w <- [minBound .. maxBound] ] && increasing (reverse [ taken a | a <- [minBound .. maxBound] ])
+  where
+    increasing xs = and (zipWith (<) xs (drop 1 xs)) && take 1 xs > [0]
+    wearing w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
+    run inp n g = iterate (step world 0.05 inp) g !! n
+    tough g = g { gMobs = M.map (map (\m -> m { mbHealth = 500, mbState = Striking 999 })) (gMobs g) }
+    dealt w = sum [ 500 - mbHealth m | m <- cryptMobs (run noInput { inSwing = Just SwingUp } 200 (tough (wearing w Clothes (facing LGhoul 1.5)))) ]
+    taken a = let g = wearing IronSword a (facing LRat 1.5); sturdy = g { gPlayer = (gPlayer g) { plHealth = 900, plMaxHealth = 900 } }
+              in 900 - plHealth (gPlayer (run noInput 200 sturdy))
 restWorks = plGold p == 12 && plHealth p == plMaxHealth p && gClock g == 1440 + 420
   where
     g = step world 0.01 noInput { inChoice = Just 1 } hurt { gScreen = Talk "" "" (Just Tavern) }
