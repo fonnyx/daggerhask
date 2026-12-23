@@ -81,7 +81,8 @@ data Quest = Unasked | Seeking | Recovered | Rewarded deriving (Eq, Ord, Show, R
 data JobState = Underway | Fulfilled | Closed deriving (Eq, Show, Read)
 
 data Job = Job
-  { jbSeed, jbSite, jbTier, jbPay :: !Int
+  { jbSeed, jbSite, jbTier, jbPay :: !Int  -- ^ deliveries have site -1, for none
+  , jbHome :: !Int       -- ^ the settlement whose innkeeper gave it, and will pay
   , jbGoal :: !Goal
   , jbTarget :: String   -- ^ name of the monster, item or person
   , jbState :: !JobState
@@ -158,7 +159,8 @@ readSave s0 = readMaybe (foldl upgrade s0
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
-  , ("gTown = ", "0, ", "gRolls = ") ])
+  , ("gTown = ", "0, ", "gRolls = ")
+  , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
   where
     -- If a field is missing, put it and its value in front of the next field.
     upgrade s (field, value, next)
@@ -560,10 +562,12 @@ choices s g = case s of
   where
     leave = ("Leave", const id)
     work = case gJob g of
-      Just j | jbState j == Fulfilled -> ("Collect your pay (" ++ show (jbPay j) ++ " gold)", const (getPaid j))
+      Just j | jbState j == Fulfilled -> if tnId (here g) == jbHome j then ("Collect your pay (" ++ show (jbPay j) ++ " gold)", const (getPaid j))
+                 else ("Talk about the job", const (innkeeper ("\"That's between you and " ++ lowerThe (tnTavern (townAt (jbHome j))) ++ ", in " ++ tnName (townAt (jbHome j)) ++ ". They'll have your pay.\"") Nothing))
+             | jbState j == Underway, jbGoal j == Deliver (tnId (here g)) -> ("Hand over " ++ jbTarget j ++ " (" ++ show (jbPay j) ++ " gold)", const (getPaid j))
              | jbState j == Underway -> ("Talk about the job", const (innkeeper (jobPitch j) (Just JobTerms)))
-      _ | tnId (here g) /= 0 -> ("Ask about work", const (innkeeper ("\"Nothing here for a stranger. They always need swords at " ++ tnTavern home ++ ", in Harrowmere.\"") Nothing))
-        | gQuest g == Rewarded -> ("Ask about work", const showOffer)
+      _ | gQuest g == Rewarded -> ("Ask about work", const showOffer)
+        | tnId (here g) /= 0 -> ("Ask about work", const (innkeeper "\"Not for a stranger. The elder at Harrowmere wants someone with a sword. Do right by her, and folk here will hear of it.\"" Nothing))
         | otherwise -> ("Ask about work", const (innkeeper "\"There'll be work once folk stop fearing the road. See the elder first, out at the crossroads. She's looking for someone with a sword.\"" Nothing))
     shop = case gScreen g of Talk who _ _ -> who; _ -> ""
     -- Nothing worse than what the player has of the same kind.
@@ -628,13 +632,19 @@ data Dest = Dest { dsName, dsKind :: String, dsX, dsZ :: !Float, dsArrive :: !(F
 destinations :: Game -> [Dest]
 destinations g = [ Dest (tnName t) (kindName (tnKind t)) (tnX t) (tnZ t) (arrival t) | t <- towns ]
   ++ [ Dest (stName s) "crypt" (stX s) (stZ s) (stX s, stZ s - 7, 0) | errand, let s = siteAt (openSite g) ]
-  where errand = maybe (gQuest g == Seeking) ((== Underway) . jbState) (gJob g)
+  where errand = maybe (gQuest g == Seeking) (\j -> jbState j == Underway && jbSite j >= 0) (gJob g)
 
 -- | Open the travel map at the place the player most likely wants.
 unfold :: Game -> Game
 unfold g
   | gArea g /= Wilds = say "You must be outdoors to set out." g { gScreen = Playing }
-  | otherwise = g { gScreen = Travel (if length (destinations g) > length towns then length towns else tnId (here g)) }
+  | otherwise = g { gScreen = Travel wanted }
+  where
+    wanted | length (destinations g) > length towns = length towns
+           | otherwise = case gJob g of
+               Just j | jbState j == Underway, Deliver i <- jbGoal j -> i
+                      | jbState j == Fulfilled -> jbHome j
+               _ -> tnId (here g)
 
 -- | The next place in some direction on the map.
 towards :: (Float, Float) -> Int -> Game -> Int
@@ -686,27 +696,39 @@ cryptSpec g = case gJob g of
   Just j -> CryptSpec (jbSeed j) (jbTier j) (jbGoal j)
   Nothing -> CryptSpec (gSeed g) 0 Story
 
--- | The only crypt entrance that opens, as an index into 'sites'.
+-- | The only crypt entrance that opens, as an index into 'sites', or -1.
 openSite :: Game -> Int
 openSite = maybe 0 jbSite . gJob
 
 cryptName :: Game -> String
 cryptName = stName . siteAt . openSite
 
--- | The job the innkeeper would describe now. Every offer has its own crypt,
--- and consecutive offers are never at the same site.
+-- | The job the innkeeper here would describe now. Every offer has its own
+-- crypt, and consecutive offers are never at the same site.
 jobOnOffer :: Game -> Job
 jobOnOffer g = Job
-  { jbSeed = 1000 + pick 900000 1, jbSite = 1 + n `mod` 3, jbTier = tier
-  , jbPay = 60 + 30 * tier + 5 * pick 8 2, jbGoal = goal, jbTarget = target, jbState = Underway }
+  { jbSeed = 1000 + pick 900000 1, jbSite = site, jbTier = tier
+  , jbPay = (case goal of Deliver _ -> 30 + 5 * tier; _ -> 60 + 30 * tier) + 5 * pick 8 2 + 10 * round (away / 400)
+  , jbHome = tnId t, jbGoal = goal, jbTarget = target, jbState = Underway }
   where
     n = gJobsOffered g
+    t = here g
     pick k salt = hashI k (gSeed g + 7000 + salt) n 3
     choose xs salt = xs !! pick (length xs) salt
     tier = min 10 (1 + (charLevel (gPlayer g) - 1 + gJobsDone g) `div` 2)
-    (goal, target) = case (n + gSeed g) `mod` 3 of
+    -- Mostly the settlement's own crypts, and now and then a neighbour's.
+    (nearby, further) = ([ i | (i, s) <- crypts, stTown s == tnId t ], [ i | (i, s) <- crypts, stTown s `elem` map tnId (neighbours t) ])
+    crypts = drop 1 (zip [0 ..] sites)
+    site = case goal of
+      Deliver _ -> -1
+      _ | pick 3 9 == 0 -> further !! (n `mod` length further)
+        | otherwise -> nearby !! (n `mod` length nearby)
+    distance x z = sqrt ((x - tnX t) ^ (2 :: Int) + (z - tnZ t) ^ (2 :: Int))
+    away = case goal of Deliver i -> distance (tnX (townAt i)) (tnZ (townAt i)); _ -> distance (stX (siteAt site)) (stZ (siteAt site))
+    (goal, target) = case (n + gSeed g) `mod` 4 of
       0 -> (Slay (choose ([LSkeleton, LGhoul] ++ [ LWraith | tier >= 2 ] ++ [ LLich | tier >= 3 ] ++ [ LCaller | tier >= 4 ]) 4), choose ["Old Marrow", "the Pale Warden", "Hollow Bess", "Sir Aldous the Unquiet", "the Gravewright", "Mother Tallow", "the Lame Reeve"] 5)
       1 -> (Fetch, choose ["the Widow's Cup", "the Saltmarsh Chalice", "the Bellfounder's Goblet", "the Bishop's Cup", "the Wedding Cup of Harrow"] 6)
+      2 -> (Deliver (tnId (choose (take 8 (drop 1 (sortOn (\o -> distance (tnX o) (tnZ o)) towns))) 10)), choose ["a sealed letter", "a locked casket", "a crate of medicines", "a bundle of deeds", "a wrapped blade", "a purse of rents"] 11)
       _ -> let who = pick 6 7 in (Rescue (LVillager who), choose (if odd who then ["Maud", "Elsbeth", "Rowena"] else ["Osric", "Wat", "Piers"]) 8)
 
 innkeeper :: String -> Maybe Service -> Game -> Game
@@ -716,9 +738,14 @@ showOffer :: Game -> Game
 showOffer g = innkeeper (jobPitch (jobOnOffer g)) (Just JobOffer) g
 
 jobPitch :: Job -> String
-jobPitch j = "\"" ++ story ++ " It's " ++ stWhere site ++ ". Pays " ++ show (jbPay j) ++ " gold.\" (Danger " ++ show (jbTier j) ++ " of 10)"
+jobPitch j = case jbGoal j of
+  Deliver i -> let o = townAt i in "\"I've " ++ jbTarget j ++ " that has to get to " ++ lowerThe (tnTavern o) ++ " in " ++ tnName o ++ ", " ++ bearingName (tnX o - tnX t) (tnZ o - tnZ t) ++ ". They'll pay you " ++ show (jbPay j) ++ " gold when they have it. Don't open it.\""
+  _ -> "\"" ++ story ++ " It's " ++ lies ++ ". Pays " ++ show (jbPay j) ++ " gold.\" (Danger " ++ show (jbTier j) ++ " of 10)"
   where
+    t = townAt (jbHome j)
     site = siteAt (jbSite j)
+    lies | stTown site == jbHome j = stWhere site
+         | otherwise = "near " ++ tnName (townAt (stTown site)) ++ ", " ++ bearingName (stX site - tnX t) (stZ site - tnZ t)
     place = lowerThe (stName site)
     story = case jbGoal j of
       Slay l -> "Something has moved into " ++ place ++ ". They call it " ++ jbTarget j ++ ", a " ++ kindOf l ++ " and stronger than most. " ++ (if l == LWraith then "Bring silver or fire." else "Put it down.")
@@ -735,10 +762,11 @@ passOver g = g { gJobsOffered = gJobsOffered g + 1 }
 
 -- | Accept the job on offer: its crypt replaces the last one.
 takeJob :: Game -> Game
-takeJob g = say ("Your compass points to " ++ lowerThe (cryptName g') ++ ".") g'
+takeJob g = say ("Your compass points to " ++ target ++ ".") g'
     { gMobs = M.insert Crypt (mobsIn spec crypt) (gMobs g), gItems = M.insert Crypt (itemsIn crypt) (gItems g) }
   where
     g' = passOver g { gJob = Just (jobOnOffer g), gDoors = M.empty, gSeen = S.empty }
+    target = case jbGoal (jobOnOffer g) of Deliver i -> tnName (townAt i); _ -> lowerThe (cryptName g')
     spec = cryptSpec g'
     crypt = buildCrypt spec
 
@@ -750,7 +778,7 @@ getPaid j g = say ("You are paid " ++ show (jbPay j) ++ " gold.")
   (onPlayer (\p -> p { plGold = plGold p + jbPay j }) (closeJob g) { gJobsDone = gJobsDone g + 1 })
 
 fulfil :: String -> Game -> Game
-fulfil s g = say (s ++ " Return to the Drowned Lantern.") g { gJob = fmap (\j -> j { jbState = Fulfilled }) (gJob g) }
+fulfil s g = say (s ++ " Return to " ++ lowerThe (tnTavern (townAt (maybe 0 jbHome (gJob g)))) ++ ".") g { gJob = fmap (\j -> j { jbState = Fulfilled }) (gJob g) }
 
 meetCaptive :: Job -> Game -> Game
 meetCaptive j g
@@ -769,16 +797,19 @@ objective :: World -> Game -> Maybe (Float, Float)
 objective world g
   | gArea g == Crypt = if done then portal LeaveCrypt (wCrypt world) else Nothing
   | otherwise = case gJob g of
-      Just j | jbState j == Underway -> gate
-             | otherwise -> tavern
+      Just j | jbState j == Underway, Deliver i <- jbGoal j -> tavern (townAt i)
+             | jbState j == Underway -> gate
+             | jbState j == Fulfilled -> tavern (townAt (jbHome j))
+             | otherwise -> tavern (here g)
       Nothing -> case gQuest g of
         Seeking -> gate
-        Rewarded -> tavern
+        Rewarded -> tavern home
         _ -> case [ (mbX m, mbZ m) | m <- mobsHere g, mbLook m == LElder ] of (p : _) -> Just p; [] -> Nothing
   where
     done = maybe (gQuest g == Recovered) ((== Fulfilled) . jbState) (gJob g)
     gate = portal (EnterCrypt (openSite g)) (wWilds world)
-    tavern = portal Tavern (wWilds world)
+    tavern t = case [ (ptX q, ptZ q) | q <- lvPortals (wWilds world), ptService q == Tavern, fst (townNear (ptX q) (ptZ q)) `is` t ] of (p : _) -> Just p; [] -> Nothing
+    is a b = tnId a == tnId b
     portal s lv = case [ (ptX q, ptZ q) | q <- lvPortals lv, ptService q == s ] of (p : _) -> Just p; [] -> Nothing
 
 -- | How much harder monsters hit in tougher crypts.
@@ -1069,14 +1100,15 @@ checkDeath g = if plHealth (gPlayer g) <= 0 then g { gScreen = Slain } else g
 
 questLine :: Game -> String
 questLine g = case gJob g of
-  Just j | jbState j == Fulfilled -> "Collect your pay at the Drowned Lantern."
+  Just j | jbState j == Fulfilled -> let t = townAt (jbHome j) in "Collect your pay at " ++ lowerThe (tnTavern t) ++ " in " ++ tnName t ++ "."
          | jbState j == Underway -> case jbGoal j of
              Slay _ -> "Slay " ++ jbTarget j ++ inside j
              Rescue _ -> "Find " ++ jbTarget j ++ inside j
+             Deliver i -> "Take " ++ jbTarget j ++ " to " ++ lowerThe (tnTavern (townAt i)) ++ " in " ++ tnName (townAt i) ++ "."
              _ -> "Recover " ++ jbTarget j ++ inside j
-         | otherwise -> "Jobs done: " ++ show (gJobsDone g) ++ ". The Drowned Lantern may have more work."
+         | otherwise -> "Jobs done: " ++ show (gJobsDone g) ++ ". Any tavern may have more work."
   Nothing -> storyLine g
-  where inside j = let s = siteAt (jbSite j) in " in " ++ lowerThe (stName s) ++ ", " ++ stWhere s ++ "."
+  where inside j = let s = siteAt (jbSite j) in " in " ++ lowerThe (stName s) ++ ", near " ++ tnName (townAt (stTown s)) ++ "."
 
 storyLine :: Game -> String
 storyLine g = case gQuest g of

@@ -93,6 +93,10 @@ tests =
     , ("province: a walker can follow every road out of Harrowmere", all walksRoad [ r | r <- roads, rdFrom r == 0 ])
     , ("province: each settlement has its own people, and Harrowmere's come back", folkGather)
     , ("province: deep water stops walkers but not bolts or sight", waterStops)
+    , ("jobs: every settlement offers work, at real crypts and in other places", jobsEverywhere)
+    , ("jobs: pay is collected where the job was given, and nowhere else", payAtHome)
+    , ("jobs: a delivery is paid on arrival, and opens no crypt", deliveriesPay)
+    , ("jobs: one saved before the province still loads and pays", oldJobLoads)
     , ("travel: every settlement and crypt errand can be reached by day", travelReaches)
     , ("travel: the direction keys can pick out every settlement", travelPicks)
     , ("travel: wolves waylay some travellers after dark, on open road", travelAmbush)
@@ -477,9 +481,15 @@ playJobs n g0 = case gJob taken of
   where
     taken = choose "Take the job" (choose "Ask about work" (tavern g0))
     w = worldFor world taken
-    paid = choose "Collect your pay" (tavern (delve w (enter taken)))
+    paid = case maybe Fetch jbGoal (gJob taken) of
+      Deliver i -> choose "Hand over" (useAt w (tavernIn (townAt i)) (1.5, 0) taken)
+      _ -> choose "Collect your pay" (tavern (delve w (enter taken)))
     enter g = useAt w (portalAt (EnterCrypt (maybe 0 jbSite (gJob g))) (wWilds w)) (0, -1.5) g
-    tavern = useAt world (portalAt Tavern (wWilds world)) (1.5, 0)
+    tavern = useAt world (tavernIn (townAt (maybe 0 jbHome (gJob g0)))) (1.5, 0)
+
+-- | The tavern door in a settlement.
+tavernIn :: Town -> (Float, Float)
+tavernIn t = case [ (ptX q, ptZ q) | q <- lvPortals (wWilds world), ptService q == Tavern, tnId (fst (townNear (ptX q) (ptZ q))) == tnId t ] of (q : _) -> q; [] -> (0, 0)
 
 -- | Stand somewhere near a point on the surface, facing it, and press use.
 useAt :: World -> (Float, Float) -> (Float, Float) -> Game -> Game
@@ -569,13 +579,13 @@ jobsPlay = length jobRun == 7 && and
   [ gJobsDone g == n && fmap jbState (gJob g) == Just Closed && gArea g == Wilds && gold g >= gold before + jbPay j
   | (n, before, (j, g)) <- zip3 [1 ..] (afterStory : map snd jobRun) jobRun ]
   where gold = plGold . gPlayer
-jobsVary = distinct (map jbSeed offers) && and (zipWith (\a b -> jbSite a /= jbSite b) offers (drop 1 offers))
-    && and [ any (same k) offers | k <- [Slay LRat, Fetch, Rescue LRat] ]
+jobsVary = distinct (map jbSeed offers) && and (zipWith (\a b -> jbSite a /= jbSite b || jbSite a < 0) offers (drop 1 offers))
+    && and [ any (same k) offers | k <- [Slay LRat, Fetch, Rescue LRat, Deliver 0] ]
     && and [ connected (plan (jbSeed j)) && null (misplaced (worldFor world afterStory { gJob = Just j })) | j <- offers ]
   where
     offers = [ jobOnOffer afterStory { gJobsOffered = n } | n <- [0 .. 29] ]
     distinct xs = and [ a /= b | (i, a) <- zip [0 :: Int ..] xs, (k, b) <- zip [0 ..] xs, i < k ]
-    same a b = case (a, jbGoal b) of (Slay _, Slay _) -> True; (Fetch, Fetch) -> True; (Rescue _, Rescue _) -> True; _ -> False
+    same a b = case (a, jbGoal b) of (Slay _, Slay _) -> True; (Fetch, Fetch) -> True; (Rescue _, Rescue _) -> True; (Deliver _, Deliver _) -> True; _ -> False
 jobsScale = tier 0 == 1 && tier 6 > tier 0 && tier 100 == 10 && toughness 10 > toughness 1 && purse 10 > purse 1
   where
     tier n = jbTier (jobOnOffer afterStory { gJobsDone = n })
@@ -595,8 +605,8 @@ jobMenus = gJob (choose "Ask about work" (visit start)) == Nothing && not (canTa
     givenUp = choose "Give up the job" (choose "Talk about the job" (visit (choose "Take the job" offer)))
 jobTextFits = and
   [ length (wrapText 190 (questLine g)) <= 2 && all ((<= 236) . textWidth) (wrapText 236 pitch) && 30 + 10 * (length (wrapText 236 pitch) + 3) <= 190
-  | n <- [0 .. 59], let g0 = afterStory { gJobsOffered = n, gJobsDone = 20 }, let offer = choose "Ask about work" g0 { gScreen = Talk "" "" (Just Tavern) }
-  , let pitch = case gScreen offer of Talk _ t _ -> t; _ -> "", not (null pitch), let g = choose "Take the job" offer ]
+  | n <- [0 .. 59], t <- towns, let g0 = standing (tavernIn t) afterStory { gJobsOffered = n, gJobsDone = 20 }, let offer = choose "Ask about work" g0 { gScreen = Talk "" "" (Just Tavern) }
+  , let pitch = case gScreen offer of Talk _ said _ -> said; _ -> "", not (null pitch), let g = choose "Take the job" offer ]
 
 -- | Only the job's own gate opens, and it leads back out to the same place.
 jobSites = and [ gArea (useAt w (gateOf k) (0, -1.5) g) == (if k == jbSite j then Crypt else Wilds) | k <- [0 .. 3] ]
@@ -717,3 +727,35 @@ signsRead = length signs >= length towns && and
   | s <- signs, let t = townAt (sgTown s), let (dx, dz) = (tnX t - sgX s, tnZ t - sgZ s), let r = sqrt (dx * dx + dz * dz)
   , let g = act world noInput { inUse = True } (standing (sgX s + 1.2 * dx / r, sgZ s + 1.2 * dz / r) start { gPlayer = (gPlayer start) { plYaw = atan2 (-dx) (-dz) } }) ]
 travelFits = all ((<= 100) . textWidth) (concat [ wrapText 96 (dsName q) ++ [dsKind q] | q <- destinations start { gQuest = Seeking } ])
+
+-- Jobs across the province ----------------------------------------------------
+
+jobsEverywhere, payAtHome, deliveriesPay, oldJobLoads :: Bool
+jobsEverywhere = and
+  [ length offers == 24 && any (elsewhere t) offers && all (\j -> jbHome j == tnId t && valid t j) offers && and (zipWith (\a b -> jbSite a /= jbSite b || jbSite a < 0) offers (drop 1 offers))
+  | t <- towns, let offers = [ jobOnOffer (standing (tavernIn t) afterStory { gJobsOffered = n }) | n <- [0 .. 23] ] ]
+  where
+    elsewhere t j = jbSite j >= 0 && stTown (siteAt (jbSite j)) /= tnId t
+    valid t j = case jbGoal j of
+      Deliver i -> i /= tnId t && jbSite j == -1 && jbPay j >= 35
+      _ -> jbSite j > 0 && jbSite j < length sites && jbPay j >= 90
+payAtHome = and [ paidAt giver == plGold (gPlayer done) + jbPay job && paidAt other == plGold (gPlayer done) | (giver, other) <- [(townAt 5, home), (home, townAt 9)]
+                , let job = (jobOnOffer (standing (tavernIn giver) afterStory)) { jbState = Fulfilled }, let done = afterStory { gJob = Just job }
+                , let paidAt t = plGold (gPlayer (choose "Collect your pay" (useAt world (tavernIn t) (1.5, 0) done))) ]
+deliveriesPay = not (null carrying') && and
+  [ plGold (gPlayer paid) == plGold (gPlayer g) + jbPay j && gJobsDone paid == 1 && fmap jbState (gJob paid) == Just Closed
+    && plGold (gPlayer (choose "Hand over" (visit home g))) == plGold (gPlayer g)
+    && and [ gArea (useAt (worldFor world g) (portalAt (EnterCrypt k) wilds) (0, -1.5) g) == Wilds | k <- [0 .. 3] ]
+    && gScreen (step world 0.01 noInput { inTravel = True } g { gScreen = Playing }) == Travel dest && maybe False ((< 1) . dist (tavernIn (townAt dest))) (objective world g)
+  | (dest, j, g) <- carrying', let paid = choose "Hand over" (visit (townAt dest) g) ]
+  where
+    visit t = useAt world (tavernIn t) (1.5, 0)
+    dist (a, b) (c, d) = abs (a - c) + abs (b - d)
+    carrying' = [ (i, j, g) | n <- [0 .. 7], let offer = afterStory { gJobsOffered = n }, Deliver i <- [jbGoal (jobOnOffer offer)], let g = choose "Take the job" (choose "Ask about work" (visit home offer)), Just j <- [gJob g] ]
+oldJobLoads = fmap gJob (readSave (strip' (show g))) == Just (gJob g)
+  where
+    g = afterStory { gJob = Just ((jobOnOffer afterStory) { jbSite = 2, jbHome = 0 }) }
+    strip' t = foldr drop' t ["jbHome = 0, ", "gTown = 0, "]
+    drop' f t | take (length f) t == f = drop (length f) t
+    drop' f (c : t) = c : drop' f t
+    drop' _ [] = []

@@ -5,6 +5,7 @@ import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe, listToMaybe)
 import qualified Data.Vector as V
 
+import Daggerhask.Dungeon (Goal (..))
 import Daggerhask.Game
 import Daggerhask.Overworld (arrival)
 import Daggerhask.Province hiding (centre)
@@ -31,6 +32,10 @@ scenes world seed =
   , ("travel", step world 0.01 noInput { inPick = Just (1, 1) } (step world 0.01 noInput { inTravel = True } (at Wilds 256 250 0.4 playing)))
   , ("travel-job", step world 0.01 noInput { inTravel = True } (at Wilds 256 250 0.4 working))
   , ("signpost", settled (at Wilds 252 192.5 (-0.35) playing)), ("sign-text", step world 0.01 noInput { inUse = True } (at Wilds 250.5 198 pi playing))
+  , ("delivery-offer", delivery), ("delivery-map", step world 0.01 noInput { inTravel = True } (choose 1 delivery) { gScreen = Playing }), ("delivery-sheet", (choose 1 delivery) { gScreen = Sheet })
+  , ("fen-crypt", let q = head' (siteAt 0) [ c | c <- sites, landAt (stX c) (stZ c) == Fen, tnName (townAt (stTown c)) == "Understead" ] in settled (at Wilds (stX q + 3) (stZ q - 12) (-0.2) playing))
+  , ("city-night", (visit [ t | t <- towns, tnKind t == City ]) { gClock = 22 * 60 })
+  , ("ambush", ambushed)
   , ("sky", lookUp 0.55 playing)
   , ("crypt-gate", at Wilds 257 366 0 playing)
   , ("hills", at Wilds 180 330 2.4 playing)
@@ -77,6 +82,7 @@ scenes world seed =
     tavern = step world 0.01 noInput { inUse = True } (at Wilds (tx + 1.5) tz (-1.57) playing { gQuest = Rewarded })
     choose n = step world 0.01 noInput { inChoice = Just n }
     offered = choose 3 tavern
+    delivery = head' offered [ g | n <- [0 .. 7], let g = choose 3 tavern { gJobsOffered = n }, Deliver _ <- [jbGoal (jobOnOffer g)] ]
     working = choose 1 offered
     jobCrypt = let w = worldFor world working; (x, z, yaw) = lvStart (wCrypt w)
                in working { gArea = Crypt, gLog = [], gPlayer = (gPlayer working) { plX = x, plZ = z + 0.6, plY = lvFloor (wCrypt w) x z, plYaw = yaw } }
@@ -85,6 +91,8 @@ scenes world seed =
     along l = let (x, z, yaw) = head' (256, 256, 0) [ (a, b, atan2 (c - a) (d - b)) | r <- roads, let p = rdPath r, ((a, b), (c, d)) <- drop 9 (zip p (drop 1 p)), landAt a b == l, landAt c d == l, snd (townNear a b) > 280 ] in settled (at Wilds x z yaw playing)
     country l ok = let (x, z) = head' (256, 256) [ (a, b) | i <- [0 .. 9999 :: Int], let a = 256 + 3400 * (2 * hash 1 i 0 - 1), let b = 256 + 3400 * (2 * hash 2 i 0 - 1), landAt a b == l, ok (groundAt a b), snd (townNear a b) > 300, roadDist a b > 30 ] in settled (at Wilds x z 0.6 playing)
     head' d xs = case xs of (y : _) -> y; [] -> d
+    ambushed = let g = head' playing [ h | k <- [0 .. 40], let h = step world 0.01 noInput { inUse = True } playing { gScreen = Travel 5, gClock = 21 * 60, gRolls = k }, "Wolves have your scent!" `elem` map snd (gLog h) ]
+               in iterate (step world 0.05 noInput { inTurn = 0.11 }) g !! 29
     settled g = iterate (step world 0.05 noInput) g !! 4
     lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }

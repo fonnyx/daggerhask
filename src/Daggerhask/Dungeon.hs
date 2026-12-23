@@ -16,7 +16,9 @@ import Daggerhask.Texture (Tex (..))
 import Daggerhask.World
 
 -- | What waits in the deepest room.
-data Goal = Story | Slay !Look | Fetch | Rescue !Look deriving (Eq, Show, Read)
+data Goal = Story | Slay !Look | Fetch | Rescue !Look
+  | Deliver !Int  -- ^ nothing: the job is to carry something to a settlement
+  deriving (Eq, Show, Read)
 
 -- | Everything a crypt is generated from. Tier 0 is the story's crypt.
 data CryptSpec = CryptSpec { csSeed, csTier :: !Int, csGoal :: !Goal } deriving (Eq, Show, Read)
@@ -201,7 +203,7 @@ buildCrypt (CryptSpec seed tier goal) = Level
              , let cx = x + hashI w (seed + k) i j, let cz = z + hashI d (seed + k + 1) i j
              , Just c <- [look cx cz], cRoom c == i, (cx, cz) /= (bossX, bossZ) ]
     -- The goal's creature is always first in the list.
-    keeper = case goal of Story -> LLich; Slay l -> l; Fetch -> LGhoul; Rescue l -> l
+    keeper = case goal of Story -> LLich; Slay l -> l; Fetch -> LGhoul; Rescue l -> l; Deliver _ -> LGhoul
     spawns = (keeper, mid bossX, mid bossZ) : residents ++ extras
     residents = concat
       [ zipWith (\j (x, z) -> (haunt i j (kind (hash (seed + 15) i j)), x, z)) [0 ..] (spots r 20 (1 + hashI (3 + tier `div` 4) (seed + 16) i 0))

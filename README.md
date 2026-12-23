@@ -12,7 +12,7 @@ assets are used.
 nix run
 ```
 
-Options go after `--`: `--seed N` picks a different crypt, `--screenshots DIR
+Options go after `--`: `--seed N` picks different crypts and jobs, `--screenshots DIR
 [SCENE...]` renders test scenes to BMP without a window, `--bench` times them, and `--sounds DIR` writes every sound
 as a WAV file.
 
@@ -23,7 +23,8 @@ nix develop
 ```
 
 This provides GHC, cabal, HLS and ghcid. Then use `cabal run daggerhask` and
-`cabal test`. `nix build` also runs the tests. In a git repository, Nix only
+`cabal test`. The test program can also run every Nth test (`spec PART N`), to
+spread the suite over several processes. `nix build` also runs the tests. In a git repository, Nix only
 sees files that have been `git add`ed.
 
 ## Controls
@@ -37,18 +38,33 @@ sees files that have been `git add`ed.
 | E | Talk, open, enter |
 | 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
 | Q, H | Firebolt, healing potion (magicka refills quickly when nothing is hunting you) |
-| Tab, I, M | Character sheet, inventory, map |
+| Tab, I, M | Character sheet, inventory, local map |
+| T | Travel map: W A S D or arrows to choose, E to set out |
 | F5, F9 | Quicksave, quickload |
 | -, = | Volume down, up |
 | Esc | Close menu, or quit |
 
+## The province
+
+Harrowmere is in the middle of a province 8 km across, with 36 other hamlets,
+villages, market towns and a city. The country between them is farmland, forest,
+heath, fen or snow-capped highland, and every settlement has crypts nearby. The
+province is the same in every game.
+
+You can walk anywhere that is not deep water, and signposts say where each road
+goes. The travel map is quicker for you but not for your character: journeys
+take as long on the clock as walking would. Try to arrive before dark, as wolves
+waylay some of those who travel by night.
+
 ## Jobs
 
-Once the elder's quest is done, the Drowned Lantern has endless work: hunt a
-named monster, recover an heirloom, or find someone who went missing. Every job
-has a newly generated crypt at one of three sites in the hills. They grow more
-dangerous, and pay better, as you level and finish more of them. The flame
-mark on the compass and map shows where to go.
+Once the elder's quest is done, every tavern has endless work: hunt a named
+monster, recover an heirloom, find someone who went missing, or carry something
+to another settlement. Every job but a delivery has a newly generated crypt,
+usually close by but sometimes near a neighbouring settlement. They grow more
+dangerous, and pay better, as you level and finish more of them. Deliveries are
+paid on arrival; for anything else, go back to the tavern that gave you the job.
+The flame mark on the compass and maps shows where to go.
 
 ## Weapons
 
@@ -81,7 +97,9 @@ come in iron, steel and silver, and share one skill.
 | `Raster` | Triangle rasteriser, depth buffer, 2D drawing |
 | `Texture`, `Sprites`, `Font` | Procedural art |
 | `World` | Level types and geometry chunks |
-| `Overworld`, `Dungeon` | The village and hills; the crypt generator |
+| `Province` | Where settlements, roads and crypts are, and the shape of the ground |
+| `Overworld`, `Dungeon` | Buildings, plants and terrain, made in tiles as needed; the crypt generator |
+| `Atlas` | The painted travel map |
 | `Game` | All rules, as a pure `step` function |
 | `Sound`, `Cues` | Synthesiser and mixer; which game events make which sounds |
 | `Render`, `Hud` | 3D view; overlays and menus |
