@@ -25,6 +25,7 @@ library
                       Daggerhask.Atlas
                       Daggerhask.Overworld
                       Daggerhask.Interior
+                      Daggerhask.Route
                       Daggerhask.Game
                       Daggerhask.Render
                       Daggerhask.Hud

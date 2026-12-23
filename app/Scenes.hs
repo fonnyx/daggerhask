@@ -134,10 +134,10 @@ scenes world seed =
     explored = foldl (\g (_, x, z) -> step world 0.01 noInput (at Crypt x z 0 g) { gScreen = Playing }) crypt (take 14 (lvSpawns (wCrypt world)))
     withMobs ms g =
       let p = gPlayer g
-      in g { gMobs = M.insert Crypt [ Mob l (plX p + s) (plZ p + f) 20 0.1 0 False st | (l, s, f, st) <- ms ] (gMobs g) }
+      in g { gMobs = M.insert Crypt [ Mob l (plX p + s) (plZ p + f) 20 0.1 0 False [] st | (l, s, f, st) <- ms ] (gMobs g) }
     charged g = g { gMobs = M.map (map (\m -> m { mbCharged = True })) (gMobs g) }
     pack ms = let g = (at Wilds 256 345 0 playing) { gClock = 22 * 60 }
-              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (345 + z) 16 a 0 False st | (x, z, st, a) <- ms ] (gMobs g) }
+              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }
     door = case V.toList (lvDoors (wCrypt world)) of
       (d : _) | dSpansX d -> facing (dX d) (dZ d - 3) 0
               | otherwise -> facing (dX d - 3) (dZ d) 1.57

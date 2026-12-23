@@ -23,6 +23,7 @@ import Daggerhask.Interior (Room (..), buildIndoors, roomAt, roomBehind)
 import Daggerhask.Noise (ffloor, hash, hashI)
 import Daggerhask.Overworld (arrival, buildWilds, folkOf)
 import Daggerhask.Province
+import Daggerhask.Route (Spot (..), route)
 import Daggerhask.Sprites (Look (..), Material (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
 import Daggerhask.World
 
@@ -76,6 +77,7 @@ data MobState = Calm | Hunting | Winding !Float | Striking !Float | Reeling !Flo
 data Mob = Mob
   { mbLook :: !Look, mbX, mbZ, mbHealth, mbAnim, mbYaw :: !Float
   , mbCharged :: !Bool     -- ^ whether an ironbound has drunk a spell since its last blow
+  , mbPath :: [(Float, Float)]  -- ^ where to walk next to get round something in the way; see 'route'
   , mbState :: !MobState }
   deriving (Eq, Show, Read)
 
@@ -210,7 +212,7 @@ newGame world seed = Game
 -- | A level's creatures and loot as they are before anyone disturbs them.
 mobsIn :: CryptSpec -> Level -> [Mob]
 mobsIn (CryptSpec _ tier goal) lv =
-  [ Mob l x z (health i l) (hash 3 i 0) 0 False Calm | (i, (l, x, z)) <- zip [0 ..] (lvSpawns lv) ]
+  [ Mob l x z (health i l) (hash 3 i 0) 0 False [] Calm | (i, (l, x, z)) <- zip [0 ..] (lvSpawns lv) ]
   where
     health i l | Slay _ <- goal, i == 0 = 40 + 14 * fromIntegral tier
                | hostile l && lvArea lv == Crypt = maxHealthOf l * (1 + 0.12 * fromIntegral tier)
@@ -232,6 +234,7 @@ readSave s0 = readMaybe (foldl upgrade (unready s0)
   , ("gBlink = ", "0.0, ", "gQuest = ")
   , ("gMark = ", "Nothing, ", "gQuest = ")
   , ("mbCharged = ", "False, ", "mbState = ")
+  , ("mbPath = ", "[], ", "mbState = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
   , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
@@ -277,8 +280,12 @@ blockedAt world g x z = lvSolid lv x z || (gArea g == Crypt && V.any id (V.imap 
     across d = if dSpansX d then z - dZ d else x - dX d
     along d = if dSpansX d then x - dX d else z - dZ d
 
+-- | Points all over the square that a body of some radius takes up.
+underBody :: Float -> Float -> Float -> [(Float, Float)]
+underBody r x z = [ (x + i, z + j) | i <- [-r, 0, r], j <- [-r, 0, r] ]
+
 -- | Slide a body of some radius along walls and around obstacles; may climb
--- at most 0.65 m.
+-- at most 'climb'.
 slide :: World -> Game -> Float -> Float -> (Float, Float) -> (Float, Float) -> (Float, Float)
 slide world g r y (x, z) (dx, dz)
   | not (touching (x', z')) = (x', z')
@@ -289,7 +296,7 @@ slide world g r y (x, z) (dx, dz)
     lv = level world (gArea g)
     x' = if free (x + dx) z then x + dx else x
     z' = if free x' (z + dz) then z + dz else z
-    free a b = and [ not (blockedAt world g p q) && lvFloor lv p q <= y + 0.65 && not (lvDeep lv p q && not (lvDeep lv x z)) | i <- [-r, 0, r], j <- [-r, 0, r], let p = a + i, let q = b + j ]
+    free a b = and [ not (blockedAt world g p q) && lvFloor lv p q <= y + climb && not (lvDeep lv p q && not (lvDeep lv x z)) | (p, q) <- underBody r a b ]
     touching (a, b) = or [ apart o a b < obRadius o + r - 0.001 | o <- lvObstacles lv a b ]
     apart o a b = sqrt ((a - obX o) ^ (2 :: Int) + (b - obZ o) ^ (2 :: Int))
     -- Pushing straight out of a round obstacle carries the body around it.
@@ -299,6 +306,10 @@ slide world g r y (x, z) (dx, dz)
       | d < 0.001 = (obX o + reach, b)
       | otherwise = (obX o + (a - obX o) * reach / d, obZ o + (b - obZ o) * reach / d)
       where d = apart o a b; reach = obRadius o + r
+
+-- | The highest step a body can take, in metres.
+climb :: Float
+climb = 0.65
 
 -- | Would a bolt stop at this point, leaving creatures aside?
 stopsBolt :: World -> Game -> Float -> Float -> Float -> Bool
@@ -632,7 +643,7 @@ useThing world inp g
 -- | Fill the room the player is in with whoever is there at this hour.
 peopled :: Game -> Game
 peopled g = case roomAt (plX (gPlayer g)) (plZ (gPlayer g)) of
-  Just r | gArea g == Indoors -> setMobs [ Mob l x z (maxHealthOf l) 0 0 False Calm | (l, x, z) <- rmFolk r (gClock g) ] g
+  Just r | gArea g == Indoors -> setMobs [ Mob l x z (maxHealthOf l) 0 0 False [] Calm | (l, x, z) <- rmFolk r (gClock g) ] g
   _ -> g
 
 -- | Open a service's menu.
@@ -1224,7 +1235,7 @@ gather g
   where
     p = gPlayer g
     (t, d) = townNear (plX p) (plZ p)
-    folk = [ Mob l x z (maxHealthOf l) (hash 3 i 0) 0 False Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
+    folk = [ Mob l x z (maxHealthOf l) (hash 3 i 0) 0 False [] Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
 
 -- | Now and then a wolf pack picks up the player's trail, given the time
 -- before this step. A pack left far behind is forgotten.
@@ -1245,7 +1256,7 @@ prowl world before g
 
 -- | Places for a pack to come from: behind the player, a few metres apart.
 lairsBehind :: World -> Float -> Game -> [Mob]
-lairsBehind world r g = [ Mob LWolf x z (maxHealthOf LWolf) 0 0 False Hunting | k <- [0 .. 7]
+lairsBehind world r g = [ Mob LWolf x z (maxHealthOf LWolf) 0 0 False [] Hunting | k <- [0 .. 7]
             , let a = plYaw p + pi + (r - 0.5) * 1.5 + (k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a
             , not (nearVillage x z), not (blockedAt world g x z), null (lvObstacles (wWilds world) x z) ]
   where p = gPlayer g
@@ -1255,7 +1266,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
   where
     act g (i, m0)
       | mbState m0 == Dead || d > 60 = g
-      | Frozen t <- mbState m0 = put m0 { mbState = if t > dt then Frozen (t - dt) else Hunting } g
+      | Frozen t <- mbState m0 = put m0 { mbState = if t > dt then Frozen (t - dt) else Hunting, mbPath = [] } g
       | l == LWolf && not (wolvesBold g) = put (flee m { mbState = Calm }) g
       | hostile l = hunt
       | otherwise = wander
@@ -1271,30 +1282,52 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
         sees = d < 15 && sightline world g (mbX m, mbZ m) (plX p, plZ p)
         levelWith = abs (lvFloor lv (mbX m) (mbZ m) - plY p) < 1.6
         walk yaw speed q =
-          let to = slide world g 0.35 (lvFloor lv (mbX q) (mbZ q)) (mbX q, mbZ q) (sin yaw * speed * dt, cos yaw * speed * dt)
+          let to = slide world g mobRadius (lvFloor lv (mbX q) (mbZ q)) (mbX q, mbZ q) (sin yaw * speed * dt, cos yaw * speed * dt)
               crowded (x, z) = or [ mbState o /= Dead && (mbX o - x) ^ (2 :: Int) + (mbZ o - z) ^ (2 :: Int) < 0.5
                                   | (j, o) <- zip [0 ..] (mobsHere g), j /= i ]
               (x', z') = if crowded to && not (crowded (mbX q, mbZ q)) then (mbX q, mbZ q) else to
           in q { mbX = x', mbZ = z', mbYaw = yaw }
-        -- Straight away from the player, or aside if something is in the way.
-        flee q = case [ q' | a <- [0, 0.8, -0.8, 1.6, -1.6], let q' = walk (toPlayer + pi + a) (speedOf l) q
+        -- Straight away from the player.
+        flee = veer (toPlayer + pi)
+        -- One way, or aside if something is there.
+        veer yaw q = case [ q' | a <- [0, 0.8, -0.8, 1.6, -1.6], let q' = walk (yaw + a) (speedOf l) q
                       , abs (mbX q' - mbX q) + abs (mbZ q' - mbZ q) > 0.3 * speedOf l * dt ] of
           (q' : _) -> q'
           [] -> q
+        -- Towards the player, round whatever is in the way. The route is looked
+        -- up again every so often, as everyone moves, and whenever it runs out.
+        -- Creatures take turns at it, to spread the work.
+        chase = case way of
+          (x, z) : _ -> walk (atan2 (x - mbX m) (z - mbZ m)) (min (speedOf l) (distFrom (x, z) / dt)) m { mbPath = way }
+          [] -> walk toPlayer (speedOf l) m { mbPath = [] }
+          where
+            way | fracOf (mbAnim m / routeEvery + 0.38 * fromIntegral i) < dt / routeEvery || null left && not (null (mbPath m)) =
+                    route climb spotAt (\q -> sightline world g q (plX p, plZ p)) (lvFloor lv (mbX m) (mbZ m)) (mbX m, mbZ m) (plX p, plZ p)
+                | otherwise = left
+            left = dropWhile ((< 0.05) . distFrom) (mbPath m)
+        distFrom (x, z) = sqrt ((mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int))
+        spotAt x z
+          | or [ blockedAt world g a b || lvDeep lv a b | (a, b) <- body ] = Nothing
+          | otherwise = Just (Spot (lvFloor lv x z) (maximum [ lvFloor lv a b | (a, b) <- body ])
+              [ c | c@(a, b, near) <- [ (obX o, obZ o, obRadius o + mobRadius) | o <- lvObstacles lv x z ] ++ others, abs (a - x) < near + 1, abs (b - z) < near + 1 ])
+          where body = underBody mobRadius x z
+        -- A little more room than 'walk' insists on. Those on the move will be
+        -- elsewhere by the time this one gets there, unless they are close.
+        others = [ (mbX o, mbZ o, 0.72) | (j, o) <- zip [0 ..] (mobsHere g), j /= i, mbState o /= Dead, mbState o /= Hunting || distFrom (mbX o, mbZ o) < 3 ]
         toPlayer = atan2 (plX p - mbX m) (plZ p - mbZ m)
         hunt = case mbState m of
           Calm | l == LMimic -> put (if d < 1.8 && levelWith && sees then m { mbState = Winding 0.35 } else m) g  -- sprung, so quicker than its later blows
                | sees && d < 12 -> put m { mbState = Hunting } g
                | otherwise -> put m { mbAnim = mbAnim m0 } g
           Hunting
-            | l == LWolf && d <= 40 && not myTurn -> put (walk circling (speedOf l) m) g
+            | l == LWolf && d <= 40 && not myTurn -> put (veer circling m) g
             | l == LCaller && fracOf (mbAnim m / 6) < dt / 6 && not (null bodies) -> put m { mbState = Winding 0.9 } g
             | d < 1.9 && levelWith && sees -> put m { mbState = Winding (windUp l) } g
             | l == LLich && sees && d > 4 && d < 14 && fracOf (mbAnim m / 2.6) < dt / 2.6 -> put m g { gShots = hex : gShots g }
             | d > (if l == LWolf then 40 else 26) -> put m { mbState = Calm } g
             | l == LCaller && sees && d < 9 -> put (if d < 5 then flee m else m) g
             | d < 1.3 -> put m g
-            | otherwise -> put (walk toPlayer (speedOf l) m) g
+            | otherwise -> put chase g
           Winding t
             | t > dt -> put m { mbState = Winding (t - dt) } g
             | l == LCaller, (j, _) : _ <- bodies -> raise j (put m { mbState = Striking 0.5 } g)
@@ -1347,6 +1380,14 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
                   home' = atan2 (tnX town - mbX m) (tnZ town - mbZ m)
                   far = abs (mbX m - tnX town) > hx - 10 || abs (mbZ m - tnZ town) > hz + 2
               in if hash 882 beat i < 0.33 then put m g else put (walk (if far then home' else yaw) (speedOf l) m) g
+
+-- | How far a creature's body reaches from its middle, for walls and props.
+mobRadius :: Float
+mobRadius = 0.35
+
+-- | Seconds between looks for a way round to the player.
+routeEvery :: Float
+routeEvery = 0.3
 
 -- | Seconds of warning a creature gives before a blow lands.
 windUp :: Look -> Float

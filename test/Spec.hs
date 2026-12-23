@@ -75,6 +75,11 @@ tests =
     , ("wolves: a pack comes at night, away from the village", wolvesCome)
     , ("wolves: they lunge one at a time, and do bite", wolvesTakeTurns)
     , ("wolves: they leave at dawn and near the village", wolvesLeave)
+    , ("routes: monsters pass a frozen one in any corridor, and round it in the open", routesPass)
+    , ("routes: monsters come round corners and out of dead ends", routesTurn)
+    , ("routes: a queue spreads out around the player", routesSpread)
+    , ("routes: a circling wolf gets round a frozen one", routesCircle)
+    , ("routes: a closed door or a full corridor still holds monsters", routesStop)
     , ("wraith: only silver and fire hurt it properly, and it drains magicka", wraithWorks)
     , ("mimic: waits as gold, springs when approached, and drops real gold", mimicWorks)
     , ("gravecaller: raises the dead while it lives, but never a job's quarry", callerWorks)
@@ -227,7 +232,7 @@ inCrypt w g = g { gArea = Crypt, gPlayer = (gPlayer g) { plX = x, plZ = z, plY =
 
 -- | The first crypt room with a single monster in front of the player.
 facing :: Look -> Float -> Game
-facing l d = g { gMobs = M.insert Crypt [Mob l (plX p) (plZ p + d) 9 0 0 False Calm] (gMobs g) }
+facing l d = g { gMobs = M.insert Crypt [Mob l (plX p) (plZ p + d) 9 0 0 False [] Calm] (gMobs g) }
   where g = inCrypt world start; p = gPlayer g
 
 swordKills, monstersKill, boltHurts, castsWait, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, shopWorks, optionsFit, gearHelps, damageTypesMatter, weaponsSwitch, packGrows, swingsCommit, restWorks, nightRestWorks :: Bool
@@ -337,7 +342,7 @@ sightShows = seen g == [] && seen (sight g) == [LMimic, LGhoul] && seen (sight (
   where
     seen h = [ mbLook m | m <- cryptMobs h, revealed h m ]
     g = let g0 = inCrypt world start; p = gPlayer g0
-            mob l d st = Mob l (plX p) (plZ p + d) 20 0 0 False st
+            mob l d st = Mob l (plX p) (plZ p + d) 20 0 0 False [] st
         in g0 { gMobs = M.insert Crypt [mob LMimic 5 Calm, mob LGhoul 29 (Frozen 99), mob LRat 31 Calm, mob LSkeleton 3 Dead] (gMobs g0) }
 sightHolds = near' 25 (magicka on) && near' 25 (magicka (rested on)) && near' 40 (magicka (rested off)) && not (plSight (gPlayer off))
     && not (plSight (gPlayer (sight (drained 5 start)))) && not (plSight (gPlayer (sight (drained 0 on))))
@@ -350,7 +355,7 @@ sightHolds = near' 25 (magicka on) && near' 25 (magicka (rested on)) && near' 40
     magicka = plMagicka . gPlayer
     rested g = iterate (step world 0.05 noInput) g !! 300
     -- Something hunting the player keeps the magicka from coming straight back.
-    drained x g = g { gPlayer = (gPlayer g) { plMagicka = x }, gMobs = M.fromList [(Wilds, [Mob LGhoul (plX (gPlayer g)) (plZ (gPlayer g) + 9) 20 0 0 False (Frozen 99)])] }
+    drained x g = g { gPlayer = (gPlayer g) { plMagicka = x }, gMobs = M.fromList [(Wilds, [Mob LGhoul (plX (gPlayer g)) (plZ (gPlayer g) + 9) 20 0 0 False [] (Frozen 99)])] }
 
 frostHolds, frostInterrupts, frostBrittle, spellsSwitch :: Bool
 -- A ghoul walks up, is caught, stands still unhurt, and then comes on.
@@ -374,7 +379,7 @@ frostInterrupts = harmless (struckIn 0.3 False start) && not (harmed (chilled (s
     raises g = any ((> 1) . length . filter ((/= Dead) . mbState) . cryptMobs) (take 60 (iterate (step world 0.05 noInput) g))
     still g = let at h = [ (mbX m, mbZ m) | m <- mobsOf LWolf h ] in at (waiting 40 g !! 39) == at g
     rite = let g = facing LCaller 3; p = gPlayer g
-           in g { gMobs = M.insert Crypt [Mob LCaller (plX p) (plZ p + 2.5) 30 5.9 0 False Hunting, Mob LSkeleton (plX p + 0.8) (plZ p + 1.2) 0 0 0 False Dead] (gMobs g) }
+           in g { gMobs = M.insert Crypt [Mob LCaller (plX p) (plZ p + 2.5) 30 5.9 0 False [] Hunting, Mob LSkeleton (plX p + 0.8) (plZ p + 1.2) 0 0 0 False [] Dead] (gMobs g) }
 frostBrittle = and [ near' 1.5 (dealt w True / dealt w False) | w <- [IronMace, SteelMace, SilverMace] ]
     && and [ near' 1 (dealt w True / dealt w False) | w <- [IronSword, SilverDagger] ]
   where
@@ -391,7 +396,7 @@ spellsSwitch = map (plSpell . gPlayer) (take 5 (iterate turn start)) == [Firebol
     once = turn start
     cast = step world 0.01 noInput { inCast = True }
     spent g = round (plMagicka (gPlayer g) - plMagicka (gPlayer (cast g))) :: Int
-    poor g = g { gPlayer = (gPlayer g) { plMagicka = 10 }, gMobs = M.fromList [(Wilds, [Mob LGhoul 256 262 9 0 0 False Hunting])] }
+    poor g = g { gPlayer = (gPlayer g) { plMagicka = 10 }, gMobs = M.fromList [(Wilds, [Mob LGhoul 256 262 9 0 0 False [] Hunting])] }
 
 -- | A ghoul about to land a blow, with the player's back to it or not.
 struckIn :: Float -> Bool -> Game -> Game
@@ -467,7 +472,7 @@ strokesWork = run False [(True, False, True, 0, 0), (False, False, True, 5, 0), 
 -- | A stretch of road north of the village, at some hour, with some creatures
 -- at offsets from the player.
 onRoad :: Float -> [(Look, Float, Float, MobState)] -> Game
-onRoad hour ms = start { gClock = hour * 60, gMobs = M.fromList [(Wilds, [ Mob l (256 + x) (345 + z) 30 0 0 False st | (l, x, z, st) <- ms ])]
+onRoad hour ms = start { gClock = hour * 60, gMobs = M.fromList [(Wilds, [ Mob l (256 + x) (345 + z) 30 0 0 False [] st | (l, x, z, st) <- ms ])]
                        , gPlayer = (gPlayer start) { plX = 256, plZ = 345, plY = lvFloor (wWilds world) 256 345, plYaw = 0 } }
 
 -- | Successive states with the player standing still, or swinging, unharmed.
@@ -488,11 +493,62 @@ wolvesTakeTurns = all ((<= 1) . length . filter winding . mobsOf LWolf) night &&
   where
     night = waiting 1200 (onRoad 22 [(LWolf, -6, 3, Hunting), (LWolf, 6, 3, Hunting), (LWolf, 0, -7, Hunting)])
     winding m = case mbState m of Winding _ -> True; _ -> False
-wolvesLeave = gone (onRoad 9 pack) && gone (at (onRoad 22 []) { gMobs = M.fromList [(Wilds, [Mob LWolf 262 300 16 0 0 False Hunting])] })
+wolvesLeave = gone (onRoad 9 pack) && gone (at (onRoad 22 []) { gMobs = M.fromList [(Wilds, [Mob LWolf 262 300 16 0 0 False [] Hunting])] })
   where
     pack = [(LWolf, 3, 3, Hunting), (LWolf, -3, 3, Hunting)]
     gone g = let gs = waiting 600 g in null (mobsOf LWolf (last gs)) && all ((== 0) . gHurt) gs
     at g = g { gPlayer = (gPlayer g) { plZ = 300, plY = lvFloor (wWilds world) 256 300 } }
+-- | Creatures in the crypt at places of their own, with the player at another.
+inPlaces :: (Float, Float) -> [(Look, (Float, Float), MobState)] -> Game
+inPlaces (px, pz) ms = start { gArea = Crypt, gMobs = M.fromList [(Crypt, [ Mob l x z 30 0 0 False [] st | (l, (x, z), st) <- ms ])]
+                             , gPlayer = (gPlayer start) { plX = px, plZ = pz, plY = lvFloor (wCrypt world) px pz } }
+
+-- | Straight stretches of corridor, five cells long and without doors: the
+-- middle, and the directions along and across.
+corridors :: [((Float, Float), (Float, Float), (Float, Float))]
+corridors =
+  [ (middle (x, z), (fromIntegral dx, fromIntegral dz), (fromIntegral dz, fromIntegral dx))
+  | ((x, z), _) <- M.toList cells, (dx, dz) <- [(1, 0), (0, 1)]
+  , and [ M.member (x + k * dx, z + k * dz) cells && null [ () | d <- foldr (:) [] (lvDoors (wCrypt world)), near2 (dX d, dZ d) (middle (x + k * dx, z + k * dz)) < 1 ] | k <- [-2 .. 2] ]
+  , and [ M.notMember (x + k * dx + s * dz, z + k * dz + s * dx) cells | k <- [-1 .. 1], s <- [-1, 1] ] ]
+  where cells = plCells (plan seed)
+
+middle :: (Int, Int) -> (Float, Float)
+middle (x, z) = ((fromIntegral x + 0.5) * cellSize, (fromIntegral z + 0.5) * cellSize)
+
+near2 :: (Float, Float) -> (Float, Float) -> Float
+near2 (a, b) (c, d) = sqrt ((a - c) * (a - c) + (b - d) * (b - d))
+
+-- | How near each creature of a kind comes to the player, given some seconds.
+nearest :: Float -> Look -> Game -> [Float]
+nearest secs l g = foldr1 (zipWith min) [ [ near (mbX m, mbZ m) h | m <- mobsOf l h ] | h <- waiting (round (secs / 0.05)) g ]
+
+routesPass, routesTurn, routesSpread, routesCircle, routesStop :: Bool
+routesPass = length corridors >= 3
+    && and [ all (< 1.9) (nearest 9 l (inPlaces (go c along 4.5) [(l, go c along (-4.5), Hunting), (LSkeleton, go c across off, Frozen 999)]))
+           | (c, along, across) <- corridors, off <- [-0.6, -0.3, -0.04, 0, 0.04, 0.3, 0.6], l <- [LGhoul, LRat] ]
+    && and [ all (< 1.9) (nearest 9 LGhoul (onRoad 12 ((LGhoul, 0, 8, Hunting) : [ (LSkeleton, x, 4, Frozen 999) | x <- xs ]))) | xs <- [[0], [0.2], [-0.5, 0.5], [-1.2, 0, 1.2]] ]
+  where go (x, z) (dx, dz) k = (x + dx * k, z + dz * k)
+routesTurn = length bends >= 3 && and [ all (< 1.9) (nearest 12 LGhoul (inPlaces a [(LGhoul, b, Hunting)])) | (a, b) <- take 12 bends ]
+    -- Three sides of a square, open away from the player.
+    && all (< 1.9) (nearest 14 LGhoul (onRoad 12 ((LGhoul, 0, 7, Hunting) : [ (LSkeleton, x, z, Frozen 999) | (x, z) <- [(-1.2, 6), (0, 6), (1.2, 6), (-1.4, 7.2), (1.4, 7.2), (-1.4, 8.4), (1.4, 8.4)] ])))
+  where
+    cells = plCells (plan seed)
+    -- Pairs of places two cells away from an inside corner of rock.
+    bends = [ (middle (x + 2 * sx, z), middle (x, z + 2 * sz)) | ((x, z), _) <- M.toList cells, sx <- [-1, 1], sz <- [-1, 1]
+            , and [ M.member q cells && null [ () | d <- foldr (:) [] (lvDoors (wCrypt world)), near2 (dX d, dZ d) (middle q) < 1 ] | q <- [(x + sx, z), (x + 2 * sx, z), (x, z + sz), (x, z + 2 * sz)] ]
+            , and [ M.notMember (x + i * sx, z + j * sz) cells | i <- [1, 2], j <- [1, 2] ] ]
+routesSpread = all (< 2.4) (map (\m -> near (mbX m, mbZ m) end) (mobsOf LGhoul end)) && length (mobsOf LGhoul end) == 5
+  where end = last (waiting 300 (onRoad 12 [ (LGhoul, 0, 3 + 1.2 * k, Hunting) | k <- [0 .. 4] ]))
+-- A wolf waiting its turn goes on circling, and does not stop behind the ice.
+routesCircle = and [ longest (zipWith (\a b -> near2 (at a) (at b) < 0.05) run (drop 1 run)) < 20 | x <- [-0.3, 0, 0.3] , let run = states x ]
+  where
+    states x = [ m | g <- waiting 400 (onRoad 22 [(LWolf, 0, 5, Hunting), (LWolf, 5 + x, 0, Frozen 999), (LWolf, -5 + x, 0, Frozen 999)]), m : _ <- [mobsOf LWolf g], mbState m == Hunting ]
+    at m = (mbX m, mbZ m)
+    longest = maximum . scanl (\n still -> if still then n + 1 else 0 :: Int) 0
+routesStop = all (> 1.9) (concat [ nearest 9 LGhoul (inPlaces (go c along 4) [(LGhoul, go c along (-4), Hunting), (LSkeleton, go c across 0.6, Frozen 999), (LSkeleton, go c across (-0.6), Frozen 999)]) | (c, along, across) <- corridors ])
+    && and [ all (> 1.2) (nearest 6 LGhoul (inPlaces (dX d + ox, dZ d + oz) [(LGhoul, (dX d - ox, dZ d - oz), Hunting)])) | d <- foldr (:) [] (lvDoors (wCrypt world)), let (ox, oz) = if dSpansX d then (0, 2) else (2, 0) ]
+  where go (x, z) (dx, dz) k = (x + dx * k, z + dz * k)
 wraithWorks = and [ dealt iron * 3 < dealt silver && dealt iron > 0 | (iron, silver) <- [(IronSword, SilverSword), (IronMace, SilverMace), (IronDagger, SilverDagger)] ] && any ((< 9) . mbHealth) (concatMap cryptMobs burnt)
     && minimum (map (plMagicka . gPlayer) (waiting 400 (facing LWraith 1.5))) < 30
   where
@@ -513,7 +569,7 @@ callerWorks = raised [spare, caller Hunting, fallen] && raised [spare, fallen, c
   where
     g0 = facing LCaller 3
     p = gPlayer g0
-    mob l x z st = Mob l (plX p + x) (plZ p + z) 30 0 0 False st
+    mob l x z st = Mob l (plX p + x) (plZ p + z) 30 0 0 False [] st
     caller = mob LCaller 0 2.5
     fallen = mob LSkeleton 0.8 1.2 Dead
     spare = mob LRat 0 0.5 Dead
@@ -585,7 +641,7 @@ aimErrors = [ (d, yaw, w) | (d, yaws) <- [(1.3, around), (2, around), (4, around
     hits :: Float -> Float -> Float -> Bool
     hits d yaw wide =
       let p = (gPlayer start) { plX = 256, plZ = 256, plY = lvFloor (wWilds world) 256 256, plYaw = yaw + atan2 wide d }
-          mob = Mob LGhoul (256 + sin yaw * d) (256 + cos yaw * d) 9 0 0 False (Striking 9)
+          mob = Mob LGhoul (256 + sin yaw * d) (256 + cos yaw * d) 9 0 0 False [] (Striking 9)
           cast = step world 0.02 noInput { inCast = True } start { gPlayer = p, gMobs = M.insert Wilds [mob] (gMobs start) }
       in any ((< 9) . mbHealth) (concatMap (M.findWithDefault [] Wilds . gMobs) (take 80 (iterate (step world 0.02 noInput) cast)))
 doorStopsBolt = and [ hurtWith 1 gap && not (hurtWith 0 gap) | gap <- [0.6, 0.8, 1.1] ]
@@ -596,7 +652,7 @@ doorStopsBolt = and [ hurtWith 1 gap && not (hurtWith 0 gap) | gap <- [0.6, 0.8,
         let (ox, oz) = if dSpansX d then (0, 1) else (1, 0)
             (px, pz) = (dX d - ox * gap, dZ d - oz * gap)
             p = (gPlayer start) { plX = px, plZ = pz, plY = dY d, plYaw = atan2 ox oz }
-            mob = Mob LGhoul (dX d + ox) (dZ d + oz) 9 0 0 False (Striking 9)
+            mob = Mob LGhoul (dX d + ox) (dZ d + oz) 9 0 0 False [] (Striking 9)
             g = start { gArea = Crypt, gPlayer = p, gMobs = M.insert Crypt [mob] (gMobs start), gDoors = M.fromList [(0, DoorState open (open > 0.5))] }
         in any ((< 9) . mbHealth) (concatMap cryptMobs (take 60 (iterate (step world 0.02 noInput) (step world 0.02 noInput { inCast = True } g))))
 magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
@@ -610,8 +666,10 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
 castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
 oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip mark (show start), strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell]
-    -- Saved with creatures about, before any could be charged.
-    && all (\g -> let old = stripAll "mbCharged = False, " (show g) in old /= show g && readSave old == Just g) [start, iced]
+    -- Saved with creatures about, before any could be charged,
+    -- and before they looked for ways round things.
+    && and [ old /= show g && older /= old && readSave old == Just g && readSave older == Just g
+           | g <- [start, iced], let old = stripAll "mbPath = [], " (show g), let older = stripAll "mbCharged = False, " old ]
     && readSave (strip shot (strip shot (strip spell (strip eyes (show flying))))) == Just flying
     -- Saved with Blink readied, when it could be.
     && readSave (let (a, b) = breakOn spell (show start) in a ++ "plSpell = Blink, " ++ drop (length spell) b) == Just start
@@ -738,7 +796,7 @@ missingCues =
       , ("killing a rat", heard noInput { inSwing = Just SwingDown } 600 (facing LRat 1.5), [Swing, HitFlesh, RatSqueak, Grunt])
       , ("fighting bones", heard noInput { inSwing = Just SwingUp } 600 (facing LSkeleton 1.5), [HitBone, BoneRattle])
       , ("a ghoul", heard noInput 200 (facing LGhoul 3), [GhoulMoan])
-      , ("the lich", heard noInput 200 (place 256 256 0) { gMobs = M.fromList [(Wilds, [Mob LLich 256 267 80 0 0 False Hunting])] }, [LichWhisper, CastFire, FireBurst])
+      , ("the lich", heard noInput 200 (place 256 256 0) { gMobs = M.fromList [(Wilds, [Mob LLich 256 267 80 0 0 False [] Hunting])] }, [LichWhisper, CastFire, FireBurst])
       , ("a wolf pack", heard noInput 12000 (onRoad 21 []), [WolfHowl, WolfGrowl])
       , ("a wraith", heard noInput 200 (facing LWraith 2), [WraithSigh])
       , ("a mimic", heard noInput 60 (facing LMimic 1.4), [MimicSnarl])
@@ -771,7 +829,7 @@ placement :: Bool
 placement = pan 1 > 0.3 && pan (-1) < -0.3 && loud 1 > loud 4 && loud 4 > loud 9
   where
     -- A rat noticing the player from some offset.
-    cue dx dz = let g = start { gMobs = M.insert Wilds [Mob LRat (plX (gPlayer start) + dx) (plZ (gPlayer start) + dz) 9 0 0 False Calm] (gMobs start) }
+    cue dx dz = let g = start { gMobs = M.insert Wilds [Mob LRat (plX (gPlayer start) + dx) (plZ (gPlayer start) + dz) 9 0 0 False [] Calm] (gMobs start) }
                     g' = g { gMobs = M.map (map (\m -> m { mbState = Hunting })) (gMobs g) }
                 in case [ c | c <- cuesBetween world g g', cuSound c == RatSqueak ] of (c : _) -> c; [] -> Cue RatSqueak 0 0 1
     pan dx = cuPan (cue (dx * 3) 1)
@@ -1061,7 +1119,7 @@ standing (x, z) g = g { gArea = Wilds, gPlayer = (gPlayer g) { plX = x, plZ = z,
 
 folkGather = and [ length (people (visit t start)) == length (folkOf t) && gTown (visit t start) == tnId t | t <- drop 1 towns ]
     && null (mobsOf LElder away) && length (mobsOf LElder (visit home away)) == 1
-    && length (mobsOf LWolf (visit far start { gMobs = M.fromList [(Wilds, [Mob LWolf 0 0 9 0 0 False Hunting])], gClock = 1380 })) <= 1
+    && length (mobsOf LWolf (visit far start { gMobs = M.fromList [(Wilds, [Mob LWolf 0 0 9 0 0 False [] Hunting])], gClock = 1380 })) <= 1
   where
     far = townAt 1
     away = visit far start

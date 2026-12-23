@@ -134,6 +134,10 @@ and ghouls slow.
 | Gravecaller | Jobs of danger 4 and up | Raises fallen skeletons and ghouls until it dies |
 | Dead sorcerer | The story's crypt, and dangerous jobs | Throws fire |
 
+Whatever hunts you finds its way round corners, trees and other creatures, frozen
+ones included, so a single one in ice will not hold up the rest. Two abreast fill a
+corridor, and no monster opens doors.
+
 ## Layout
 
 | Module | Role |
@@ -146,6 +150,7 @@ and ghouls slow.
 | `Overworld`, `Dungeon` | Buildings, plants and terrain, made in tiles as needed; the crypt generator |
 | `Interior` | Rooms and their furniture, each at the same coordinates as its building outside |
 | `Atlas` | The painted travel map |
+| `Route` | How monsters find a way round things |
 | `Game` | All rules, as a pure `step` function |
 | `Sound`, `Cues` | Synthesiser and mixer; which game events make which sounds |
 | `Render`, `Hud` | 3D view; overlays and menus |
