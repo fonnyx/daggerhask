@@ -1,6 +1,6 @@
 -- | Procedural 64x64 wall, floor and terrain textures, and the sky panoramas.
 module Daggerhask.Texture
-  ( Texture (..), mkTexture, ripAt, Tex (..), textures, SkyKind (..), skyTexture, skyWidth, skyHorizon, hazeOf
+  ( Texture (..), mkTexture, halved, ripAt, Tex (..), textures, SkyKind (..), skyTexture, skyWidth, skyHorizon, hazeOf
   , Theme (..), Dressing (..), dressing, gloomOf
   ) where
 
@@ -34,13 +34,28 @@ withRip t = t { tRip = U.generate (128 * 128) texel }
     place l a | l == 6 = (6, 0)
               | a < ripAt (l + 1) 0 = (l, a - ripAt l 0)
               | otherwise = place (l + 1) a
-    -- Light adds up in linear terms, not in the palette's gamma-coded ones.
     average :: Int -> Int -> Int -> Int -> Word8
-    average u v w h = nearest (back rs, back gs, back bs)
-      where
-        (rs, gs, bs) = foldl' add (0, 0, 0) [ linear U.! fromIntegral (tPix t U.! (y * 64 + x)) | y <- [v .. v + h - 1], x <- [u .. u + w - 1] ]
-        add (!r, !g, !b) (r', g', b') = (r + r', g + g', b + b')
-        back c = round (255 * (c / fromIntegral (w * h)) ** (1 / 2.2))
+    average u v w h = blend [ tPix t U.! (y * 64 + x) | y <- [v .. v + h - 1], x <- [u .. u + w - 1] ]
+
+-- | A picture half as big each way, for drawing it far away. A texel is solid
+-- if half of what it covers was, which keeps thin things from breaking up.
+halved :: Texture -> Texture
+halved t = mkTexture (tW t `div` 2) (tH t `div` 2) $ \x y ->
+  let o = 2 * (y * tW t + x)
+      a = tPix t U.! o; b = tPix t U.! (o + 1); c = tPix t U.! (o + tW t); d = tPix t U.! (o + tW t + 1)
+  in if a == b && a == c && a == d then a  -- as most are, being empty
+     else case filter (/= 0) [a, b, c, d] of
+       cs@(_ : _ : _) -> blend cs
+       _ -> 0
+
+-- | The average of some colours. Light adds up in linear terms, not in the
+-- palette's gamma-coded ones.
+blend :: [Word8] -> Word8
+blend cs = nearest (back rs, back gs, back bs)
+  where
+    (rs, gs, bs) = foldl' add (0, 0, 0) [ linear U.! fromIntegral c | c <- cs ]
+    add (!r, !g, !b) (r', g', b') = (r + r', g + g', b + b')
+    back c = round (255 * (c / fromIntegral (length cs)) ** (1 / 2.2))
 
 -- | Where a texel coordinate falls, along either side of 'tRip', in the copy
 -- shrunk by 2^l (0 to 6).

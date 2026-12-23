@@ -1,0 +1,51 @@
+{-# LANGUAGE TemplateHaskell #-}
+-- | Sprites rendered in Blender beforehand, by the scripts in @art@.
+module Daggerhask.Sheet (Motion (..), motionFrames, warriorFrame, warriorSpan) where
+
+import qualified Data.ByteString as B
+import qualified Data.ByteString.Unsafe as B
+import qualified Data.Vector.Unboxed as U
+import Data.Word (Word8)
+
+import Daggerhask.Embed (embedFile)
+import Daggerhask.Palette
+import Daggerhask.Texture
+
+-- | What the skeleton warrior can be doing. Each has a row of the sheet, in
+-- the order that @art/skeleton.py@ gives them.
+data Motion = Stand | Walk | Raise | Swing | Stagger | Fall
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+motionFrames :: Motion -> Int
+motionFrames m = case m of Stand -> 4; Walk -> 8; Raise -> 5; Swing -> 6; Stagger -> 5; Fall -> 8
+
+-- | Metres across and up a frame, with the feet at the bottom.
+warriorSpan :: Float
+warriorSpan = 2.5
+
+-- | One frame of a motion, 256 texels square.
+warriorFrame :: Motion -> Int -> Texture
+warriorFrame m i = mkTexture 256 256 (\x y -> tPix sheet U.! ((fromEnum m * 256 + y) * tW sheet + i * 256 + x))
+  where sheet = warriorSheet
+
+warriorSheet :: Texture
+warriorSheet = readTGA $(embedFile "art/skeleton.tga")
+{-# NOINLINE warriorSheet #-}
+
+-- | An image from a run-length coded TGA with a colour map of 256, stored from
+-- the top down. Colour 0 is see-through, and each other becomes whatever is
+-- nearest in the palette, so sheets survive changes to it.
+readTGA :: B.ByteString -> Texture
+readTGA file
+  | [B.index file i | i <- [0, 1, 2, 5, 6, 7, 16, 17]] /= [0, 1, 9, 0, 1, 24, 8, 0x20] = error "readTGA: not the kind of TGA that art/sheet.py writes"
+  | otherwise = Texture w h (U.unfoldrExactN (w * h) next (18 + 3 * 256, 0, False)) U.empty
+  where
+    byte = fromIntegral . B.unsafeIndex file :: Int -> Int
+    w = byte 12 + 256 * byte 13
+    h = byte 14 + 256 * byte 15
+    colours = U.generate 256 (\i -> let o = 18 + 3 * i in if i == 0 then 0 else nearest (byte (o + 2), byte (o + 1), byte o)) :: U.Vector Word8
+    -- Where to read next, how much is left of a packet, and whether it repeats
+    -- one colour.
+    next :: (Int, Int, Bool) -> (Word8, (Int, Int, Bool))
+    next (at, 0, _) = let c = byte at in next (at + 1, c `mod` 128 + 1, c >= 128)
+    next (at, n, same) = (colours U.! byte at, (if same && n > 1 then at else at + 1, n - 1, same))

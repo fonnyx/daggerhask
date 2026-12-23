@@ -3,6 +3,7 @@ name:               daggerhask
 version:            0.1.0.0
 synopsis:           A Daggerfall-like first-person RPG with a software renderer
 build-type:         Simple
+extra-source-files: art/skeleton.tga
 
 common shared
     default-language:   Haskell2010
@@ -13,9 +14,11 @@ common shared
 library
     import:           shared
     hs-source-dirs:   src
-    exposed-modules:  Daggerhask.Palette
+    exposed-modules:  Daggerhask.Embed
+                      Daggerhask.Palette
                       Daggerhask.Noise
                       Daggerhask.Texture
+                      Daggerhask.Sheet
                       Daggerhask.Sprites
                       Daggerhask.Font
                       Daggerhask.Raster
@@ -31,7 +34,7 @@ library
                       Daggerhask.Hud
                       Daggerhask.Sound
                       Daggerhask.Cues
-    build-depends:    containers
+    build-depends:    bytestring, containers, template-haskell
 
 executable daggerhask
     import:           shared

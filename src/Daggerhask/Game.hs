@@ -7,7 +7,7 @@ module Daggerhask.Game
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow, Flow (..), noFlow, followPace, followWindow, committed
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, themeAt, airOf, mobsIn, readSave, step, castTime, castCooldown, shotLife
-  , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
+  , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, windUp, reelTime, wolfRetreat, choices, focusName, questLine
   ) where
 
 import Data.Char (toLower, toUpper)
@@ -1452,7 +1452,7 @@ damageMob :: Int -> Float -> Game -> Game
 damageMob i dmg g = foldr say (spill (setMobs (map snd results) g)) [ "You have slain " ++ victim j (mbLook m) ++ "." | (j, (True, m)) <- zip [0 :: Int ..] results ]
   where
     results = [ if j == i && mbState m /= Dead then hit m else (False, m) | (j, m) <- zip [0 ..] (mobsHere g) ]
-    hit m | mbHealth m <= dmg = (True, m { mbHealth = 0, mbState = Dead })
+    hit m | mbHealth m <= dmg = (True, m { mbHealth = 0, mbAnim = 0, mbState = Dead })
           | otherwise = (False, m { mbHealth = mbHealth m - dmg, mbState = case mbState m of Winding t -> Winding (t + 0.15); Calm -> Hunting; s -> s })
     -- A mimic's gold is real enough.
     spill h = h { gItems = M.insertWith (flip (++)) (gArea h) [ Item (LootGold (20 + 5 * csTier (cryptSpec g))) (mbX m) (mbY m) (mbZ m) | (True, m) <- results, mbLook m == LMimic ] (gItems h) }
@@ -1564,7 +1564,9 @@ moveMobs :: World -> Float -> Game -> Game
 moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
   where
     act g (i, m0)
-      | mbState m0 == Dead || d > 60 = g
+      -- The dead only finish falling. One may have been raised this turn.
+      | mbState m0 == Dead = if mbAnim m0 > 1 then g else setMobs [ if j == i then o { mbAnim = mbAnim o + dt } else o | (j, o) <- zip [0 ..] (mobsHere g) ] g
+      | d > 60 = g
       | Frozen t <- mbState m0 = put m0 { mbState = if t > dt then Frozen (t - dt) else Hunting, mbPath = [] } g
       | l == LWolf && not (wolvesBold g) = put (flee m { mbState = Calm }) g
       | hostile l = hunt

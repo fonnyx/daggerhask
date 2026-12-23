@@ -80,6 +80,8 @@ scenes world seed =
   , ("frostbolt", iterate (step world 0.05 noInput) (step world 0.01 noInput { inSpell = True, inCast = True } crypt) !! 3)
   , ("blink", let g = withMobs [(LGhoul, 0, 1.6, Winding 0.2)] crypt in step world 0.03 noInput { inBlink = True, inForward = -1 } g)
   , ("recall", let g = step world 0.01 noInput { inCast = True } crypt { gPlayer = (gPlayer crypt) { plSpell = Recall } } in step world 0.01 noInput { inCast = True } g { gCast = Nothing })
+  , ("bones-near", withMobs [(LSkeleton, 0, 1.7, Hunting)] crypt), ("bones-walking", aged [0, 0.2, 0.4, 0.6] (withMobs [(LSkeleton, -1.2, 2.4, Hunting), (LSkeleton, -0.6, 4, Hunting), (LSkeleton, 0.8, 5.6, Hunting), (LSkeleton, 1.1, 3, Hunting)] crypt)), ("bones-struck", withMobs [(LSkeleton, 0, 1.8, Striking 0.4)] crypt), ("bones-reeling", withMobs [(LSkeleton, 0, 2, Reeling 0.9)] crypt)
+  , ("bones-falling", aged [0.15, 0.45, 9] (withMobs [ (LSkeleton, s, 3, Dead) | s <- [-1.5, 0, 1.5] ] crypt))
   , ("frozen", withMobs [(LSkeleton, -0.9, 2.6, Frozen 2), (LGhoul, 0.2, 2.9, Frozen 2), (LWraith, 1.3, 2.8, Frozen 2)] crypt)
   , ("frozen-more", withMobs [(LCaller, -1.1, 2.8, Frozen 2), (LLich, 1.2, 2.8, Frozen 2), (LMimic, 0.4, 2.2, Frozen 2), (LRat, -0.4, 2.2, Frozen 2)] crypt)
   , ("frozen-wolf", lookUp (-0.35) $ pack [(-0.5, 2.8, Frozen 2, 0.2), (1.2, 3.6, Hunting, 0.6)])
@@ -150,7 +152,8 @@ scenes world seed =
     explored = foldl (\g q -> step world 0.01 noInput (standing q 0 g) { gScreen = Playing }) crypt (concat [ [a, b] | (a, b, _) <- runs ] ++ map snd (take 14 (lvSpawns (wCrypt world))))
     withMobs ms g =
       let p = gPlayer g
-      in g { gMobs = M.insert Crypt [ Mob l x (lvFloor (wCrypt world) x 1000 z) z 20 0.1 0 False [] st | (l, s, f, st) <- ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
+      in g { gMobs = M.insert Crypt [ Mob l x (lvFloor (wCrypt world) x 1000 z) z 20 (if st == Dead then 9 else 0.1) 0 False [] st | (l, s, f, st) <- ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
+    aged as g = g { gMobs = M.adjust (zipWith (\a m -> m { mbAnim = a }) as) Crypt (gMobs g) }
     charged g = g { gMobs = M.map (map (\m -> m { mbCharged = True })) (gMobs g) }
     pack ms = let g = (at Wilds 256 345 0 playing) { gClock = 22 * 60 }
               in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (groundOf (wWilds world) (256 + x) (345 + z)) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }

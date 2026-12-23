@@ -213,12 +213,13 @@ renderView assets world fr time g = do
     drawMob m
       -- A waiting mimic looks like any other gold, but for the odd blink.
       | l == LMimic && mbState m == Calm = billboard (SLure lure) (mbX m) ground (mbZ m) 0.7 0.7 (if lure == 2 then 1.4 else 0.9)
-      | Frozen _ <- mbState m = billboard (SIce l frame) (mbX m) (ground + hover) (mbZ m) w h 1.2
+      | Frozen _ <- mbState m = billboard (SIce look) (mbX m) (ground + hover) (mbZ m) w h 1.2
       | otherwise = billboard look (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.3; _ -> 0.85)
       where
         l = mbLook m
         look | l == LIronbound, Reeling _ <- mbState m = SAgape frame
              | l == LIronbound, mbCharged m, mbState m /= Dead = SCharged frame
+             | l == LSkeleton = warrior
              | otherwise = SMob l frame
         lure | revealed g m = 2
              | fracOf (time / 4 + mbX m) < 0.09 = 1
@@ -226,11 +227,26 @@ renderView assets world fr time g = do
         ground = if mbState m == Dead || l == LMimic && mbState m == Calm then afloat (mobAt m) else mbY m
         hover = if l == LWraith && mbState m /= Dead then 0.12 + 0.08 * sin (mbAnim m * 2) else 0
         rat = l `elem` [LRat, LMimic]
-        (w, h) | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)
+        (w, h) | l == LSkeleton = (warriorSpan, warriorSpan)
+               | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)
                | rat = (1.1, 1.1)
                | l == LWolf = (2, 1)
                | l == LIronbound = (1.1, 2.2)
                | otherwise = (1, 2)
+        -- Its frames follow the clock of whatever it is doing, so that the blade
+        -- arrives with the blow. Far away, a smaller picture will do.
+        warrior = SWarrior motion (max 0 (min (motionFrames motion - 1) i)) size
+          where
+            (motion, i) = case mbState m of
+              Calm -> (Stand, ffloor (time * 3 + mbX m) `mod` motionFrames Stand)
+              Winding t -> (Raise, ffloor ((1 - t / windUp l) * fromIntegral (motionFrames Raise)))
+              Striking t -> (Swing, ffloor ((0.5 - t) * 12))
+              Reeling t -> (Stagger, length (takeWhile (< reelTime - t) [0.08, 0.35, 0.5, 0.9]))
+              Dead -> (Fall, ffloor (mbAnim m * 10))
+              _ -> (Walk, ffloor (mbAnim m * 10) `mod` motionFrames Walk)
+            -- The first that is not much finer than the screen.
+            size = length (takeWhile (> 1.4) (take (warriorSizes - 1) (iterate (/ 2) (away * 256 / warriorSpan / focalY))))
+            away = (mbX m - cX cam) * cSinY cam + (mbZ m - cZ cam) * cCosY cam
         walking = [FWalkA, FIdle, FWalkB, FIdle] !! (ffloor (mbAnim m * 5) `mod` 4)
         frame = case mbState m of
           Dead -> FCorpse

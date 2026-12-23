@@ -3,8 +3,8 @@
 The beginnings of a Daggerfall-like first-person RPG in Haskell. A software
 renderer draws textured, fogged polygons and billboard sprites into a 320x200,
 256-colour framebuffer, shown at 4:3. SDL2 only opens the window, reads input
-and plays the mixed audio. All textures, sprites, sounds and maps are generated in code; no Daggerfall
-assets are used.
+and plays the mixed audio. Textures, sprites, sounds and maps are generated in code, all but the
+skeleton warrior, which is [rendered in Blender](#the-skeleton-warrior); no Daggerfall assets are used.
 
 ## Run
 
@@ -207,6 +207,20 @@ ones included, so a single one in ice will not hold up the rest. It will follow 
 stairs, too, until you are 26 m away. Two abreast fill a corridor, and no monster
 opens doors or pulls levers, though it will go round by another way if there is one.
 
+## The skeleton warrior
+
+`art/skeleton.py` models, rigs and animates the skeleton in Blender, and `art/sheet.py`
+renders it to `art/skeleton.tga` in the game's palette, with a row for each motion. To
+change it, edit the script and run this, with `blender` as the path to Blender 5:
+
+```bash
+blender --background --python-exit-code 1 --python art/skeleton.py -- --sheet art/skeleton.tga
+```
+
+That takes a minute or two. Add `--blend FILE` to save the scene as well, to look round it in Blender:
+each frame of the timeline is one sprite, and markers show where the motions start. If
+you change how many frames a motion has, change `motionFrames` in `Sheet` to match.
+
 ## Layout
 
 | Module | Role |
@@ -214,6 +228,7 @@ opens doors or pulls levers, though it will go round by another way if there is 
 | `Palette` | Colour ramps, light and fog lookup tables |
 | `Raster` | Triangle rasteriser, depth buffer, 2D drawing |
 | `Texture`, `Sprites`, `Font` | Procedural art |
+| `Sheet`, `Embed` | Sprites rendered beforehand, built into the program |
 | `World` | Level types and geometry chunks |
 | `Province` | Where settlements, roads and crypts are, and the shape of the ground |
 | `Overworld`, `Dungeon` | Buildings, plants and terrain, made in tiles as needed; the crypt generator |

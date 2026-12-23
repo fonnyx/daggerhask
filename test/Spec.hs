@@ -3,7 +3,7 @@
 module Main (main) where
 
 import Control.Monad (unless)
-import Data.List (isInfixOf, minimumBy)
+import Data.List (isInfixOf, minimumBy, sort)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Ord (comparing)
@@ -23,9 +23,9 @@ import Daggerhask.Noise (hash)
 import Daggerhask.Overworld (arrival, folkOf)
 import Daggerhask.Province hiding (centre)
 import Daggerhask.Sound
-import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
+import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, motionFrames, sprite, warriorSizes, weaponMake)
 import Daggerhask.Palette (paletteRGB)
-import Daggerhask.Texture (Texture (..), Theme (..), Dressing (..), dressing, gloomOf, ripAt, textures)
+import Daggerhask.Texture (Texture (..), Theme (..), Dressing (..), dressing, gloomOf, halved, mkTexture, ripAt, textures)
 import Daggerhask.World
 import Trial (trial)
 
@@ -151,6 +151,8 @@ tests =
     , ("shop: gear can be bought once, and only with enough gold", shopWorks)
     , ("shop: every option fits its panel and has a number key", optionsFit)
     , ("gear: better weapons hit harder and better armour blocks more", gearHelps)
+    , ("skeleton: every frame is there, whole and on the ground, at every size", bonesWhole)
+    , ("skeleton: falls apart when slain, and then lies still", bonesFall)
     , ("weapons: skeletons fear maces, ghouls swords and wolves daggers", damageTypesMatter)
     , ("inventory: number keys switch weapons, in the menu and in play", weaponsSwitch)
     , ("inventory: bought weapons are kept, in order, and none is offered twice", packGrows)
@@ -775,6 +777,26 @@ callerWorks = raised [spare, caller Hunting, fallen] && raised [spare, fallen, c
     fallen = mob LSkeleton 0.8 1.2 Dead
     spare = mob LRat 0 0.5 Dead
     raised ms = any (any (\m -> mbLook m == LSkeleton && mbState m /= Dead) . cryptMobs) (waiting 300 g0 { gMobs = M.insert Crypt ms (gMobs g0) })
+
+bonesWhole, bonesFall :: Bool
+bonesWhole = and [ tW t == 256 `div` 2 ^ k && tH t == tW t && whole t && solid t > 1000 `div` 4 ^ k | f <- frames, k <- [0 .. warriorSizes - 1], let t = sprite (f k) ]
+    -- No two are the same picture.
+    && S.size (S.fromList [ U.toList (tPix (sprite (f 0))) | f <- frames ]) == length frames
+    -- A line one texel wide lasts, but a lone texel does not.
+    && all (/= 0) (U.toList (tPix (halved (mkTexture 8 8 (\x _ -> if even x then 40 else 0))))) && U.all (== 0) (tPix (halved (mkTexture 8 8 (\x y -> if even x && even y then 40 else 0))))
+  where
+    frames = [ SWarrior m i | m <- [minBound .. maxBound], i <- [0 .. motionFrames m - 1] ]
+    solid t = U.length (U.filter (/= 0) (tPix t))
+    -- Cut off at no side but the ground, which it reaches.
+    whole t = let w = tW t; at x y = tPix t U.! (y * w + x)
+              in and [ at 0 a == 0 && at (w - 1) a == 0 && at a 0 == 0 | a <- [0 .. w - 1] ] && or [ at x y /= 0 | x <- [0 .. w - 1], y <- [w - w `div` 32 .. w - 1] ]
+bonesFall = mbState (first slain) == Dead && ages == sort ages && last ages > 0.8 && last ages < 1.2 && length (filter (== last ages) ages) > 10
+  where
+    g0 = facing LSkeleton 1.5
+    slain = foldr const g0 [ h | h <- waiting' g0 { gMobs = M.map (map (\m -> m { mbHealth = 0.1, mbAnim = 50 })) (gMobs g0) }, mbState (first h) == Dead ]
+    waiting' = take 600 . iterate (step world 0.05 noInput { inSwing = Just SwingDown })
+    first h = case cryptMobs h of (m : _) -> m; [] -> error "bonesFall: nobody there"
+    ages = map (mbAnim . first) (take 60 (iterate (step world 0.05 noInput) slain))
 
 -- | An ironbound in some state in front of the player, too tough to die.
 ironAt :: Float -> MobState -> Game
