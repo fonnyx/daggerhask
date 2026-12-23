@@ -18,7 +18,7 @@ import Daggerhask.Dungeon
 import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomAt, roomBehind)
-import Daggerhask.Noise (ffloor, hash)
+import Daggerhask.Noise (hash)
 import Daggerhask.Overworld (arrival, folkOf)
 import Daggerhask.Province hiding (centre)
 import Daggerhask.Sound
@@ -26,6 +26,7 @@ import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..),
 import Daggerhask.Palette (paletteRGB)
 import Daggerhask.Texture (Texture (..), ripAt, textures)
 import Daggerhask.World
+import Trial (trial)
 
 main :: IO ()
 main = do
@@ -99,6 +100,14 @@ tests =
     , ("saves: games saved by older versions still load", oldSaveLoads)
     , ("saves: creatures and loot saved without heights are put on the ground", flatSavesLoad)
     , ("heights: nothing is picked up, hit, met or used from another storey", storeysKeepApart)
+    , ("storeys: a walker can get from anywhere to anywhere, by the stairs", storeysWalked)
+    , ("storeys: random play never enters rock or falls through a floor", and [ fuzzFrom upstairs n (standAt q start) | (n, q) <- zip [1 ..] (storeyPlaces ++ storeyPlaces) ])
+    , ("storeys: whoever walks off a gallery lands below, and walks on", ledgesDrop)
+    , ("storeys: monsters take the stairs up and down, and never jump", storeysHunted)
+    , ("storeys: nobody notices or harms those above or below them", storeysHide)
+    , ("storeys: a gallery and the hall below it are in sight and range of each other", galleriesSee)
+    , ("storeys: bolts stop at floors and doors, however long a frame lasts", floorsStopBolts)
+    , ("storeys: torchlight does not come through floors", floorsStopLight)
     , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) (start : iced : questDone : map snd (take 2 jobRun)))
     , ("services: resting takes gold, heals and advances to morning", restWorks)
     , ("services: resting until night wakes you at the next nightfall", nightRestWorks)
@@ -178,12 +187,15 @@ misplaced w = concat
   , let points = ("start", origin) : [ (show l, q) | (l, q) <- lvSpawns lv ] ++ [ (show l, q) | (l, q) <- lvLoot lv ] ]
 
 fuzz :: Int -> Bool
-fuzz n = go (1500 :: Int) (if even n then start else inCrypt world start)
+fuzz n = fuzzFrom world n (if even n then start else inCrypt world start)
+
+fuzzFrom :: World -> Int -> Game -> Bool
+fuzzFrom w n = go (1500 :: Int)
   where
     go 0 _ = True
-    go k g = fine g && go (k - 1) (immortal (step world 0.04 (inputs k) g))
-    fine g = let p = gPlayer g; lv = level world (gArea g)
-             in not (lvSolid lv (plX p) (plY p) (plZ p)) && plY p >= lvFloor lv (plX p) (plY p) (plZ p) - 0.7
+    go k g = fine g && go (k - 1) (immortal (step w 0.04 (inputs k) g))
+    fine g = let p = gPlayer g; lv = level w (gArea g)
+             in not (lvSolid lv (plX p) (plY p + 1) (plZ p)) && plY p >= lvFloor lv (plX p) (plY p) (plZ p) - 0.7
     inputs k = let r i = hash n (k `div` 12) i in noInput
       { inForward = if r 1 < 0.8 then 1 else -1, inStrafe = r 2 * 2 - 1, inTurn = (r 3 - 0.5) * 0.2, inRun = r 4 < 0.5
       , inJump = r 5 < 0.2, inUse = hash n k 6 < 0.1, inCast = hash n k 7 < 0.05, inSpell = hash n k 9 < 0.02, inBlink = hash n k 10 < 0.05, inSwing = if r 8 < 0.3 then Just SwingLeft else Nothing, inGuard = r 9 < 0.3 }
@@ -550,9 +562,9 @@ inPlaces (px, pz) ms = start { gArea = Crypt, gMobs = M.fromList [(Crypt, [ mobO
 corridors :: [((Float, Float), (Float, Float), (Float, Float))]
 corridors =
   [ (middle (x, z), (fromIntegral dx, fromIntegral dz), (fromIntegral dz, fromIntegral dx))
-  | ((x, z), _) <- M.toList cells, (dx, dz) <- [(1, 0), (0, 1)]
-  , and [ M.member (x + k * dx, z + k * dz) cells && null [ () | d <- foldr (:) [] (lvDoors (wCrypt world)), near2 (dX d, dZ d) (middle (x + k * dx, z + k * dz)) < 1 ] | k <- [-2 .. 2] ]
-  , and [ M.notMember (x + k * dx + s * dz, z + k * dz + s * dx) cells | k <- [-1 .. 1], s <- [-1, 1] ] ]
+  | ((x, z, _), _) <- M.toList cells, (dx, dz) <- [(1, 0), (0, 1)]
+  , and [ M.member (x + k * dx, z + k * dz, 0) cells && null [ () | d <- foldr (:) [] (lvDoors (wCrypt world)), near2 (dX d, dZ d) (middle (x + k * dx, z + k * dz)) < 1 ] | k <- [-2 .. 2] ]
+  , and [ M.notMember (x + k * dx + s * dz, z + k * dz + s * dx, 0) cells | k <- [-1 .. 1], s <- [-1, 1] ] ]
   where cells = plCells (plan seed)
 
 middle :: (Int, Int) -> (Float, Float)
@@ -577,9 +589,9 @@ routesTurn = length bends >= 3 && and [ all (< 1.9) (nearest 12 LGhoul (inPlaces
   where
     cells = plCells (plan seed)
     -- Pairs of places two cells away from an inside corner of rock.
-    bends = [ (middle (x + 2 * sx, z), middle (x, z + 2 * sz)) | ((x, z), _) <- M.toList cells, sx <- [-1, 1], sz <- [-1, 1]
-            , and [ M.member q cells && null [ () | d <- foldr (:) [] (lvDoors (wCrypt world)), near2 (dX d, dZ d) (middle q) < 1 ] | q <- [(x + sx, z), (x + 2 * sx, z), (x, z + sz), (x, z + 2 * sz)] ]
-            , and [ M.notMember (x + i * sx, z + j * sz) cells | i <- [1, 2], j <- [1, 2] ] ]
+    bends = [ (middle (x + 2 * sx, z), middle (x, z + 2 * sz)) | ((x, z, _), _) <- M.toList cells, sx <- [-1, 1], sz <- [-1, 1]
+            , and [ M.member (fst q, snd q, 0) cells && null [ () | d <- foldr (:) [] (lvDoors (wCrypt world)), near2 (dX d, dZ d) (middle q) < 1 ] | q <- [(x + sx, z), (x + 2 * sx, z), (x, z + sz), (x, z + 2 * sz)] ]
+            , and [ M.notMember (x + i * sx, z + j * sz, 0) cells | i <- [1, 2], j <- [1, 2] ] ]
 routesSpread = all (< 2.4) (map (\m -> near (mbX m, mbZ m) end) (mobsOf LGhoul end)) && length (mobsOf LGhoul end) == 5
   where end = last (waiting 300 (onRoad 12 [ (LGhoul, 0, 3 + 1.2 * k, Hunting) | k <- [0 .. 4] ]))
 -- A wolf waiting its turn goes on circling, and does not stop behind the ice.
@@ -742,15 +754,17 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip ma
     stripAll _ [] = []
 
 -- | Out of doors, in the story's crypt and in jobs' crypts.
-flatSavesLoad = and [ old /= show g && readSave old == Just g | g <- [start, iced, questDone] ++ map snd (take 3 jobRun), let old = flatten (show g) ]
+flatSavesLoad = and [ old /= show g && fmap (flatten . show) (readSave old) == Just old && maybe False (alike g) (readSave old) | g <- [start, iced, questDone] ++ map snd (take 3 jobRun), let old = flatten (show g) ]
   where
+    -- Whoever has a foot on a step stands on it, but old saves do not say so.
+    alike g h = and (zipWith (\a b -> abs (mbY a - mbY b) <= 0.5) (concat (M.elems (gMobs g))) (concat (M.elems (gMobs h)))) && gItems g == gItems h
     flatten t = case t of
       _ | take 6 t `elem` ["mbY = ", "itY = "] -> flatten (drop 2 (dropWhile (/= ',') t))
       c : t' -> c : flatten t'
       [] -> []
 
 storeysKeepApart = and [ found 0 && not (found h) && hit 0 && not (hit h) && burnt 0 && not (burnt h) && met 0 && not (met h) | h <- [-4.5, 4.5] ]
-    && and [ shut 0 && shut 2 && shut (-0.5) && not (shut 4.5) && not (shut (-4.5)) | d <- take 3 (foldr (:) [] (lvDoors (wCrypt world))), let shut h = blockedAt world (inCrypt world start) (dX d) (dY d + h) (dZ d) ]
+    && and [ shut 0 && shut 2 && shut (-0.5) | d <- take 3 (foldr (:) [] (lvDoors (wCrypt world))), let shut h = blockedAt world (inCrypt world start) (dX d) (dY d + h) (dZ d) ]
     && usable 0 && not (usable 4.5)
     && between (0, 0, 0) (3, 2, 4) == 5 && between (0, 0, 0) (0, 4.5, 0) == 4.5
   where
@@ -767,6 +781,70 @@ storeysKeepApart = and [ found 0 && not (found h) && hit 0 && not (hit h) && bur
       d : _ -> let (ox, oz) = if dSpansX d then (0, 1.2) else (1.2, 0)
                in focusName world g0 { gMobs = M.empty, gPlayer = p { plX = dX d - ox, plY = dY d + h, plZ = dZ d - oz, plYaw = atan2 ox oz } } == Just "Door"
       [] -> False
+
+-- | The world with the crypt from "Trial" in it.
+upstairs :: World
+upstairs = world { wCrypt = buildPlan (wSpec world) trial }
+
+-- | A cell of each part of that crypt.
+storeyPlaces :: [Node]
+storeyPlaces = [(3, 3, 0), (10, 2, 0), (7, 8, 0), (7, 11, 0), (12, 2, 1), (7, 8, 1), (7, 11, 1)]
+
+placeIn :: Node -> Place
+placeIn n@(x, z, _) = let (a, b) = middle (x, z) in (a, maybe 0 cFloor (M.lookup n (plCells trial)), b)
+
+-- | The player in that crypt, alone and with every door open.
+standAt :: Node -> Game -> Game
+standAt n g = g { gArea = Crypt, gMobs = M.empty, gPlayer = (gPlayer g) { plX = x, plY = y, plZ = z }, gDoors = M.fromList [ (i, DoorState 1 True) | (i, _) <- zip [0 ..] (foldr (:) [] (lvDoors (wCrypt upstairs))) ] }
+  where (x, y, z) = placeIn n
+
+-- | The same, with a creature somewhere.
+withOne :: Node -> Look -> Node -> MobState -> Game
+withOne q l n st = (standAt q start) { gMobs = M.fromList [(Crypt, [Mob l x y z 500 0 0 False [] st])] } where (x, y, z) = placeIn n
+
+afterwards :: Int -> Game -> [Game]
+afterwards n = take n . iterate (immortal . step upstairs 0.05 noInput)
+
+storeysWalked, ledgesDrop, storeysHunted, storeysHide, galleriesSee, floorsStopBolts, floorsStopLight :: Bool
+storeysWalked = connected trial && null [ () | q <- [(8, 4, 0), (9, 4, 0), (10, 4, 0)], (_, 5, _) <- nextTo (plCells trial) q ]
+    && and [ distance (placeIn b) (follow upstairs trial b ((< 0.4) . distance (placeIn b)) shut) < 0.4
+           | a <- storeyPlaces, b <- storeyPlaces, a /= b, let shut = (standAt a start) { gDoors = M.empty } ]
+ledgesDrop = and [ plY (landed z) < 0.01 && plX (landed z) < 11 * cellSize - 2 | z <- [1, 2, 3] ]
+  where landed z = gPlayer (iterate (act upstairs noInput { inForward = 1 }) (let g = standAt (12, z, 1) start in g { gPlayer = (gPlayer g) { plYaw = -pi / 2 } }) !! 50)
+storeysHunted = and [ minimum [ distance (mobAt m) g | g <- run, m <- cryptMobs g ] < 1.9 && and (zipWith gently run (drop 1 run))
+                    | (q, n) <- [((10, 2, 0), (12, 2, 1)), ((12, 2, 1), (10, 2, 0)), ((3, 3, 0), (4, 8, 1)), ((4, 8, 1), (3, 3, 0)), ((7, 8, 0), (7, 8, 1)), ((7, 8, 1), (7, 8, 0))]
+                    , l <- [LGhoul, LRat], let run = afterwards 700 (withOne q l n Hunting) ]
+  where gently a b = and [ abs (mbY m - mbY m') <= climb | (m, m') <- zip (cryptMobs a) (cryptMobs b) ]
+storeysHide = and
+  [ all ((== [Calm]) . map mbState . cryptMobs) run && not (any (inDanger upstairs) run) && all ((== 0) . gHurt) (run ++ afterwards 30 (withOne q l n Hunting))
+  | (q, n) <- [((7, 8, 0), (7, 8, 1)), ((7, 8, 1), (7, 8, 0)), ((7, 11, 0), (7, 11, 1)), ((7, 11, 1), (7, 11, 0))], l <- [LGhoul, LWraith, LMimic], let run = afterwards 200 (withOne q l n Calm) ]
+galleriesSee = and [ seen q n && any ((/= [Calm]) . map mbState . cryptMobs) (afterwards 10 (withOne q LGhoul n Calm)) && wounded (aimed 0.05 q n) | (q, n) <- [((8, 2, 0), (12, 2, 1)), ((12, 2, 1), (8, 2, 0))] ]
+    && not (seen (7, 8, 0) (7, 8, 1)) && not (seen (7, 11, 1) (7, 11, 0)) && not (seen (10, 2, 0) (7, 8, 1))
+  where seen q n = sightline upstairs (standAt q start) (headAt (placeIn q)) (headAt (placeIn n))
+floorsStopBolts = and [ not (wounded (aimed dt q n)) | dt <- [0.016, 0.05], (q, n) <- [((7, 8, 0), (7, 8, 1)), ((7, 8, 1), (7, 8, 0)), ((7, 11, 1), (7, 11, 0)), ((6, 8, 1), (7, 8, 0))] ]
+    && and [ not (wounded [ g | g <- take 40 (iterate (step world 0.05 noInput) (inPlaces (dX d - 2 * ox, dZ d - 2 * oz) [(LGhoul, (dX d + ox, dZ d + oz), Frozen 99)])
+                                                                   { gShots = [Shot (dX d - s * ox) (dY d + 1.2) (dZ d - s * oz) (13 * ox) 0 (13 * oz) shotLife Firebolt True] }) ])
+           | d <- foldr (:) [] (lvDoors (wCrypt world)), let (ox, oz) = if dSpansX d then (0, 1) else (1, 0), s <- [0.5, 0.6 .. 1.1] ]
+
+-- The room at the north end of the upper storey is lit the same with or without
+-- the lower one, although some torches burn right below it.
+floorsStopLight = not (null lit) && and [ not (null (glow s trial)) && glow s trial == glow s upper | s <- lit ]
+  where
+    lit = [ s | s <- [1 .. 20], or [ True | Prop (STorch _) _ y z _ _ <- lvPropsNear (built s trial) 0 0 99, y < 3, z > 10 * cellSize ] ]
+    upper = trial { plCells = M.filterWithKey (\(_, _, k) _ -> k == 1) (plCells trial) }
+    built s = buildPlan (wSpec world) { csSeed = s }
+    glow s pl = S.fromList [ (x, y, z, l) | c <- lvChunksNear (built s pl) 0 0 99, let d = chData c, i <- [0, 6 .. U.length d - 6]
+                           , let x = d U.! i; y = d U.! (i + 1); z = d U.! (i + 2); l = d U.! (i + 5), y == 3 * flightRise, z > 10.5 * cellSize ]
+
+-- | A bolt on its way from someone's head in the trial crypt to a creature.
+aimed :: Float -> Node -> Node -> [Game]
+aimed dt q n = take (ceiling (2 / dt)) (iterate (step upstairs dt noInput) (withOne q LGhoul n (Frozen 99)) { gShots = [Shot x y z (13 * dx / d) (13 * dy / d) (13 * dz / d) shotLife Firebolt True] })
+  where (x, y, z) = headAt (placeIn q); (x', y', z') = placeIn n
+        (dx, dy, dz) = (x' - x, y' + 1 - y, z' - z); d = sqrt (dx * dx + dy * dy + dz * dz)
+
+wounded :: [Game] -> Bool
+wounded gs = case gs of g : _ -> any (/= healths g) (map healths gs); [] -> False
+  where healths = map mbHealth . cryptMobs
 
 shopWorks = owned (buy SteelSword 70) == (SteelSword, 0) && owned (buy SteelSword 69) == (IronSword, 69)
     && length (choices WeaponRack (buy SilverSword 500)) == length (choices WeaponRack start) - 2
@@ -1015,6 +1093,10 @@ choose label g = case gScreen g of
 act :: World -> Input -> Game -> Game
 act w i = immortal . step w 0.04 i
 
+-- | As 'near', but counting other storeys as further off.
+distance :: Place -> Game -> Float
+distance q g = between q (playerAt (gPlayer g))
+
 near :: (Float, Float) -> Game -> Float
 near (x, z) g = let p = gPlayer g in sqrt ((plX p - x) ^ (2 :: Int) + (plZ p - z) ^ (2 :: Int))
 
@@ -1030,39 +1112,43 @@ portalAt s lv = case [ (ptX q, ptZ q) | q <- lvPortals lv, ptService q == s ] of
 -- | From just inside a crypt: reach the deepest room, do what is needed
 -- there, walk back and leave.
 delve :: World -> Game -> Game
-delve w g0 = leave (follow (cellOf (inCrypt w g0)) ((< 2) . near exitGate) (follow (plBoss pl) finished g0))
+delve w g0 = leave (follow w pl (nodeOf (inCrypt w g0)) ((< 2) . near exitGate) (follow w pl (plBoss pl) finished g0))
   where
     pl = plan (csSeed (wSpec w))
     exitGate = portalAt LeaveCrypt (wCrypt w)
     leave g = act w noInput { inUse = True, inTurn = bearing exitGate g } g
-    finished g = maybe (gQuest g == Recovered) ((== Fulfilled) . jbState) (gJob g)
-    cellOf g = let p = gPlayer g in (ffloor (plX p / cellSize), ffloor (plZ p / cellSize))
-    centre (x, z) = ((fromIntegral x + 0.5) * cellSize, (fromIntegral z + 0.5) * cellSize)
+    nodeOf g = nodeAt (plCells pl) (playerAt (gPlayer g))
 
-    -- Descend the walking-distance field to a cell, opening doors on the way
-    -- and cutting down anything that gets close.
-    follow goal done = go (12000 :: Int)
+-- | Has the player done what the crypt was entered for?
+finished :: Game -> Bool
+finished g = maybe (gQuest g == Recovered) ((== Fulfilled) . jbState) (gJob g)
+
+-- | Descend the walking-distance field to a cell of a crypt, opening doors on
+-- the way and cutting down anything that gets close.
+follow :: World -> Plan -> Node -> (Game -> Bool) -> Game -> Game
+follow w pl goal done = go (12000 :: Int)
+  where
+    cells = plCells pl
+    field = reachable cells goal
+    centre (x, z, _) = middle (x, z)
+    go n g | n == 0 || done g = g { gScreen = Playing }
+           | otherwise = go (n - 1) (act w (decide g) g)
+    decide g
+      | (m : _) <- foes g = noInput { inTurn = bearing (mbX m, mbZ m) g, inSwing = Just SwingUp }
+      -- A quarry may keep its distance, so go after it.
+      | Just (Slay _) <- fmap jbGoal (gJob g), not (finished g), m : _ <- cryptMobs g, near (mbX m, mbZ m) g < 9
+      , sightline w g (headAt (playerAt (gPlayer g))) (headAt (mobAt m)) = toward (mbX m, mbZ m) g
+      | c == goal, Just (Rescue _) <- fmap jbGoal (gJob g), near (centre goal) g < 1 = noInput { inTurn = bearing (centre goal) g, inUse = True }
+      | c == goal = let (x, z) = centre goal in toward (if goal == plBoss pl && (near (x, z) g < 0.3 || finished g) then (x + 0.9, z + 0.9) else (x, z)) g
+      | shut = noInput { inTurn = bearing (centre next) g, inUse = not opening }
+      | otherwise = toward (centre next) g
       where
-        field = reachable (plCells pl) goal
-        go n g | n == 0 || done g = g { gScreen = Playing }
-               | otherwise = go (n - 1) (act w (decide g) g)
-        decide g
-          | (m : _) <- foes g = noInput { inTurn = bearing (mbX m, mbZ m) g, inSwing = Just SwingUp }
-          -- A quarry may keep its distance, so go after it.
-          | Just (Slay _) <- fmap jbGoal (gJob g), not (finished g), m : _ <- cryptMobs g, near (mbX m, mbZ m) g < 9
-          , sightline w g (headAt (playerAt (gPlayer g))) (headAt (mobAt m)) = toward (mbX m, mbZ m) g
-          | c == goal, Just (Rescue _) <- fmap jbGoal (gJob g), near (centre goal) g < 1 = noInput { inTurn = bearing (centre goal) g, inUse = True }
-          | c == goal = let (x, z) = centre goal in toward (if goal == plBoss pl && (near (x, z) g < 0.3 || finished g) then (x + 0.9, z + 0.9) else (x, z)) g
-          | shut = noInput { inTurn = bearing (centre next) g, inUse = not opening }
-          | otherwise = toward (centre next) g
-          where
-            c@(cx, cz) = cellOf g
-            next = minimumBy (comparing (\q -> M.findWithDefault maxBound q field)) [(cx + 1, cz), (cx - 1, cz), (cx, cz + 1), (cx, cz - 1)]
-            doorsNear = [ i | (i, d) <- zip [0 ..] (foldr (:) [] (lvDoors (wCrypt w))), cellAt d `elem` [c, next], near (dX d, dZ d) g < 2.2, doorOpenness g i < 0.7 ]
-            cellAt d = (ffloor (dX d / cellSize), ffloor (dZ d / cellSize))
-            shut = not (null doorsNear)
-            opening = or [ True | i <- doorsNear, Just (DoorState _ True) <- [M.lookup i (gDoors g)] ]
-    foes g = [ m | m <- cryptMobs g, mbState m `notElem` [Dead, Calm], hunted (mbLook m), near (mbX m, mbZ m) g < 2.3 ]
+        c = nodeAt cells (playerAt (gPlayer g))
+        next = case nextTo cells c of [] -> goal; ns -> minimumBy (comparing (\q -> M.findWithDefault maxBound q field)) ns
+        doorsNear = [ i | (i, d) <- zip [0 ..] (foldr (:) [] (lvDoors (wCrypt w))), nodeAt cells (dX d, dY d, dZ d) `elem` [c, next], near (dX d, dZ d) g < 2.2, doorOpenness g i < 0.7 ]
+        shut = not (null doorsNear)
+        opening = or [ True | i <- doorsNear, Just (DoorState _ True) <- [M.lookup i (gDoors g)] ]
+    foes g = [ m | m <- cryptMobs g, mbState m `notElem` [Dead, Calm], hunted (mbLook m), distance (mobAt m) g < 2.3 ]
     hunted l = l `elem` monsters
 
 -- | Stand in each open doorway that adjoins another door, and open that one.

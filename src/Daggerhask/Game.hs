@@ -295,10 +295,27 @@ blockedAt world g x y z = lvSolid lv x y z || (gArea g == Crypt && V.any id (V.i
 underBody :: Float -> Float -> Float -> [(Float, Float)]
 underBody r x z = [ (x + i, z + j) | i <- [-r, 0, r], j <- [-r, 0, r] ]
 
--- | Slide a body of some radius along walls and around obstacles; may climb
--- at most 'climb'.
-slide :: World -> Game -> Float -> Float -> (Float, Float) -> (Float, Float) -> (Float, Float)
-slide world g r y (x, z) (dx, dz)
+-- | The ground under a body of some radius that comes to a place, if it fits
+-- there: how low it is, where the body would stand and how high it is. There
+-- must be nothing solid in the way or hanging too low, no step higher than
+-- 'climb', and no drop deeper than some limit, on the way or once there.
+underfoot :: World -> Game -> Float -> Float -> Place -> Maybe (Float, Float, Float)
+underfoot world g r deepest (x, y, z) = case mapM under (underBody r x z) of
+  Just fs | least >= stand - deepest -> Just (least, stand, most)
+    where least = minimum fs; most = maximum fs
+          stand = if gArea g == Wilds then lvFloor lv x y z else most  -- see 'footing'
+  _ -> Nothing
+  where
+    lv = level world (gArea g)
+    under (a, b)
+      | f > y + climb || f < y - deepest || blockedAt world g a h b || lvCeil lv a h b < h + headroom = Nothing
+      | otherwise = Just f
+      where f = lvFloor lv a y b; h = max f y
+
+-- | Slide a body of some radius along walls and around obstacles. It may climb
+-- at most 'climb', and go over ledges no deeper than some limit.
+slide :: World -> Game -> Float -> Float -> Float -> (Float, Float) -> (Float, Float) -> (Float, Float)
+slide world g r deepest y (x, z) (dx, dz)
   | not (touching (x', z')) = (x', z')
   | free px pz && not (touching (px, pz)) = (px, pz)
   | touching (x, z) = (x', z')  -- already inside one, so let it walk out
@@ -307,7 +324,7 @@ slide world g r y (x, z) (dx, dz)
     lv = level world (gArea g)
     x' = if free (x + dx) z then x + dx else x
     z' = if free x' (z + dz) then z + dz else z
-    free a b = and [ not (blockedAt world g p y q) && lvFloor lv p y q <= y + climb && not (lvDeep lv p q && not (lvDeep lv x z)) | (p, q) <- underBody r a b ]
+    free a b = underfoot world g r deepest (a, y, b) /= Nothing && (lvDeep lv x z || not (or [ lvDeep lv p q | (p, q) <- underBody r a b ]))
     touching (a, b) = or [ apart o a b < obRadius o + r - 0.001 | o <- lvObstacles lv a b ]
     apart o a b = sqrt ((a - obX o) ^ (2 :: Int) + (b - obZ o) ^ (2 :: Int))
     -- Pushing straight out of a round obstacle carries the body around it.
@@ -318,13 +335,15 @@ slide world g r y (x, z) (dx, dz)
       | otherwise = (obX o + (a - obX o) * reach / d, obZ o + (b - obZ o) * reach / d)
       where d = apart o a b; reach = obRadius o + r
 
--- | The highest step a body can take, in metres.
-climb :: Float
-climb = 0.65
+-- | As far as a body may fall off a ledge: creatures go only where they could
+-- climb back, but the player anywhere.
+warily, freely :: Float
+warily = climb
+freely = 1 / 0
 
 -- | Would a bolt stop at this point, leaving creatures aside?
 stopsBolt :: World -> Game -> Float -> Float -> Float -> Bool
-stopsBolt world g x y z = blockedAt world g x y z || y < lvFloor lv x y z || y > lvCeil lv x y z || or
+stopsBolt world g x y z = blockedAt world g x y z || y < lvFloor lv x (y - climb) z || y > lvCeil lv x (y - climb) z || or
   [ y < obTop o && (x - obX o) ^ (2 :: Int) + (z - obZ o) ^ (2 :: Int) < obRadius o * obRadius o | o <- lvObstacles lv x z ]
   where lv = level world (gArea g)
 
@@ -333,7 +352,7 @@ stopsBolt world g x y z = blockedAt world g x y z || y < lvFloor lv x y z || y >
 sightline :: World -> Game -> Place -> Place -> Bool
 sightline world g (x0, y0, z0) (x1, y1, z1) = not (any blocked [1 .. n - 1])
   where
-    n = max 1 (ceiling (sqrt ((x1 - x0) ^ (2 :: Int) + (z1 - z0) ^ (2 :: Int)) / 0.3)) :: Int
+    n = max 1 (ceiling (sqrt ((x1 - x0) ^ (2 :: Int) + (y1 - y0) ^ (2 :: Int) + (z1 - z0) ^ (2 :: Int)) / 0.3)) :: Int
     blocked i = let t = fromIntegral i / fromIntegral n in blockedAt world g (x0 + (x1 - x0) * t) (y0 + (y1 - y0) * t) (z0 + (z1 - z0) * t)
 
 maxHealthOf, damageOf, speedOf, armourOf :: Look -> Float
@@ -493,10 +512,6 @@ mobAt m = (mbX m, mbY m, mbZ m)
 headAt :: Place -> Place
 headAt (x, y, z) = (x, y + 1.4, z)
 
--- | Too far apart in height to be on the same storey.
-storeysApart :: Float -> Float -> Bool
-storeysApart y y' = abs (y - y') > 2.5
-
 -- | How far apart two places are. Differences in height count only between
 -- storeys, so that steps and slopes shorten nobody's reach.
 between :: Place -> Place -> Float
@@ -571,12 +586,12 @@ inDanger world g = any (not . shMine) (gShots g) || any threat (mobsHere g)
         d = distTo p (mobAt m)
         seen = sightline world g (headAt (mobAt m)) (headAt (playerAt p))
 
--- | The height the player would stand at, coming to a point at some height.
--- Furniture bears anyone with so much as a foot on it. They would sink in
--- beside it otherwise, and be held fast.
+-- | The height anyone would stand at, coming to a point at some height.
+-- Furniture and ledges bear anyone with so much as a foot on them. They would
+-- sink in beside them otherwise, and be held fast.
 footing :: World -> Game -> Float -> Float -> Float -> Float
 footing world g y x z
-  | gArea g == Indoors = maximum (lvFloor lv x y z : [ h | i <- [-0.35, 0, 0.35], j <- [-0.35, 0, 0.35], let h = lvFloor lv (x + i) y (z + j), h <= y + 0.65 ])
+  | gArea g /= Wilds = maximum (lvFloor lv x y z : [ h | (a, b) <- underBody 0.35 x z, not (lvSolid lv a (y + 1) b), let h = lvFloor lv a y b, h <= y + climb ])
   | otherwise = lvFloor lv x y z
   where lv = level world (gArea g)
 
@@ -592,7 +607,7 @@ movePlayer world dt inp g = (if running then practise plAthletics (\v q -> q { p
     speed = (if running then 5.5 + plAthletics p * 0.03 else 3.2) / max 1 len
     dx = (sin yaw * f + cos yaw * s) * speed * dt
     dz = (cos yaw * f - sin yaw * s) * speed * dt
-    (x, z) = slide world g 0.35 (plY p) (plX p, plZ p) (dx, dz)
+    (x, z) = slide world g 0.35 freely (plY p) (plX p, plZ p) (dx, dz)
     ground = footing world g (plY p) x z
     gap = plY p - ground
     jumping = inJump inp && gap < 0.1 && plFatigue p > 5
@@ -1002,6 +1017,10 @@ menace g = if gArea g == Crypt then 1 + 0.07 * fromIntegral (csTier (cryptSpec g
 shotLife :: Float
 shotLife = 3
 
+-- | Metres a second. Fire thrown by monsters is slower.
+boltSpeed :: Float
+boltSpeed = 13
+
 -- | How long the casting hand stays on screen.
 castTime :: Float
 castTime = 0.5
@@ -1065,7 +1084,7 @@ blinkTo world inp g = iterate stride (plX p, plY p, plZ p) !! strides
     along = ((sy * f + cy * s) * k, (cy * f - sy * s) * k)
     -- Follow the ground, but leave ledges level and fall afterwards.
     stride (x, y, z) =
-      let (x', z') = slide world g 0.35 y (x, z) along
+      let (x', z') = slide world g 0.35 freely y (x, z) along
           ground = footing world g y x' z'
       in (x', if y - ground < 0.7 then ground else y, z')
 
@@ -1132,7 +1151,7 @@ magic world inp g0 = drink (cast g)
       Recall -> setMark h
       _ -> h { gShots = bolt : gShots h }
     bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
-      where k = 13 / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
+      where k = boltSpeed / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
     (sy, cy, sp, cp) = (sin (plYaw p), cos (plYaw p), sin (plPitch p), cos (plPitch p))
     -- A point ahead of the eye, offset right and up as fractions of the depth.
     ahead d r u = ( plX p + d * (sy * cp + r * cy - u * sy * sp), plY p + eyeHeight + d * (sp + u * cp)
@@ -1326,11 +1345,11 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
         sees = d < 15 && sightline world g (headAt (mobAt m)) (headAt (playerAt p))
         levelWith = abs (mbY m - plY p) < 1.6
         walk yaw speed q =
-          let to = slide world g mobRadius (mbY q) (mbX q, mbZ q) (sin yaw * speed * dt, cos yaw * speed * dt)
+          let to = slide world g mobRadius warily (mbY q) (mbX q, mbZ q) (sin yaw * speed * dt, cos yaw * speed * dt)
               crowded (x, z) = or [ mbState o /= Dead && (mbX o - x) ^ (2 :: Int) + (mbZ o - z) ^ (2 :: Int) < 0.5 && not (storeysApart (mbY o) (mbY q))
                                   | (j, o) <- zip [0 ..] (mobsHere g), j /= i ]
               (x', z') = if crowded to && not (crowded (mbX q, mbZ q)) then (mbX q, mbZ q) else to
-          in q { mbX = x', mbY = lvFloor lv x' (mbY q) z', mbZ = z', mbYaw = yaw }
+          in q { mbX = x', mbY = footing world g (mbY q) x' z', mbZ = z', mbYaw = yaw }
         -- Straight away from the player.
         flee = veer (toPlayer + pi)
         -- One way, or aside if something is there.
@@ -1346,16 +1365,15 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
           [] -> walk toPlayer (speedOf l) m { mbPath = [] }
           where
             way | fracOf (mbAnim m / routeEvery + 0.38 * fromIntegral i) < dt / routeEvery || null left && not (null (mbPath m)) =
-                    route climb spotAt (\(x, z) -> sightline world g (headAt (x, floorAt x z, z)) (headAt (playerAt p))) (mbY m) (mbX m, mbZ m) (plX p, plZ p)
+                    route spotsAt (\q -> sightline world g (headAt q) (headAt (playerAt p))) (mobAt m) (playerAt p)
                 | otherwise = left
             left = dropWhile ((< 0.05) . distFrom) (mbPath m)
         distFrom (x, z) = sqrt ((mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int))
-        floorAt x = lvFloor lv x (mbY m)
-        spotAt x z
-          | or [ blockedAt world g a (floorAt a b) b || lvDeep lv a b | (a, b) <- body ] = Nothing
-          | otherwise = Just (Spot (floorAt x z) (maximum [ floorAt a b | (a, b) <- body ])
-              [ c | c@(a, b, near) <- [ (obX o, obZ o, obRadius o + mobRadius) | o <- lvObstacles lv x z ] ++ [ (mbX o, mbZ o, 0.72) | o <- others, not (storeysApart (mbY o) (floorAt x z)) ], abs (a - x) < near + 1, abs (b - z) < near + 1 ])
-          where body = underBody mobRadius x z
+        spotsAt x z
+          | or [ lvDeep lv a b | (a, b) <- underBody mobRadius x z ] = []
+          | otherwise =
+              [ Spot stand least most [ c | c@(a, b, near) <- [ (obX o, obZ o, obRadius o + mobRadius) | o <- lvObstacles lv x z ] ++ [ (mbX o, mbZ o, 0.72) | o <- others, not (storeysApart (mbY o) stand) ], abs (a - x) < near + 1, abs (b - z) < near + 1 ]
+              | y <- lvFloors lv x z, Just (least, stand, most) <- [underfoot world g mobRadius warily (x, y, z)] ]
         -- A little more room than 'walk' insists on. Those on the move will be
         -- elsewhere by the time this one gets there, unless they are close.
         others = [ o | (j, o) <- zip [0 ..] (mobsHere g), j /= i, mbState o /= Dead, mbState o /= Hunting || distFrom (mbX o, mbZ o) < 3 ]
@@ -1449,8 +1467,13 @@ wolfRetreat = 1
 fracOf :: Float -> Float
 fracOf x = x - fromIntegral (ffloor x)
 
+-- | In steps short enough that nothing thin is skipped over.
 moveShots :: World -> Float -> Game -> Game
-moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
+moveShots world dt g = iterate (flight world (dt / fromIntegral n)) g !! n
+  where n = max 1 (ceiling (dt * boltSpeed / 0.2)) :: Int
+
+flight :: World -> Float -> Game -> Game
+flight world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
   where
     go g s
       | shLife s <= 0 || stopsBolt world g x y z = g

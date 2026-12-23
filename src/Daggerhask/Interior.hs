@@ -63,6 +63,7 @@ buildIndoors = Level
   , lvChunksNear = \x z _ -> here [] rmChunks x z
   , lvFloor = \x _ z -> here 0 (\r -> rmFloor r x z) x z
   , lvCeil = \x _ z -> here 3 (\r -> rmCeil r x z) x z
+  , lvFloors = \x z -> here [] (\r -> [rmFloor r x z]) x z
   , lvSolid = \x _ z -> here True (\r -> rmSolid r x z) x z
   , lvDeep = \_ _ -> False
   , lvPropsNear = \x z _ -> here [] rmProps x z

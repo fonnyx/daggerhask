@@ -1,6 +1,6 @@
 -- | Static level data shared by the overworld and the dungeon.
 module Daggerhask.World
-  ( Area (..), Place, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), Loot (..)
+  ( Area (..), Place, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), Loot (..)
   , Vtx (..), Tri (..), Chunk (..), quad, mkChunk, mkChunks
   ) where
 
@@ -18,6 +18,16 @@ data Area = Wilds | Crypt | Indoors deriving (Eq, Ord, Show, Read, Enum, Bounded
 
 -- | A point: x, height and z. Where somebody is means where their feet are.
 type Place = (Float, Float, Float)
+
+-- | Too far apart in height to be on the same storey.
+storeysApart :: Float -> Float -> Bool
+storeysApart y y' = abs (y - y') > 2.5
+
+-- | The highest step a body can take, and the least room it needs above its
+-- feet, in metres.
+climb, headroom :: Float
+climb = 0.65
+headroom = 1.5
 
 -- | What happens when a portal is used. Crypts are numbered by site.
 data Service = Tavern | Store | Temple | House | LeaveHouse | EnterCrypt !Int | LeaveCrypt
@@ -40,14 +50,15 @@ data Door = Door { dX, dY, dZ, dHalf, dHeight :: !Float, dSpansX :: !Bool }
 
 data Loot = LootGold !Int | LootPotion | LootRelic deriving (Eq, Show, Read)
 
--- | Heights given to a level are those of someone's feet, or of a point in the
--- air, and say which storey is meant. Places with only one ignore them.
+-- | A level is asked about a point by x, its height and z. Only a crypt has
+-- storeys, so the others ignore the height.
 data Level = Level
   { lvArea :: !Area
   , lvChunksNear :: Float -> Float -> Float -> [Chunk]  -- ^ those within a distance of a point, and perhaps others
-  , lvFloor :: Float -> Float -> Float -> Float  -- ^ ground height, at x, a height and z
-  , lvCeil :: Float -> Float -> Float -> Float
-  , lvSolid :: Float -> Float -> Float -> Bool   -- ^ inside a wall or building
+  , lvFloor, lvCeil :: Float -> Float -> Float -> Float
+    -- ^ around someone whose feet come there at that height: the highest floor they could step up to, and what is above it
+  , lvFloors :: Float -> Float -> [Float]        -- ^ of every storey at x and z, lowest first
+  , lvSolid :: Float -> Float -> Float -> Bool   -- ^ inside a wall, a building or the rock around a crypt
   , lvDeep :: Float -> Float -> Bool    -- ^ in water too deep to wade
   , lvPropsNear :: Float -> Float -> Float -> [Prop]  -- ^ as 'lvChunksNear'
   , lvObstacles :: Float -> Float -> [Obstacle]  -- ^ those within a metre of a point, and perhaps others
@@ -63,7 +74,7 @@ data Level = Level
 
 -- | The ground at x and z, where a level has only one storey.
 groundOf :: Level -> Float -> Float -> Float
-groundOf lv x = lvFloor lv x 0
+groundOf lv x z = case lvFloors lv x z of y : _ -> y; [] -> 0
 
 -- | World position, texel coordinates, baked light.
 data Vtx = Vtx !Float !Float !Float !Float !Float !Float

@@ -105,6 +105,7 @@ buildWilds = Level
   , lvChunksNear = \x z r -> [ c | (i, j) <- tilesNear (r + 16) x z, c <- chunkTile i j ]
   , lvFloor = \x _ z -> groundAt x z
   , lvCeil = \_ _ _ -> 1e6
+  , lvFloors = \x z -> [groundAt x z]
   , lvSolid = \x _ z -> solid x z
   , lvDeep = \x z -> groundAt x z < waterLevel - 0.8
   , lvPropsNear = \x z r -> [ p | (i, j) <- tilesNear r x z, p <- propTile i j ]
