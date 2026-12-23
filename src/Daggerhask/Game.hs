@@ -4,7 +4,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, level
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, DoorState (..)
   , Input (..), noInput, newGame, readSave, step, castTime, shotLife
-  , doorOpenness, eyeHeight, charLevel, isNight, inDanger, blockedAt, choices, focusName, questLine
+  , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, choices, focusName, questLine
   ) where
 
 import Data.Char (toLower)

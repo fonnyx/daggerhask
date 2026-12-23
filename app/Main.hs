@@ -25,12 +25,15 @@ import System.Exit (die)
 import System.FilePath ((</>))
 import Text.Read (readMaybe)
 
+import Daggerhask.Cues
 import Daggerhask.Game
 import Daggerhask.Hud
 import Daggerhask.Palette
 import Daggerhask.Raster
 import Daggerhask.Render
+import Daggerhask.Sound (Cue, isBed, wave)
 import Daggerhask.Sprites (SwingDir (..))
+import Audio
 import qualified Scenes
 
 defaultSeed :: Int
@@ -44,12 +47,16 @@ main = do
     ["--seed", s] | Just n <- readMaybe s -> play n
     "--screenshots" : dir : names -> screenshots dir names
     ["--bench"] -> bench
-    _ -> die "usage: daggerhask [--seed N | --screenshots DIR [SCENE...] | --bench]"
+    ["--sounds", dir] -> do
+      createDirectoryIfMissing True dir
+      forM_ [minBound .. maxBound] $ \s -> B.writeFile (dir </> (show s ++ ".wav")) (wav (wave s))
+    _ -> die "usage: daggerhask [--seed N | --screenshots DIR [SCENE...] | --bench | --sounds DIR]"
 
 warmUp :: Assets -> IO ()
 warmUp assets = do
   n <- getNumCapabilities
-  let jobs = preload assets
+  let jobs = preload assets ++ [ mapM_ (\s -> wave s `seq` pure ()) ss | ss <- [filter (not . isBed) [minBound .. maxBound]] ]
+          ++ [ wave s `seq` pure () | s <- [minBound .. maxBound], isBed s ]
       share k = [ j | (i, j) <- zip [0 ..] jobs, i `mod` n == k ]
   dones <- forM [0 .. n - 1] $ \k -> do
     done <- newEmptyMVar
@@ -132,7 +139,7 @@ loadGame = do
 
 -- Interactive play --------------------------------------------------------------
 
-data Session = Session { ssWorld :: World, ssGame :: Game, ssDrag :: (Float, Float), ssSwung :: Bool }
+data Session = Session { ssWorld :: World, ssGame :: Game, ssDrag :: (Float, Float), ssSwung :: Bool, ssVolume :: Int }
 
 play :: Int -> IO ()
 play seed = do
@@ -145,8 +152,9 @@ play seed = do
   let assets = loadAssets
       world0 = buildWorld seed
   warmUp assets
+  audio <- openAudio
   fr <- newFrame
-  session <- newIORef (Session world0 (newGame world0 seed) (0, 0) False)
+  session <- newIORef (Session world0 (newGame world0 seed) (0, 0) False 7)
   -- SDL.time counts from boot, so it must stay a Double: after days of uptime
   -- a Float can no longer resolve the length of a frame.
   start <- SDL.time :: IO Double
@@ -155,8 +163,9 @@ play seed = do
         now <- SDL.time
         let dt = realToFrac (min 0.05 (now - prev)) :: Float
             pressed = mapMaybe keyDown events
-        quit <- update session dt events pressed
+        (quit, cues) <- update session dt events pressed
         s <- readIORef session
+        forM_ audio $ \a -> feed a ((fromIntegral (ssVolume s) / 10) ^ (2 :: Int) * 1.6) (bedLevel (ssGame s)) cues
         let g = ssGame s
         _ <- SDL.setMouseLocationMode (if gScreen g == Playing then SDL.RelativeLocation else SDL.AbsoluteLocation)
         renderView assets (ssWorld s) fr (realToFrac (now - start)) g
@@ -172,6 +181,7 @@ play seed = do
         SDL.present renderer
         unless (quit || SDL.QuitEvent `elem` events) (loop now)
   loop start
+  mapM_ closeAudio audio
   SDL.destroyWindow window
   SDL.quit
   where
@@ -185,8 +195,8 @@ keyDown (SDL.KeyboardEvent e)
   | SDL.keyboardEventKeyMotion e == SDL.Pressed, not (SDL.keyboardEventRepeat e) = Just (SDL.keysymScancode (SDL.keyboardEventKeysym e))
 keyDown _ = Nothing
 
--- | Advance the session one frame; True means quit.
-update :: IORef Session -> Float -> [SDL.EventPayload] -> [SDL.Scancode] -> IO Bool
+-- | Advance the session one frame. Returns whether to quit, and new sounds.
+update :: IORef Session -> Float -> [SDL.EventPayload] -> [SDL.Scancode] -> IO (Bool, [Cue])
 update ref dt events pressed = do
   s <- readIORef ref
   held <- SDL.getKeyboardState
@@ -216,13 +226,17 @@ update ref dt events pressed = do
         , inSheet = hit SDL.ScancodeTab, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape
         , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ] }
       note msg h = h { gLog = take 4 ((3, msg) : gLog h) }
-      settle h = writeIORef ref s { ssGame = h, ssDrag = if stroke == Nothing then (dx, dy) else (0, 0), ssSwung = dragging && (ssSwung s || stroke /= Nothing) && gSwing h /= Nothing }
-      restart sd game = let w = if sd == gSeed g then ssWorld s else buildWorld sd in writeIORef ref (Session w (game w) (0, 0) False)
-  if hit SDL.ScancodeF9
-    then loadGame >>= maybe (settle (note "There is no saved game to load." g)) (\h -> restart (gSeed h) (const (note "Game loaded." h)))
+      settle h = writeIORef ref s { ssVolume = volume, ssGame = h, ssDrag = if stroke == Nothing then (dx, dy) else (0, 0), ssSwung = dragging && (ssSwung s || stroke /= Nothing) && gSwing h /= Nothing }
+      restart sd game = let w = if sd == gSeed g then ssWorld s else buildWorld sd in writeIORef ref (Session w (game w) (0, 0) False (ssVolume s))
+      volume = max 0 (min 10 (ssVolume s + (if hit SDL.ScancodeEquals then 1 else 0) - (if hit SDL.ScancodeMinus then 1 else 0)))
+      stepped = step (ssWorld s) dt input g
+      heard = cuesBetween (ssWorld s) g stepped
+      quiet = ([] <$)
+  cues <- if hit SDL.ScancodeF9
+    then quiet $ loadGame >>= maybe (settle (note "There is no saved game to load." g)) (\h -> restart (gSeed h) (const (note "Game loaded." h)))
     else if hit SDL.ScancodeF5 && gScreen g == Playing
-      then saveGame g >>= \ok -> settle (note (if ok then "Game saved." else "The game could not be saved.") g)
+      then quiet $ saveGame g >>= \ok -> settle (note (if ok then "Game saved." else "The game could not be saved.") g)
       else if gScreen g == Slain && hit SDL.ScancodeReturn
-        then restart (gSeed g) (\w -> newGame w (gSeed g))
-        else settle (step (ssWorld s) dt input g)
-  pure (hit SDL.ScancodeEscape && gScreen g `elem` [Title, Playing, Slain])
+        then quiet $ restart (gSeed g) (\w -> newGame w (gSeed g))
+        else heard <$ settle (if volume /= ssVolume s then note ("Volume " ++ show volume) stepped else stepped)
+  pure (hit SDL.ScancodeEscape && gScreen g `elem` [Title, Playing, Slain], cues)

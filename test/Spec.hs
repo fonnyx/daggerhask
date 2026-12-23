@@ -6,12 +6,15 @@ import Control.Monad (unless)
 import Data.List (minimumBy)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
+import qualified Data.Vector.Unboxed as U
 import System.Exit (exitFailure)
 
+import Daggerhask.Cues
 import Daggerhask.Dungeon
 import Daggerhask.Font (textWidth)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
+import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
 import Daggerhask.World
 
@@ -35,6 +38,10 @@ main = do
     , ("shop: gear can be bought once, and only with enough gold", shopWorks)
     , ("shop: every option fits its panel and has a number key", optionsFit)
     , ("gear: better swords hit harder and better armour blocks more", gearHelps)
+    , ("sound: every effect is audible, unclipped and free of clicks", null badWaves)
+    , ("sound: game events make the right noises", null missingCues)
+    , ("sound: sources pan, fade with distance and stay finite", placement)
+    , ("sound: the mixer fades beds in and drops finished voices", mixerWorks)
     , ("quest: a bot can finish it (crypt seeds " ++ show questSeeds ++ ")", all (\s -> gQuest (playQuest s) == Rewarded) questSeeds)
     ]
   unless (and results) exitFailure
@@ -163,6 +170,61 @@ restWorks = plGold p == 12 && plHealth p == plMaxHealth p && gClock g == 1440 + 
 
 cryptMobs :: Game -> [Mob]
 cryptMobs = M.findWithDefault [] Crypt . gMobs
+
+badWaves :: [(Sound, Float, Float, Float)]
+badWaves = [ (s, peak, rms, edge) | s <- [minBound .. maxBound], let w = wave s
+           , let peak = U.maximum (U.map abs w), let rms = sqrt (U.sum (U.map (^ (2 :: Int)) w) / fromIntegral (U.length w))
+           , let edge = if isBed s then abs (U.last w - U.head w) else max (abs (U.head w)) (abs (U.last w))
+           , not (peak > 0.3 && peak <= 1 && rms > 0.02 && edge < (if isBed s then 0.1 else 0.01)) ]
+
+-- | Everything heard while playing out some steps.
+heard :: Input -> Int -> Game -> [Cue]
+heard inp n g = concat [ cuesBetween world a (step world 0.05 inp a) | a <- take n (iterate (immortal . step world 0.05 inp) g) ]
+
+missingCues :: [(String, Sound)]
+missingCues =
+  [ (name, s) | (name, cues, expected) <- cases, s <- expected, s `notElem` map cuSound cues ]
+  ++ [ ("standing still", s) | s <- map cuSound (heard noInput 40 start) ]
+  where
+    cases =
+      [ ("walking outside", heard noInput { inForward = 1 } 40 start, [StepDirt])
+      , ("walking inside", heard noInput { inForward = 1 } 20 empty, [StepStone])
+      , ("killing a rat", heard noInput { inSwing = Just SwingDown } 600 (facing LRat 1.5), [Swing, HitFlesh, RatSqueak, Grunt])
+      , ("fighting bones", heard noInput { inSwing = Just SwingUp } 600 (facing LSkeleton 1.5), [HitBone, BoneRattle])
+      , ("a ghoul", heard noInput 200 (facing LGhoul 3), [GhoulMoan])
+      , ("the lich", heard noInput 200 (place 256 256 0) { gMobs = M.fromList [(Wilds, [Mob LLich 256 267 80 0 0 Hunting])] }, [LichWhisper, CastFire, FireBurst])
+      , ("a firebolt", heard noInput { inCast = True } 1 empty ++ heard noInput 40 (step world 0.05 noInput { inCast = True } empty), [CastFire, FireBurst])
+      , ("drinking", heard noInput { inDrink = True } 1 start, [Drink])
+      , ("talking", heard noInput { inUse = True } 1 (place 259 250.4 0), [Page])
+      , ("shopping", heard noInput { inChoice = Just 1 } 1 start { gScreen = Talk "" "" (Just Store) }, [Coins, Glass])
+      , ("entering the crypt", heard noInput { inUse = True } 1 (place 256 375 0), [Gate])
+      , ("a door", heard noInput 60 empty { gDoors = M.fromList [ (i, DoorState 1 False) | i <- [0 .. 20] ] }, [DoorThud])
+      , ("dying", cuesBetween world start start { gScreen = Slain }, [Groan])
+      , ("victory", cuesBetween world start start { gScreen = Victory }, [Fanfare]) ]
+    empty = (facing LRat 0) { gMobs = M.empty }
+    place x z yaw = start { gPlayer = (gPlayer start) { plX = x, plZ = z, plY = lvFloor (wWilds world) x z, plYaw = yaw } }
+
+placement :: Bool
+placement = pan 1 > 0.3 && pan (-1) < -0.3 && loud 1 > loud 4 && loud 4 > loud 9
+  where
+    -- A rat noticing the player from some offset.
+    cue dx dz = let g = start { gMobs = M.insert Wilds [Mob LRat (plX (gPlayer start) + dx) (plZ (gPlayer start) + dz) 9 0 0 Calm] (gMobs start) }
+                    g' = g { gMobs = M.map (map (\m -> m { mbState = Hunting })) (gMobs g) }
+                in case [ c | c <- cuesBetween world g g', cuSound c == RatSqueak ] of (c : _) -> c; [] -> Cue RatSqueak 0 0 1
+    pan dx = cuPan (cue (dx * 3) 1)
+    loud d = cuGain (cue 0 d)
+
+mixerWorks :: Bool
+mixerWorks = U.all (== 0) silent && power late > power early * 2 && voicesPlaying playing == 24 && voicesPlaying ended == 0
+  where
+    day s = if s == BedDay then 0.6 else 0
+    (silent, _) = mixBlock 1 (const 0) 1000 newMixer
+    blocks = take 60 (iterate (mixBlock 1 day 1000 . snd) (mixBlock 1 day 1000 newMixer))
+    early = fst (head' blocks); late = fst (last blocks)
+    head' xs = case xs of (x : _) -> x; [] -> (U.empty, newMixer)
+    power v = sum [ abs (fromIntegral x) | x <- U.toList v ] :: Float
+    playing = addCues (replicate 40 (Cue Coins 1 0 1)) newMixer
+    ended = snd (mixBlock 1 (const 0) 40000 playing)
 
 -- The bot -------------------------------------------------------------------
 

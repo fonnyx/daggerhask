@@ -1,0 +1,98 @@
+-- | Works out what should be heard by comparing the game before and after a
+-- step, so that the rules themselves know nothing about sound.
+module Daggerhask.Cues (cuesBetween, bedLevel) where
+
+import qualified Data.Map.Strict as M
+import qualified Data.Vector as V
+
+import Daggerhask.Game
+import Daggerhask.Noise (ffloor, hash)
+import Daggerhask.Sound
+import Daggerhask.Sprites (Look (..))
+import Daggerhask.World
+
+-- | How loud each ambient loop should be now.
+bedLevel :: Game -> Sound -> Float
+bedLevel g s = case s of
+  BedCrypt | gArea g == Crypt -> 0.8
+  BedNight | outdoors && isNight g -> 0.7
+  BedDay | outdoors && not (isNight g) -> 0.6
+  _ -> 0
+  where outdoors = gArea g == Wilds
+
+cuesBetween :: World -> Game -> Game -> [Cue]
+cuesBetween world old new
+  | gArea old /= gArea new = [Cue Gate 0.8 0 1]
+  | otherwise = concat [body, menus, purse, doors, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
+  where
+    p = gPlayer old; q = gPlayer new
+    lv = level world (gArea new)
+    mobs g = M.findWithDefault [] (gArea g) (gMobs g)
+    when' c x = [ x | c ]
+    here s g = Cue s g 0 (vary 0)
+    -- Slight pitch changes stop repeated sounds from being identical.
+    vary i = 0.93 + 0.14 * hash 601 (ffloor (gClock new * 1000)) i
+
+    -- Quieter with distance, much quieter through walls, panned by direction.
+    at x z s loud rate = [ Cue s g pan rate | g > 0.012 ]
+      where
+        dx = x - plX q; dz = z - plZ q
+        d = sqrt (dx * dx + dz * dz)
+        clear = d < 1 || sightline world new (plX q, plZ q) (x, z)
+        g = loud * (if clear then 1 else 0.4) / (1 + (d / 5) * (d / 5))
+        pan = 0.85 * min 1 (d / 1.5) * sin (atan2 dx dz - plYaw q)
+
+    footstep = if gArea new == Crypt then StepStone else StepDirt
+    ran = plFatigue q < plFatigue p
+    body = when' (ffloor (plBob p / pi) /= ffloor (plBob q / pi)) (here footstep (if ran then 0.42 else 0.28))
+      ++ when' (plVelY p < -3 && plVelY q == 0) (here footstep 0.6)
+      ++ when' (gSwing new /= Nothing && gSwing old == Nothing) (here Swing 0.5)
+      ++ when' (plHealth q < plHealth p && gScreen new /= Slain) (here Grunt 0.6)
+      ++ when' (gScreen new == Slain && gScreen old /= Slain) (Cue Groan 0.9 0 1)
+      ++ when' (gCast new == Just 0) (here' CastFire 0.55)
+      ++ when' (charLevel q > charLevel p) (Cue LevelUp 0.6 0 1)
+    here' s g = Cue s g (-0.25) (vary 1)
+    menus = when' (gScreen old == Playing && isMenu (gScreen new)) (here Page 0.5)
+      ++ when' (gScreen new == Victory && gScreen old /= Victory) (Cue Fanfare 0.7 0 1)
+      ++ when' (gQuest new == Recovered && gQuest old == Seeking) (Cue LevelUp 0.6 0 0.8)
+    isMenu s = case s of Talk {} -> True; Sheet -> True; Automap -> True; _ -> False
+    purse = when' (plGold p /= plGold q) (here Coins 0.45)
+      ++ when' (plPotions q > plPotions p) (here Glass 0.45)
+      ++ when' (plPotions q < plPotions p) (here Drink 0.6)
+      ++ when' (plWeapon p /= plWeapon q || plArmour p /= plArmour q) (here Equip 0.6)
+
+    doors = concat
+      [ at (dX d) (dZ d) s loud (vary i)
+      | (i, DoorState o' opening') <- M.toList (gDoors new), Just d <- [lvDoors lv V.!? i]
+      , let was = M.findWithDefault (DoorState 0 False) i (gDoors old), let DoorState o opening = was
+      , (s, loud) <- [ (DoorCreak, 0.7) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
+
+    mobCues i a b
+      | not (voiced (mbLook b)) = []
+      | mbState b == Dead = if mbState a == Dead then [] else sound (hitOf l) 0.8 1 ++ sound (voiceOf l) 0.8 0.72
+      | otherwise = concat
+          [ if mbHealth b < mbHealth a then sound (hitOf l) 0.8 1 else []
+          , case (mbState a, mbState b) of
+              (Calm, Hunting) -> sound (voiceOf l) 0.9 1
+              (Hunting, Winding _) -> sound (voiceOf l) 0.6 1.25
+              (Winding _, Striking _) -> sound Swing 0.4 0.85
+              (Hunting, Hunting) | beat 4 (mbAnim a) /= beat 4 (mbAnim b) -> sound (voiceOf l) 0.5 1
+              -- Unaware monsters still stir now and then, audible through doors.
+              (Calm, Calm) | beat 9 (gClock old * 5) /= beat 9 (gClock new * 5) -> sound (voiceOf l) 0.6 0.9
+              _ -> [] ]
+      where
+        l = mbLook b
+        sound s loud rate = at (mbX b) (mbZ b) s loud (rate * vary i)
+        beat every t = ffloor ((t + 2.7 * fromIntegral i) / every)
+
+    spells = concat
+      [ at (shX s) (shZ s) FireBurst 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)) ]
+      ++ concat [ at (shX s) (shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
+    sameShot a b = shMine a == shMine b && (shDX a, shDY a, shDZ a) == (shDX b, shDY b, shDZ b)
+
+voiced :: Look -> Bool
+voiced l = l `elem` [LRat, LSkeleton, LGhoul, LLich]
+
+voiceOf, hitOf :: Look -> Sound
+voiceOf l = case l of LRat -> RatSqueak; LSkeleton -> BoneRattle; LGhoul -> GhoulMoan; _ -> LichWhisper
+hitOf l = if l `elem` [LSkeleton, LLich] then HitBone else HitFlesh

@@ -83,7 +83,7 @@ titleCard fr = do
   drawCentered fr 154 gold "Press E to begin"
   where
     keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, Space", "run, jump"), ("Left button", "swing sword")
-               , ("Right drag", "directed swing"), ("E   Q   H", "use, firebolt, potion"), ("Tab   M   Esc", "character, map, quit"), ("F5   F9", "save, load") ]
+               , ("Right drag", "directed swing"), ("E   Q   H", "use, firebolt, potion"), ("Tab   M   Esc", "character, map, quit"), ("F5   F9   -   =", "save, load, volume") ]
     -- Double-size lettering drawn by stretching a scratch frame.
     big y s = do
       tmp <- newFrame
