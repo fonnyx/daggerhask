@@ -23,6 +23,7 @@ drawHud :: World -> Frame -> Game -> IO ()
 drawHud world fr g = case gScreen g of
   Title -> titleCard fr
   Playing -> do
+    forM_ (gCast g) $ \t -> blit fr 0 0 (castFrame (floor (t / castTime * fromIntegral castFrames)))
     weapon
     gauges
     compass fr (plYaw p)

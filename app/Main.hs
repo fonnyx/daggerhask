@@ -128,7 +128,7 @@ saveGame g = either (\e -> const False (e :: IOException)) (const True) <$> try 
 loadGame :: IO (Maybe Game)
 loadGame = do
   r <- try (savePath >>= readFile >>= \s -> evaluate (length s) >> pure s)
-  pure (either (\e -> const Nothing (e :: IOException)) readMaybe r)
+  pure (either (\e -> const Nothing (e :: IOException)) readSave r)
 
 -- Interactive play --------------------------------------------------------------
 

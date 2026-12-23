@@ -1,7 +1,7 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art.
 module Daggerhask.Sprites
-  ( Sprite (..), Look (..), MobFrame (..), sprite, allSprites, SwingDir (..), weaponFrame, weaponFrames
+  ( Sprite (..), Look (..), MobFrame (..), sprite, allSprites, SwingDir (..), weaponFrame, weaponFrames, castFrame, castFrames
   ) where
 
 import qualified Data.Vector as V
@@ -219,6 +219,29 @@ swingImages = V.fromList
       SwingUp    -> (((214, 230), (188, 188), (200, 236)), ((190, 150), (162, 66), (180, 130)))
       SwingLeft  -> (((290, 170), (196, 176), (70, 205)),  ((330, 50), (120, 84), (-40, 120)))
       SwingRight -> (((60, 190), (150, 178), (290, 205)),  ((-30, 90), (190, 80), (350, 110)))
+
+castFrames :: Int
+castFrames = 9
+
+-- | The left hand casting: thrust up from below, held, then lowered.
+-- Drawn at the screen's bottom left; covers its left half.
+castFrame :: Int -> Texture
+castFrame i = castImages V.! max 0 (min (castFrames - 1) i)
+
+castImages :: V.Vector Texture
+castImages = V.fromList [ render 160 200 (map (lower d) arm) | d <- [34, 8, 0, 0, 2, 8, 24, 48, 76] ]
+  where
+    -- The back of an open left hand, thumb towards the middle of the screen.
+    arm = [ Cap Brown 5 58 262 24 86 194 14, Cap Brown 7 82 194 13.5 88 188 13, Cap Skin 6 88 184 8.5 94 166 10.5, Ell Skin 7 95 160 12.5 12 ]
+      ++ [ Cap Skin 7 103 168 5 113 156 4, Cap Skin 8 113 156 4 119 145 2.8 ]
+      ++ concat [ [Cap Skin 7 bx by 3.6 mx my 3.3, Cap Skin 8 mx my 3.3 tx ty 2.4]
+                | (bx, by, mx, my, tx, ty) <- [(86, 156, 80, 143, 77, 132), (92, 152, 89, 137, 88, 123), (98, 152, 99, 136, 101, 122), (104, 155, 108, 141, 112, 129)] ]
+    lower d p = case p of
+      Cap r b x1 y1 r1 x2 y2 r2 -> Cap r b x1 (y1 + d) r1 x2 (y2 + d) r2
+      Bar r b x1 y1 r1 x2 y2 r2 -> Bar r b x1 (y1 + d) r1 x2 (y2 + d) r2
+      Ell r b cx cy rx ry -> Ell r b cx (cy + d) rx ry
+      Foliage r b cx cy rx ry -> Foliage r b cx (cy + d) rx ry
+      Glow r b cx cy rx ry -> Glow r b cx (cy + d) rx ry
 
 sword :: (Float, Float) -> (Float, Float) -> Texture
 sword (hx, hy) (tx, ty) = render 320 200 $

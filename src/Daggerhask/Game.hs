@@ -3,15 +3,16 @@
 module Daggerhask.Game
   ( World (..), buildWorld, level
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), DoorState (..)
-  , Input (..), noInput, newGame, step
+  , Input (..), noInput, newGame, readSave, step, castTime
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, blockedAt, choices, focusName, questLine
   ) where
 
-import Data.List (minimumBy, partition)
+import Data.List (isInfixOf, isPrefixOf, minimumBy, partition)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
 import qualified Data.Set as S
 import qualified Data.Vector as V
+import Text.Read (readMaybe)
 
 import Daggerhask.Dungeon (buildCrypt)
 import Daggerhask.Noise (ffloor, hash)
@@ -65,6 +66,7 @@ data Game = Game
   , gDoors :: M.Map Int DoorState
   , gShots :: [Shot]
   , gSwing :: Maybe (SwingDir, Float)  -- ^ direction and seconds elapsed
+  , gCast :: Maybe Float               -- ^ seconds since a spell was cast, while the hand shows
   , gLog :: [(Float, String)]          -- ^ seconds left on screen, message
   , gScreen :: Screen
   , gClock :: !Float                   -- ^ minutes since midnight on day one
@@ -95,11 +97,21 @@ newGame world seed = Game
   , gMobs = M.fromList [ (a, [ Mob l mx mz (maxHealthOf l) (hash 3 i 0) 0 Calm | (i, (l, mx, mz)) <- zip [0 ..] (lvSpawns (level world a)) ]) | a <- areas ]
   , gItems = M.fromList [ (a, [ Item l ix iz | (l, ix, iz) <- lvLoot (level world a) ]) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing
-  , gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gQuest = Unasked, gSeen = S.empty, gRolls = 0
+  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gQuest = Unasked, gSeen = S.empty, gRolls = 0
   }
   where
     (x, z, yaw) = lvStart (wWilds world)
     areas = [minBound .. maxBound]
+
+-- | Parse a saved game. Saves from before casting was animated lack 'gCast'.
+readSave :: String -> Maybe Game
+readSave s
+  | "gCast = " `isInfixOf` s = readMaybe s
+  | otherwise = readMaybe (addCast s)
+  where
+    addCast t | "gLog = " `isPrefixOf` t = "gCast = Nothing, " ++ t
+    addCast (c : t) = c : addCast t
+    addCast [] = []
 
 -- Queries --------------------------------------------------------------------
 
@@ -223,6 +235,7 @@ tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
   { gClock = gClock g + dt * 0.2
   , gHurt = max 0 (gHurt g - dt * 2)
+  , gCast = case gCast g of Just t | t + dt < castTime -> Just (t + dt); _ -> Nothing
   , gLog = [ (t - dt, s) | (t, s) <- gLog g, t > dt ] }
   where
     rest p = p { plMagicka = min (plMaxMagicka p) (plMagicka p + dt * magickaRate p) }
@@ -322,7 +335,7 @@ useThing world inp g
       (q : _) -> (ptX q, ptZ q - 1.6, pi)
       [] -> lvStart lv
     travel a (x, z, yaw) = onPlayer (\p -> p { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw, plPitch = 0, plVelY = 0 })
-                             g { gArea = a, gShots = [], gSwing = Nothing }
+                             g { gArea = a, gShots = [], gSwing = Nothing, gCast = Nothing }
 
 greeting :: Service -> String
 greeting s = case s of
@@ -367,6 +380,10 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
       , "\"Lights up at the crypt again last night. The elder is beside herself.\""
       , "\"The chapel will close your wounds, for a coin or two.\"" ]
 
+-- | How long the casting hand stays on screen.
+castTime :: Float
+castTime = 0.5
+
 magic :: Input -> Game -> Game
 magic inp g = drink (cast g)
   where
@@ -374,7 +391,7 @@ magic inp g = drink (cast g)
     cast h | not (inCast inp) = h
            | plMagicka p < 8 = say "You do not have enough magicka." h
            | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
-               (onPlayer (\q -> q { plMagicka = plMagicka q - 8 }) h { gShots = bolt : gShots h })
+               (onPlayer (\q -> q { plMagicka = plMagicka q - 8 }) h { gShots = bolt : gShots h, gCast = Just 0 })
     (dx, dy, dz) = (sin (plYaw p) * cos (plPitch p), sin (plPitch p), cos (plYaw p) * cos (plPitch p))
     bolt = Shot (plX p + dx * 0.5) (plY p + 1.4 + dy * 0.5) (plZ p + dz * 0.5) (dx * 13) (dy * 13) (dz * 13) 3 True
     drink h | not (inDrink inp) = h

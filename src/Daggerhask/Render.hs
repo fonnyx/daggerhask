@@ -43,6 +43,7 @@ preload a =
   [ force t | t <- V.toList (asSkies a) ]
   ++ [ V.mapM_ (`seq` pure ()) (asFogs a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
   ++ [ mapM_ force ts | ts <- splitEvery 12 (ML.elems (asSprites a)) ]
+  ++ [mapM_ (force . castFrame) [0 .. castFrames - 1]]
   ++ [ mapM_ (\i -> force (weaponFrame (Just (d, i)))) [0 .. weaponFrames - 1] | d <- [minBound .. maxBound] ]
   where
     force t = tPix t `seq` pure ()
