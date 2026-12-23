@@ -33,8 +33,9 @@ sees files that have been `git add`ed.
 | --- | --- |
 | W A S D, mouse or arrows | Move, look |
 | Shift, Space | Run, jump |
-| Left click | Swing |
-| Hold right button and drag | Swing in that direction: down hits hardest, up is most accurate |
+| Left click | Swing, when you let go |
+| Hold left button and drag | Swing in that direction: down hits hardest, up is most accurate |
+| Hold right button | Block with your weapon |
 | E | Talk, open, enter |
 | 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
 | Q, H | Firebolt, healing potion (magicka refills quickly when nothing is hunting you) |
@@ -77,6 +78,21 @@ come in iron, steel and silver, and share one skill.
 | Longsword | Slashing | Balanced | Ghouls | Skeletons, mimics |
 | Mace | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers | Ghouls |
 | Dagger | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers |
+
+## Blocking
+
+Every monster draws back before it strikes. Raise your weapon in time and it
+takes about half of the blow, at the cost of fatigue; when you are exhausted,
+your guard gives way. Raise it at the last moment, within 0.15 seconds of the
+blow, and you turn it aside: no harm, no fatigue, and the attacker reels for a
+second. A firebolt met that way flies back at whoever threw it, though a guard
+merely held does little against fire.
+
+You can only block what is in front of you, and not while swinging. A lowered
+guard needs 0.4 seconds of rest before it can be perfectly timed again, so
+tapping the button quickly does not help. Maces stop more of a blow than swords.
+Daggers stop less, but give you 0.2 seconds to time it. Rats are quick to strike
+and ghouls slow.
 
 ## Monsters
 

@@ -5,7 +5,8 @@ module Daggerhask.Game
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
-  , Input (..), noInput, newGame, readSave, step, castTime, shotLife
+  , Guard (..), guardRest, guardWindow
+  , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
 
@@ -57,7 +58,9 @@ data Player = Player
   , plBlade, plAthletics, plDestruction :: !Float  -- ^ skills, rising with use
   } deriving (Eq, Show, Read)
 
-data MobState = Calm | Hunting | Winding !Float | Striking !Float | Dead
+-- | Seconds left of drawing back for a blow, of recovering from one, or of
+-- being off balance after the player turned one aside.
+data MobState = Calm | Hunting | Winding !Float | Striking !Float | Reeling !Float | Dead
   deriving (Eq, Show, Read)
 
 data Mob = Mob
@@ -68,6 +71,14 @@ data Shot = Shot { shX, shY, shZ, shDX, shDY, shDZ, shLife :: !Float, shMine :: 
   deriving (Eq, Show, Read)
 
 data Item = Item { itLoot :: !Loot, itX, itZ :: !Float } deriving (Eq, Show, Read)
+
+-- | The player's guard. It can only catch a blow perfectly if it was raised
+-- just before, and after being well rested; see 'guardAgainst'.
+data Guard = Guard
+  { gdUp :: Maybe Float   -- ^ seconds since it was raised, if it is up
+  , gdRest :: !Float      -- ^ seconds it must still stay down to be well rested
+  , gdJolt :: !Float      -- ^ from the last blow it met: 1 if held, 2 if perfectly timed, fading
+  } deriving (Eq, Show, Read)
 
 -- | Openness (0..1) and whether it is heading open.
 data DoorState = DoorState !Float !Bool deriving (Eq, Show, Read)
@@ -97,6 +108,7 @@ data Game = Game
   , gDoors :: M.Map Int DoorState
   , gShots :: [Shot]
   , gSwing :: Maybe (SwingDir, Float)  -- ^ direction and seconds elapsed
+  , gGuard :: !Guard
   , gCast :: Maybe Float               -- ^ seconds since a spell was cast, while the hand shows
   , gLog :: [(Float, String)]          -- ^ seconds left on screen, message
   , gScreen :: Screen
@@ -115,6 +127,7 @@ data Input = Input
   , inTurn, inLook :: !Float           -- ^ radians this step
   , inRun, inJump, inUse, inCast, inDrink :: !Bool
   , inSwing :: Maybe SwingDir
+  , inGuard :: !Bool                   -- ^ held, not just pressed
   , inSheet, inInventory, inMap, inBack :: !Bool
   , inChoice :: Maybe Int              -- ^ a number key: a menu option, or a weapon to ready
   , inTravel :: !Bool
@@ -122,7 +135,41 @@ data Input = Input
   }
 
 noInput :: Input
-noInput = Input 0 0 0 0 False False False False False Nothing False False False False Nothing False Nothing
+noInput = Input 0 0 0 0 False False False False False Nothing False False False False False Nothing False Nothing
+
+-- | What the button for swinging has done since it was pressed.
+data Drag = Drag
+  { drHeld :: Maybe Float      -- ^ seconds, if it is down
+  , drX, drY :: !Float         -- ^ mouse movement towards the next stroke
+  , drStruck :: !Bool          -- ^ whether this press has made a stroke yet
+  } deriving (Eq, Show)
+
+noDrag :: Drag
+noDrag = Drag Nothing 0 0 False
+
+-- | Turn the swing button into strokes. Dragging the mouse while it is down
+-- strikes in that direction, as often as the weapon allows; letting go
+-- without having dragged strikes in the direction given.
+strokes :: Float -> SwingDir -> Bool -> (Bool, Bool, Bool) -> (Float, Float) -> Drag -> (Drag, Maybe SwingDir)
+strokes dt anyDir midSwing (pressed, released, down) (mx, my) d0
+  | drHeld d == Nothing = (noDrag, Nothing)
+  | released || not down = (noDrag, if released && not (drStruck d) then Just (maybe anyDir id dragged) else dragged)
+  | dragged /= Nothing = (d { drX = 0, drY = 0, drStruck = True }, dragged)
+  | otherwise = (d, Nothing)
+  where
+    d | midSwing = held { drX = 0, drY = 0 }
+      | otherwise = held { drX = drX held + mx, drY = drY held + my }
+    held | pressed && drHeld d0 == Nothing = noDrag { drHeld = Just 0 }
+         | otherwise = d0 { drHeld = (+ dt) <$> drHeld d0 }
+    dragged
+      | max (abs (drX d)) (abs (drY d)) < 45 = Nothing
+      | abs (drX d) > abs (drY d) = Just (if drX d < 0 then SwingLeft else SwingRight)
+      | otherwise = Just (if drY d > 0 then SwingDown else SwingUp)
+
+-- | Does the mouse still turn the view? It does through a quick click, so
+-- that clicking while turning is smooth, but not through a drag.
+steering :: Drag -> Bool
+steering d = maybe True (< 0.15) (drHeld d) && not (drStruck d)
 
 newGame :: World -> Int -> Game
 newGame world seed = Game
@@ -132,7 +179,7 @@ newGame world seed = Game
                      , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plBlade = 32, plAthletics = 25, plDestruction = 28 }
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
-  , gDoors = M.empty, gShots = [], gSwing = Nothing
+  , gDoors = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
   , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gQuest = Unasked, gSeen = S.empty
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gRolls = 0
   }
@@ -156,6 +203,7 @@ itemsIn lv = [ Item l x z | (l, x, z) <- lvLoot lv ]
 readSave :: String -> Maybe Game
 readSave s0 = readMaybe (foldl upgrade s0
   [ ("gCast = ", "Nothing, ", "gLog = ")
+  , ("gGuard = ", "Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, ", "gCast = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
@@ -866,7 +914,10 @@ impactTime :: Weapon -> Float
 impactTime w = swingTime w * 0.476
 
 fight :: World -> Float -> Input -> Game -> Game
-fight world dt inp g = case gSwing g of
+fight world dt inp g0 = let g = swinging world dt inp g0 in g { gGuard = guarding dt inp g }
+
+swinging :: World -> Float -> Input -> Game -> Game
+swinging world dt inp g = case gSwing g of
   Nothing | Just d <- inSwing inp, plFatigue (gPlayer g) >= 2 ->
               onPlayer (\q -> q { plFatigue = plFatigue q - 2 }) g { gSwing = Just (d, 0) }
           | otherwise -> g
@@ -908,6 +959,50 @@ damageMob i dmg g = foldr say (spill (setMobs (map snd results) g)) [ "You have 
                | l == LLich -> "a dead sorcerer"
       _ | l == LLich -> nameOf l
         | otherwise -> "a " ++ nameOf l
+
+-- | Raise or lower the guard. A swing lowers it, and it comes back up
+-- afterwards if the button is still held. Rest only counts with the button
+-- up, so neither tapping it quickly nor swinging out of a guard can time a
+-- block by luck.
+guarding :: Float -> Input -> Game -> Guard
+guarding dt inp g
+  | gSwing g == Nothing && inGuard inp = gd { gdUp = Just (maybe 0 (+ dt) (gdUp gd)) }
+  | gdUp gd /= Nothing = gd { gdUp = Nothing, gdRest = guardRest }
+  | inGuard inp = gd
+  | otherwise = gd { gdRest = max 0 (gdRest gd - dt) }
+  where gd = (gGuard g) { gdJolt = max 0 (gdJolt (gGuard g) - dt * 5) }
+
+-- | Seconds a lowered guard needs before it can be perfectly timed again.
+guardRest :: Float
+guardRest = 0.4
+
+-- | How soon after raising a guard a blow must land to be perfectly timed.
+guardWindow :: Weapon -> Float
+guardWindow w = case fst (weaponMake w) of Dagger -> 0.2; _ -> 0.15
+
+-- | The share of a blow that a held weapon lets through.
+guardLets :: Weapon -> Float
+guardLets w = case fst (weaponMake w) of Sword -> 0.5; Mace -> 0.4; Dagger -> 0.65
+
+data Block = Unguarded | HeldBlock | TimedBlock deriving Eq
+
+-- | How well the player is guarded against something coming from a point.
+guardAgainst :: Float -> Float -> Game -> Block
+guardAgainst x z g = case gdUp gd of
+  Just t | angleOff p x z < 1 -> if t <= guardWindow (plWeapon p) && gdRest gd <= 0 then TimedBlock else HeldBlock
+  _ -> Unguarded
+  where gd = gGuard g; p = gPlayer g
+
+jolt :: Float -> Game -> Game
+jolt k g = g { gGuard = (gGuard g) { gdJolt = k } }
+
+-- | Take a blow on a held weapon that lets some share through. That is
+-- tiring, and an exhausted player's guard gives way.
+takeOnGuard :: Float -> Float -> Game -> Game
+takeOnGuard lets raw g
+  | plFatigue (gPlayer g) < cost = say "You are too tired to hold your guard." (hurtPlayer raw g { gGuard = (gGuard g) { gdUp = Nothing, gdRest = guardRest } })
+  | otherwise = jolt 1 (hurtPlayer (raw * lets) (onPlayer (\p -> p { plFatigue = plFatigue p - cost }) g))
+  where cost = raw * 0.8
 
 hurtPlayer :: Float -> Game -> Game
 hurtPlayer raw g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }
@@ -992,13 +1087,13 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
           [] -> q
         toPlayer = atan2 (plX p - mbX m) (plZ p - mbZ m)
         hunt = case mbState m of
-          Calm | l == LMimic -> put (if d < 1.8 && levelWith && sees then m { mbState = Winding 0.35 } else m) g
+          Calm | l == LMimic -> put (if d < 1.8 && levelWith && sees then m { mbState = Winding 0.35 } else m) g  -- sprung, so quicker than its later blows
                | sees && d < 12 -> put m { mbState = Hunting } g
                | otherwise -> put m { mbAnim = mbAnim m0 } g
           Hunting
             | l == LWolf && d <= 40 && not myTurn -> put (walk circling (speedOf l) m) g
             | l == LCaller && fracOf (mbAnim m / 6) < dt / 6 && not (null bodies) -> put m { mbState = Winding 0.9 } g
-            | d < 1.9 && levelWith && sees -> put m { mbState = Winding 0.45 } g
+            | d < 1.9 && levelWith && sees -> put m { mbState = Winding (windUp l) } g
             | l == LLich && sees && d > 4 && d < 14 && fracOf (mbAnim m / 2.6) < dt / 2.6 -> put m g { gShots = hex : gShots g }
             | d > (if l == LWolf then 40 else 26) -> put m { mbState = Calm } g
             | l == LCaller && sees && d < 9 -> put (if d < 5 then flee m else m) g
@@ -1007,15 +1102,23 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
           Winding t
             | t > dt -> put m { mbState = Winding (t - dt) } g
             | l == LCaller, (j, _) : _ <- bodies -> raise j (put m { mbState = Striking 0.5 } g)
+            -- Timing comes before luck, so that no dodge wastes a good block.
+            | d < 2.4 && levelWith && block == TimedBlock -> say "You turn the blow aside." (jolt 2 (put m { mbState = Reeling reelTime } g))
             | d < 2.4 && levelWith ->
                 let (r1, g1) = roll (put m { mbState = Striking (if l == LWolf then 0.4 + wolfRetreat else 0.5) } g); (r2, g2) = roll g1
-                in if r1 < 0.78 - plAthletics p / 300 then sap (hurtPlayer (damageOf l * menace g * (0.5 + r2)) g2) else say "You dodge the blow." g2
+                    meet = if block == HeldBlock then takeOnGuard (guardLets (plWeapon p)) else hurtPlayer
+                in if r1 < 0.78 - plAthletics p / 300 then sap (meet (damageOf l * menace g * (0.5 + r2)) g2) else say "You dodge the blow." g2
             | otherwise -> put m { mbState = Striking 0.4 } g
           Striking t
             | l == LWolf && t > dt && t < wolfRetreat -> put (flee m { mbState = Striking (t - dt) }) g
             | t > dt -> put m { mbState = Striking (t - dt) } g
             | otherwise -> put m { mbState = Hunting } g
+          -- Stumbling back a step first, though not out of reach.
+          Reeling t
+            | t > dt -> put (if t > reelTime - 0.25 then (walk (toPlayer + pi) 1 m) { mbYaw = mbYaw m } else m) { mbState = Reeling (t - dt) } g
+            | otherwise -> put m { mbState = Hunting } g
           Dead -> g
+        block = guardAgainst (mbX m) (mbZ m) g
         -- A wraith's touch drains magicka.
         sap | l == LWraith = say "The wraith's touch drains your magicka." . onPlayer (\q -> q { plMagicka = max 0 (plMagicka q - 12) })
             | otherwise = id
@@ -1046,6 +1149,14 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
                   far = abs (mbX m - tnX town) > hx - 10 || abs (mbZ m - tnZ town) > hz + 2
               in if hash 882 beat i < 0.33 then put m g else put (walk (if far then home' else yaw) (speedOf l) m) g
 
+-- | Seconds of warning a creature gives before a blow lands.
+windUp :: Look -> Float
+windUp l = case l of LRat -> 0.35; LWolf -> 0.4; LGhoul -> 0.65; LWraith -> 0.55; LLich -> 0.5; LCaller -> 0.5; _ -> 0.45
+
+-- | Seconds a creature is off balance after its blow is turned aside.
+reelTime :: Float
+reelTime = 1.1
+
 -- | Seconds a wolf spends darting away after a bite.
 wolfRetreat :: Float
 wolfRetreat = 1
@@ -1060,13 +1171,17 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
     go g s
       | shLife s <= 0 || stopsBolt world g x y z = g
       | shMine s, i : _ <- struckAt lv g x y z = damageMob i dmg g'
-      | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = hurtPlayer ((6 + 8 * r) * menace g) g'
+      | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
+          TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife True : gShots g })
+          HeldBlock -> takeOnGuard 0.8 burn g'  -- steel does little against flames
+          Unguarded -> hurtPlayer burn g'
       | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }
       where
         p = gPlayer g
         x = shX s + shDX s * dt; y = shY s + shDY s * dt; z = shZ s + shDZ s * dt
         (r, g') = roll g
         dmg = 9 + 9 * r + plDestruction p / 8
+        burn = (6 + 8 * r) * menace g
 
 -- | Living monsters whose bodies contain a point.
 struckAt :: Level -> Game -> Float -> Float -> Float -> [Int]

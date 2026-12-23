@@ -32,7 +32,6 @@ import Daggerhask.Palette
 import Daggerhask.Raster
 import Daggerhask.Render
 import Daggerhask.Sound (Cue, isBed, wave)
-import Daggerhask.Sprites (SwingDir (..))
 import Daggerhask.World (Level (..))
 import Audio
 import qualified Scenes
@@ -142,7 +141,7 @@ loadGame = do
 
 -- Interactive play --------------------------------------------------------------
 
-data Session = Session { ssWorld :: World, ssGame :: Game, ssDrag :: (Float, Float), ssSwung :: Bool, ssVolume :: Int }
+data Session = Session { ssWorld :: World, ssGame :: Game, ssDrag :: Drag, ssVolume :: Int }
 
 play :: Int -> IO ()
 play seed = do
@@ -157,7 +156,7 @@ play seed = do
   warmUp assets
   audio <- openAudio
   fr <- newFrame
-  session <- newIORef (Session world0 (newGame world0 seed) (0, 0) False 7)
+  session <- newIORef (Session world0 (newGame world0 seed) noDrag 7)
   -- SDL.time counts from boot, so it must stay a Double: after days of uptime
   -- a Float can no longer resolve the length of a frame.
   start <- SDL.time :: IO Double
@@ -218,29 +217,27 @@ update ref dt events pressed = do
       (mx, my) = foldr (\e (a, b) -> case e of
         SDL.MouseMotionEvent m | SDL.V2 x y <- SDL.mouseMotionEventRelMotion m -> (a + fromIntegral x, b + fromIntegral y)
         _ -> (a, b)) (0, 0) events :: (Float, Float)
-      dragging = buttons SDL.ButtonRight && gScreen g == Playing
-      clicked = or [ True | SDL.MouseButtonEvent e <- events, SDL.mouseButtonEventMotion e == SDL.Pressed, SDL.mouseButtonEventButton e == SDL.ButtonLeft ]
-      -- Holding the right button turns mouse movement into strokes.
-      (dx, dy) = let (a, b) = ssDrag s in if dragging then (a + mx, b + my) else (0, 0)
-      stroke | not dragging || ssSwung s || max (abs dx) (abs dy) < 45 = Nothing
-             | abs dx > abs dy = Just (if dx < 0 then SwingLeft else SwingRight)
-             | otherwise = Just (if dy > 0 then SwingDown else SwingUp)
+      playing = gScreen g == Playing
+      left motion = or [ True | SDL.MouseButtonEvent e <- events, SDL.mouseButtonEventMotion e == motion, SDL.mouseButtonEventButton e == SDL.ButtonLeft ]
       randomStroke = toEnum (gRolls g `mod` 4)
-      look = if dragging then 0 else 0.0026
+      (drag, stroke)
+        | playing = strokes dt randomStroke (gSwing g /= Nothing) (left SDL.Pressed, left SDL.Released, buttons SDL.ButtonLeft) (mx, my) (ssDrag s)
+        | otherwise = (noDrag, Nothing)
+      look = if steering drag then 0.0026 else 0
       input = Input
         { inForward = axis SDL.ScancodeW SDL.ScancodeS, inStrafe = axis SDL.ScancodeD SDL.ScancodeA
         , inTurn = mx * look + axis SDL.ScancodeRight SDL.ScancodeLeft * 2.2 * dt
         , inLook = -my * look + axis SDL.ScancodeUp SDL.ScancodeDown * 1.4 * dt
         , inRun = held SDL.ScancodeLShift || held SDL.ScancodeRShift, inJump = hit SDL.ScancodeSpace
         , inUse = hit SDL.ScancodeE, inCast = hit SDL.ScancodeQ, inDrink = hit SDL.ScancodeH
-        , inSwing = if clicked then Just randomStroke else stroke
+        , inSwing = stroke, inGuard = buttons SDL.ButtonRight
         , inSheet = hit SDL.ScancodeTab, inInventory = hit SDL.ScancodeI, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape
         , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ]
         , inTravel = hit SDL.ScancodeT
         , inPick = listToMaybe [ d | (ks, d) <- [([SDL.ScancodeW, SDL.ScancodeUp], (0, 1)), ([SDL.ScancodeS, SDL.ScancodeDown], (0, -1)), ([SDL.ScancodeD, SDL.ScancodeRight], (1, 0)), ([SDL.ScancodeA, SDL.ScancodeLeft], (-1, 0))], any hit ks ] }
       note msg h = h { gLog = take 4 ((3, msg) : gLog h) }
-      settle h = moveTo (ssWorld s) h >>= \w -> writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = h, ssDrag = if stroke == Nothing then (dx, dy) else (0, 0), ssSwung = dragging && (ssSwung s || stroke /= Nothing) && gSwing h /= Nothing }
-      restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (Session w h (0, 0) False (ssVolume s))
+      settle h = moveTo (ssWorld s) h >>= \w -> writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = h, ssDrag = drag }
+      restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (Session w h noDrag (ssVolume s))
       volume = max 0 (min 10 (ssVolume s + (if hit SDL.ScancodeEquals then 1 else 0) - (if hit SDL.ScancodeMinus then 1 else 0)))
       stepped = step (ssWorld s) dt input g
       heard = cuesBetween (ssWorld s) g stepped

@@ -1,7 +1,7 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art.
 module Daggerhask.Sprites
-  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, weaponFrame, weaponFrames, castFrame, castFrames
+  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
   ) where
 
 import qualified Data.Vector as V
@@ -276,14 +276,35 @@ weaponMake w = case w of
 weaponFrames :: Int
 weaponFrames = 7
 
--- | First-person weapon, full screen. 'Nothing' is the resting pose.
-weaponFrame :: Weapon -> Maybe (SwingDir, Int) -> Texture
+-- | Frames of raising a guard; the last is held.
+guardFrames :: Int
+guardFrames = 7
+
+-- | What the hand with the weapon is doing, and how far along it is.
+data Pose = AtRest | Swung SwingDir Int | Guarding Int
+
+-- | First-person weapon, full screen.
+weaponFrame :: Weapon -> Pose -> Texture
 weaponFrame w pose = weaponImages V.! fromEnum w V.! case pose of
-  Nothing -> 0
-  Just (d, i) -> 1 + fromEnum d * weaponFrames + max 0 (min (weaponFrames - 1) i)
+  AtRest -> 0
+  Guarding i -> 1 + max 0 (min (guardFrames - 1) i)
+  Swung d i -> 1 + guardFrames + fromEnum d * weaponFrames + max 0 (min (weaponFrames - 1) i)
 
 weaponImages :: V.Vector (V.Vector Texture)
-weaponImages = V.fromList [ V.fromList (heldWeapon w (252, 196) (214, 78) : swings w) | w <- [minBound .. maxBound] ]
+weaponImages = V.fromList [ V.fromList (heldWeapon w restHand restTip : guards w ++ swings w) | w <- [minBound .. maxBound] ]
+
+restHand, restTip :: (Float, Float)
+restHand = (252, 196)
+restTip = (214, 78)
+
+-- | Bringing a weapon up across the body. Short ones are held further over.
+guards :: Weapon -> [Texture]
+guards w = [ heldWeapon w (mix restHand hand t) (mix restTip tip t) | i <- [1 .. guardFrames], let u = fromIntegral i / fromIntegral guardFrames, let t = 1 - (1 - u) * (1 - u) ]
+  where
+    (hand, tip) = case fst (weaponMake w) of
+      Dagger -> ((212, 150), (74, 102))
+      _ -> ((236, 152), (92, 102))
+    mix (x, y) (x', y') t = (x + (x' - x) * t, y + (y' - y) * t) :: (Float, Float)
 
 swings :: Weapon -> [Texture]
 swings w =
@@ -328,11 +349,17 @@ castImages = V.fromList [ render 160 200 (map (lower d) arm) | d <- [34, 8, 0, 0
 -- a sword would be. Shorter weapons stop short of it.
 heldWeapon :: Weapon -> (Float, Float) -> (Float, Float) -> Texture
 heldWeapon weapon (hx, hy) (tx, ty) = render 320 200 $
-  Cap Brown 5 (hx + 46) (hy + 62) 21 (hx + ux * 2) (hy + uy * 2 + 6) 11 : business ++
-  [ Ell trim 8 (hx - ux * 14) (hy - uy * 14) 5 5
-  , Cap Skin 6 (hx + 9) (hy + 8) 9 (hx + 2) hy 8 ]
-  ++ [ Cap Skin 8 (hx - 7 + ux * k) (hy + 2 + uy * k) 3.6 (hx + 5 + ux * k) (hy - 1 + uy * k) 3.6 | k <- [-6, -1, 4, 9] ]
+  [ Cap Skin 5 px py 8 (px + 10) (py + 13.5) 7.5
+  , Cap Brown 5 (hx + 46) (hy + 62) 21 (px + 11) (py + 15) 10.5
+  , Cap Brown 7 (px + 4) (py + 17) 3.4 (px + 17) (py + 9) 3.4 ] ++ business ++
+  [ Ell trim 8 (hx - ux * 14) (hy - uy * 14) 5 5, Cap Skin 6 px py 8.5 (hx + ux * 2) (hy + uy * 2) 7 ]
+  -- The fingers wrap across the grip from the palm, on the side the arm is
+  -- on, and the thumb lies along it.
+  ++ [ cap Skin 8 k (4 * side) 3.4 k (-7 * side) 3.4 | k <- [-6, -1, 4, 9] ]
+  ++ [ cap Skin 7 (-4) (9 * side) 4 7 (7 * side) 3.2 ]
   where
+    side = if ux * 62 - uy * 46 >= 0 then 1 else -1
+    (px, py) = place (-3) (7 * side)  -- the palm
     (kind, material) = weaponMake weapon
     (metal, shine, trim) = case material of
       Iron -> (Stone, 6, Stone)

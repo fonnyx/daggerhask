@@ -47,11 +47,13 @@ cuesBetween world old new
     body = when' (ffloor (plBob p / pi) /= ffloor (plBob q / pi)) (here footstep (if ran then 0.42 else 0.28))
       ++ when' (plVelY p < -3 && plVelY q == 0) (here footstep 0.6)
       ++ when' (gSwing new /= Nothing && gSwing old == Nothing) (here Swing 0.5)
+      ++ when' (jolted > gdJolt (gGuard old)) (if jolted > 1 then here Parry 0.8 else here Clang 0.7)
       ++ when' (plHealth q < plHealth p && gScreen new /= Slain) (here Grunt 0.6)
       ++ when' (gScreen new == Slain && gScreen old /= Slain) (Cue Groan 0.9 0 1)
       ++ when' (gCast new == Just 0) (here' CastFire 0.55)
       ++ when' (charLevel q > charLevel p) (Cue LevelUp 0.6 0 1)
     here' s g = Cue s g (-0.25) (vary 1)
+    jolted = gdJolt (gGuard new)
     menus = when' (gScreen old == Playing && isMenu (gScreen new)) (here Page 0.5)
       ++ when' (gScreen new == Victory && gScreen old /= Victory) (Cue Fanfare 0.7 0 1)
       ++ when' ((gQuest new == Recovered && gQuest old == Seeking) || jobIs Fulfilled) (Cue LevelUp 0.6 0 0.8)
@@ -95,8 +97,10 @@ cuesBetween world old new
         beat every t = ffloor ((t + 2.7 * fromIntegral i) / every)
 
     spells = concat
-      [ at (shX s) (shZ s) FireBurst 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)) ]
+      [ at (shX s) (shZ s) FireBurst 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
       ++ concat [ at (shX s) (shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
+    -- Knocked back by the player, rather than burst.
+    turned a b = shMine b && not (shMine a) && (shDX a, shDY a, shDZ a) == (-(shDX b), -(shDY b), -(shDZ b))
     sameShot a b = shMine a == shMine b && (shDX a, shDY a, shDZ a) == (shDX b, shDY b, shDZ b)
 
 voiceOf, hitOf :: Look -> Sound

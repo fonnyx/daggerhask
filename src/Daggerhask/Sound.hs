@@ -11,7 +11,7 @@ import qualified Data.Vector.Unboxed as U
 import Daggerhask.Noise (ffloor, hash)
 
 data Sound
-  = StepStone | StepDirt | Swing | HitFlesh | HitBone | Grunt | Groan
+  = StepStone | StepDirt | Swing | Clang | Parry | HitFlesh | HitBone | Grunt | Groan
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
   | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant
   | DoorCreak | DoorThud | Gate
@@ -117,6 +117,8 @@ synth s = case s of
   StepStone -> finish 0.8 (mix [shape (decay 0.07) (lowpass 700 (lowpass 1400 (white 1 0.14))), gain 0.4 (knock 170 0.08), after 0.045 (gain 0.08 (shape (decay 0.05) (highpass 900 (white 2 0.08))))])
   StepDirt -> finish 0.7 (mix [shape (swell 0.02 0.16) (highpass 300 (lowpass 1000 (lowpass 1800 (white 3 0.17)))), gain 0.2 (knock 130 0.1)])
   Swing -> finish 0.7 (shape (swell 0.12 0.3) (sweep 4 0.3 500 1700))
+  Clang -> finish 0.85 (mix [gain 0.7 (knock 190 0.12), gain 0.35 (bell 640 0.22), gain 1.2 (shape (decay 0.05) (lowpass 2400 (white 8 0.1)))])
+  Parry -> finish 0.85 (mix [gain 0.5 (bell 1480 0.9), gain 0.35 (bell 2230 0.7), gain 0.2 (bell 3710 0.4), gain 0.8 (shape (decay 0.03) (highpass 1500 (white 9 0.08)))])
   HitFlesh -> finish 0.95 (mix [gain 0.7 (knock 135 0.18), gain 1.8 (shape (decay 0.12) (lowpass 1100 (white 5 0.2))), after 0.03 (shape (decay 0.09) (resonate 480 300 (white 6 0.15)))])
   HitBone -> finish 0.9 (mix ([after d (gain g (resonate f 60 (shape (decay 0.012) (white (7 + i) 0.2)))) | (i, (d, f, g)) <- zip [0 ..] [(0, 1150, 1), (0.018, 1900, 0.7), (0.06, 840, 0.6), (0.11, 1500, 0.35)]] ++ [gain 0.12 (knock 110 0.12)]))
   Grunt -> finish 0.85 (shape (swell 0.03 0.28) (throat 11 0.28 (\t -> 150 - 170 * t) 0.25 [(620, 110, 1), (1050, 140, 0.6), (2400, 250, 0.2)]))

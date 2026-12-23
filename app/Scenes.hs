@@ -52,6 +52,8 @@ scenes world seed =
   , ("mace-swing", (equip SteelMace Leather crypt) { gSwing = Just (SwingDown, 0.27) })
   , ("dagger", equip SteelDagger Leather crypt)
   , ("dagger-swing", (equip SilverDagger Leather crypt) { gSwing = Just (SwingRight, 0.15) })
+  , ("guard", guarded IronSword 0.4 0), ("guard-mace", guarded SteelMace 0.4 0), ("guard-dagger", guarded SilverDagger 0.4 0)
+  , ("guard-start", guarded IronSword 0.02 0), ("guard-rising", guarded IronSword 0.05 0), ("guard-hit", guarded IronSword 0.4 0.9), ("guard-timed", guarded IronSword 0.1 1.7)
   , ("steel", equip SteelSword Leather crypt)
   , ("silver", equip SilverSword Plate crypt)
   , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap })
@@ -96,6 +98,7 @@ scenes world seed =
     settled g = iterate (step world 0.05 noInput) g !! 4
     lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
+    guarded w t k = (equip w Leather (withMobs [(LSkeleton, 0, 2, if k > 1 then Reeling 1 else Winding 0.3)] crypt)) { gGuard = Guard (Just t) 0 k }
     carrying ws g = g { gPlayer = (gPlayer g) { plWeapon = ws !! (length ws `div` 2), plPack = ws } }
     (tx, tz) = portal Tavern
     (sx, sz) = portal Store

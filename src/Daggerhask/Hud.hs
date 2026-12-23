@@ -63,8 +63,25 @@ drawHud world fr g = case gScreen g of
   where
     p = gPlayer g
     weapon = case gSwing g of
-      Nothing -> blit fr (round (3 * sin (plBob p / 2))) (round (4 + 3 * abs (cos (plBob p / 2)))) (weaponFrame (plWeapon p) Nothing)
-      Just (d, t) -> blit fr 0 0 (weaponFrame (plWeapon p) (Just (d, floor (t / swingTime (plWeapon p) * fromIntegral weaponFrames))))
+      Just (d, t) -> blit fr 0 0 (weaponFrame (plWeapon p) (Swung d (floor (t / swingTime (plWeapon p) * fromIntegral weaponFrames))))
+      Nothing
+        | raised > 0 -> do
+            let kick = min 1 (gdJolt (gGuard g)) ** 1.5
+                breath = maybe 0 (\t -> 1 - cos (t * 2.5)) (gdUp (gGuard g))
+                sway = sin (plBob p / 2)
+            blit fr (round (2 * sway + 7 * kick)) (round (breath + 2 * abs sway + 9 * kick)) (weaponFrame (plWeapon p) (Guarding (ceiling (raised * fromIntegral guardFrames) - 1)))
+            when (gdJolt (gGuard g) > 1) sparks
+        | otherwise -> blit fr (round (3 * sin (plBob p / 2))) (round (4 + 3 * abs (cos (plBob p / 2)))) (weaponFrame (plWeapon p) AtRest)
+    -- How far up the guard is, coming up or going down again.
+    raised = min 1 (case gdUp (gGuard g) of Just t -> 0.1 + t * 8; Nothing -> (gdRest (gGuard g) - guardRest) * 5 + 1) :: Float
+    -- Struck from the weapon by a perfectly timed block, flying outwards.
+    sparks = forM_ [0 .. 17 :: Int] $ \i -> do
+      let age = 2 - gdJolt (gGuard g)
+          a = 2 * pi * (fromIntegral i + hash 701 i 0) / 18
+          far = (8 + 40 * age) * (0.5 + hash 702 i 0)
+      forM_ [0 .. 4 :: Int] $ \k -> do
+        let r = far - 1.5 * fromIntegral k
+        putPx fr (164 + round (r * cos a)) (132 + round (r * sin a + 14 * age * age)) (col (if k < 2 then Bone else Gold) (15 - 2 * fromIntegral k))
     gauges = do
       gauge 8 Red (plHealth p / plMaxHealth p)
       gauge 17 Leaf (plFatigue p / plMaxFatigue p)
@@ -87,8 +104,8 @@ titleCard fr = do
     drawTextShadow fr 150 (88 + i * 9) parchment v
   drawCentered fr 154 gold "Press E to begin"
   where
-    keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, Space", "run, jump"), ("Left button", "swing weapon")
-               , ("Right drag", "directed swing"), ("E   Q   H", "use, firebolt, potion"), ("Tab  I  M  T", "sheet, pack, map, travel"), ("F5  F9  -  =  Esc", "save, load, volume, quit") ]
+    keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, Space", "run, jump"), ("Left click, drag", "swing, aimed swing")
+               , ("Right button", "block"), ("E   Q   H", "use, firebolt, potion"), ("Tab  I  M  T", "sheet, pack, map, travel"), ("F5  F9  -  =  Esc", "save, load, volume, quit") ]
     -- Double-size lettering drawn by stretching a scratch frame.
     big y s = do
       tmp <- newFrame

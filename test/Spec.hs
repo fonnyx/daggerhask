@@ -50,6 +50,12 @@ tests =
     , ("combat: a swung sword kills a rat", swordKills)
     , ("combat: monsters can kill the player", monstersKill)
     , ("combat: a firebolt hurts what it hits", boltHurts)
+    , ("blocking: a timed block costs nothing and staggers the attacker", timedBlockWorks)
+    , ("blocking: a held block softens blows but tires, until it gives way", heldBlockWorks)
+    , ("blocking: only from the front, and not in mid-swing", blockLimits)
+    , ("blocking: tapping quickly never times a block", tappingFails)
+    , ("blocking: a timed block sends fire back, a held one barely helps", fireBlocked)
+    , ("swinging: clicks and drags make the right strokes", strokesWork)
     , ("wolves: a pack comes at night, away from the village", wolvesCome)
     , ("wolves: they lunge one at a time, and do bite", wolvesTakeTurns)
     , ("wolves: they leave at dawn and near the village", wolvesLeave)
@@ -138,7 +144,7 @@ fuzz n = go (1500 :: Int) (if even n then start else inCrypt world start)
              in not (lvSolid lv (plX p) (plZ p)) && plY p >= lvFloor lv (plX p) (plZ p) - 0.7
     inputs k = let r i = hash n (k `div` 12) i in noInput
       { inForward = if r 1 < 0.8 then 1 else -1, inStrafe = r 2 * 2 - 1, inTurn = (r 3 - 0.5) * 0.2, inRun = r 4 < 0.5
-      , inJump = r 5 < 0.2, inUse = hash n k 6 < 0.1, inCast = hash n k 7 < 0.05, inSwing = if r 8 < 0.3 then Just SwingLeft else Nothing }
+      , inJump = r 5 < 0.2, inUse = hash n k 6 < 0.1, inCast = hash n k 7 < 0.05, inSwing = if r 8 < 0.3 then Just SwingLeft else Nothing, inGuard = r 9 < 0.3 }
 
 -- | Every obstacle on the surface with its prop, found through the level.
 obstacles :: [(Prop, Obstacle)]
@@ -196,6 +202,78 @@ swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, cast
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
+
+-- | A ghoul about to land a blow, with the player's back to it or not.
+struckIn :: Float -> Bool -> Game -> Game
+struckIn t behind g0 = g { gMobs = M.insert Crypt [ m { mbHealth = 500, mbState = Winding t } | m <- cryptMobs g ] (gMobs g), gPlayer = (gPlayer g) { plYaw = if behind then pi else 0 } }
+  where g = (facing LGhoul 1.5) { gRolls = gRolls g0 }
+
+-- | What happens when a blow lands some time after the guard goes up, for
+-- several rolls of the dice: health lost, fatigue lost, and the attacker.
+blows :: Weapon -> Float -> Bool -> [(Float, Float, MobState)]
+blows w t behind =
+  [ (plHealth p0 - plHealth p, plFatigue p0 - plFatigue p, mbState m)
+  | k <- [0 .. 39]
+  , let g = armed w (struckIn t behind start { gRolls = k }); p0 = (gPlayer g) { plFatigue = 50 }
+  , let end = iterate (step world 0.01 noInput { inGuard = True }) g { gPlayer = p0 } !! (round (t * 100) + 3), let p = gPlayer end
+  , m <- cryptMobs end ]
+
+timedBlockWorks, heldBlockWorks, blockLimits, tappingFails, fireBlocked, strokesWork :: Bool
+timedBlockWorks = and [ all perfect (blows w t False) | (w, t) <- [(IronSword, 0.1), (IronMace, 0.1), (IronDagger, 0.1), (IronDagger, 0.18)] ]
+    && not (any perfect (blows IronSword 0.18 False)) && not (any perfect (blows IronDagger 0.25 False))
+  where perfect (hurt, tired, st) = hurt == 0 && tired <= 0 && (case st of Reeling _ -> True; _ -> False)
+
+heldBlockWorks = total IronMace < total IronSword && total IronSword < total IronDagger && total IronDagger < unblocked
+    && total IronSword > 0.4 * unblocked && total IronSword < 0.6 * unblocked
+    && all (\(hurt, tired, _) -> (hurt > 0) == (tired > 0)) (blows IronSword 0.4 False)
+    -- With no fatigue left the whole blow lands.
+    && exhausted == unguarded && unguarded > 0
+  where
+    total w = sum [ h | (h, _, _) <- blows w 0.4 False ]
+    unblocked = sum [ h | (h, _, _) <- blows IronSword 0.4 True ]
+    lost guard fatigue = sum [ 50 - plHealth (gPlayer (iterate (step world 0.01 noInput { inGuard = guard }) g !! 43))
+                             | k <- [0 .. 39], let g0 = struckIn 0.4 False start { gRolls = k }, let g = g0 { gPlayer = (gPlayer g0) { plFatigue = fatigue } } ]
+    exhausted = lost True 0
+    unguarded = lost False 0
+
+blockLimits = all (\(_, _, st) -> case st of Reeling _ -> False; _ -> True) (blows IronSword 0.1 True) && any (\(h, _, _) -> h > 0) (blows IronSword 0.1 True)
+    && gdUp (gGuard swung) == Nothing && gdUp (gGuard after') /= Nothing && gdRest (gGuard after') > 0
+  where
+    up = step world 0.01 noInput { inGuard = True } start
+    swung = step world 0.01 noInput { inGuard = True, inSwing = Just SwingUp } up
+    after' = iterate (step world 0.01 noInput { inGuard = True }) swung !! 60
+
+-- After the first tap, which is as good as any other, whatever the rhythm.
+tappingFails = and [ null [ () | g <- drop 60 (tapping n), Reeling _ <- map mbState (cryptMobs g) ] | n <- [2 .. 8 :: Int] ]
+  where
+    tapping n = scanl (\g k -> immortal (step world 0.02 noInput { inGuard = k `div` n `mod` 2 == 0 } g)) calm [0 .. 1500 :: Int]
+    calm = let g = facing LGhoul 7 in g { gMobs = M.map (map (\m -> m { mbHealth = 500 })) (gMobs g) }
+
+fireBlocked = hurtBy 0.1 == 0 && hurtBy 0.4 > 0.7 * hurtBy 0 && hurtBy 0.4 < hurtBy 0
+    && any (any shMine . gShots) (burnt 0.1) && any (any ((< 500) . mbHealth) . cryptMobs) (burnt 0.1)
+  where
+    hurtBy :: Float -> Float
+    hurtBy t = 50 - minimum (map (plHealth . gPlayer) (burnt t))
+    burnt :: Float -> [Game]
+    -- A bolt that arrives some time after the guard goes up; 0 for no guard.
+    burnt t = drop 1 (scanl (\g k -> step world 0.01 noInput { inGuard = t > 0 && fromIntegral k * 0.01 >= 0.5 - t } g) fired [0 .. 160 :: Int])
+    fired = let g = facing LLich 6; p = gPlayer g
+            in g { gMobs = M.map (map (\m -> m { mbHealth = 500, mbState = Striking 99 })) (gMobs g)
+                 , gShots = [Shot (plX p) (plY p + 1.3) (plZ p + 0.6 + 8 * 0.505) 0 0 (-8) shotLife False] }
+
+strokesWork = run False [(True, False, True, 0, 0), (False, False, True, 5, 0), (False, True, False, 0, 0)] == [SwingUp]
+    && run False [(True, True, False, 0, 0)] == [SwingUp]
+    && [ run False [(True, False, True, 0, 0), (False, False, True, x / 2, y / 2), (False, False, True, x / 2, y / 2), (False, True, False, 0, 0)] | (x, y) <- [(60, 9), (-60, 9), (9, 60), (9, -60)] ]
+       == [[SwingRight], [SwingLeft], [SwingDown], [SwingUp]]
+    -- Moving the mouse with the button up, or in mid-swing, does nothing.
+    && run False [(False, False, False, 90, 0)] == [] && run True [(True, False, True, 0, 0), (False, False, True, 90, 0)] == []
+    && steering noDrag && not (steering (fst (strokes 0.2 SwingUp False (False, False, True) (0, 0) (fst (strokes 0.2 SwingUp False (True, False, True) (0, 0) noDrag)))))
+  where
+    run mid evs = go noDrag evs
+      where
+        go _ [] = []
+        go d ((p, r, h, x, y) : es) = let (d', s) = strokes 0.02 SwingUp mid (p, r, h) (x, y) d in maybe id (:) s (go d' es)
+
 -- | A stretch of road north of the village, at some hour, with some creatures
 -- at offsets from the player.
 onRoad :: Float -> [(Look, Float, Float, MobState)] -> Game
@@ -301,10 +379,12 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (const True) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noTown, noPack, noJobs, noGear, strip "gCast = Nothing, " noGear]
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard (show start)]
     -- Whatever was in hand is kept, beside the sword everyone began with.
     && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } }))) == Just [IronSword, SilverSword]
   where
+    guard = "gGuard = Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, "
+    noCast = strip "gCast = Nothing, " noGear
     noTown = strip "gTown = 0, " (show start)
     noPack = strip "plPack = [IronSword], " noTown
     noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
@@ -415,6 +495,8 @@ missingCues =
       , ("a mimic", heard noInput 60 (facing LMimic 1.4), [MimicSnarl])
       , ("a gravecaller", heard noInput 200 (facing LCaller 3), [CallerChant])
       , ("a firebolt", heard noInput { inCast = True } 1 empty ++ heard noInput 40 (step world 0.05 noInput { inCast = True } empty), [CastFire, FireBurst])
+      , ("a held block", heard noInput { inGuard = True } 60 (facing LRat 1.5), [Clang])
+      , ("a timed block", heard noInput { inGuard = True } 4 (struckIn 0.1 False start), [Parry])
       , ("drinking", heard noInput { inDrink = True } 1 start, [Drink])
       , ("talking", heard noInput { inUse = True } 1 (place 259 250.4 0), [Page])
       , ("shopping", heard noInput { inChoice = Just 1 } 1 start { gScreen = Talk "" "" (Just Store) }, [Coins, Glass])
