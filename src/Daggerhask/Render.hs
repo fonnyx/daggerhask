@@ -88,7 +88,10 @@ renderView assets world fr time g = do
     LootPotion -> billboard SPotion x (lvFloor lv x z) z 0.6 0.6 0.9
     LootRelic -> billboard SRelic x (lvFloor lv x z + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
   forM_ (M.findWithDefault [] (gArea g) (gMobs g)) drawMob
-  forM_ (gShots g) $ \s -> billboard (SFire (flicker (shX s))) (shX s) (shY s - 0.3) (shZ s) 0.6 0.6 2
+  -- Bolts kindle small in the hand and swell to full size as they leave it.
+  forM_ (gShots g) $ \s -> do
+    let size = 0.6 * min 1 (0.3 + 5 * (shotLife - shLife s))
+    billboard (SFire (flicker (shX s))) (shX s) (shY s - size / 2) (shZ s) size size 2
   when outdoors drawSky
   where
     p = gPlayer g

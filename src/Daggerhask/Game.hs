@@ -3,7 +3,7 @@
 module Daggerhask.Game
   ( World (..), buildWorld, level
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), DoorState (..)
-  , Input (..), noInput, newGame, readSave, step, castTime
+  , Input (..), noInput, newGame, readSave, step, castTime, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, blockedAt, choices, focusName, questLine
   ) where
 
@@ -229,7 +229,7 @@ step world dt inp g = case gScreen g of
     | inSheet inp -> g { gScreen = Sheet }
     | inMap inp -> g { gScreen = Automap }
     | otherwise -> checkDeath . pickUp . explore . moveShots world dt . moveMobs world dt . fight world dt inp
-                     . magic inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt $ g
+                     . magic world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt $ g
 
 tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
@@ -380,20 +380,41 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
       , "\"Lights up at the crypt again last night. The elder is beside herself.\""
       , "\"The chapel will close your wounds, for a coin or two.\"" ]
 
+-- | Seconds a spell flies before fizzling out.
+shotLife :: Float
+shotLife = 3
+
 -- | How long the casting hand stays on screen.
 castTime :: Float
 castTime = 0.5
 
-magic :: Input -> Game -> Game
-magic inp g = drink (cast g)
+magic :: World -> Input -> Game -> Game
+magic world inp g = drink (cast g)
   where
     p = gPlayer g
     cast h | not (inCast inp) = h
            | plMagicka p < 8 = say "You do not have enough magicka." h
            | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
                (onPlayer (\q -> q { plMagicka = plMagicka q - 8 }) h { gShots = bolt : gShots h, gCast = Just 0 })
-    (dx, dy, dz) = (sin (plYaw p) * cos (plPitch p), sin (plPitch p), cos (plYaw p) * cos (plPitch p))
-    bolt = Shot (plX p + dx * 0.5) (plY p + 1.4 + dy * 0.5) (plZ p + dz * 0.5) (dx * 13) (dy * 13) (dz * 13) 3 True
+    bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife True
+      where k = 13 / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
+    lv = level world (gArea g)
+    (sy, cy, sp, cp) = (sin (plYaw p), cos (plYaw p), sin (plPitch p), cos (plPitch p))
+    -- A point ahead of the eye, offset right and up as fractions of the depth.
+    ahead d r u = ( plX p + d * (sy * cp + r * cy - u * sy * sp), plY p + eyeHeight + d * (sp + u * cp)
+                  , plZ p + d * (cy * cp - r * sy - u * cy * sp) )
+    -- The hand is drawn at the lower left; stay on the near side of any wall.
+    reach = case [ d | d <- [0.8, 0.6, 0.4, 0.2], let (x, _, z) = ahead d (-0.29) (-0.17)
+                 , not (blockedAt world g x z), sightline world g (plX p, plZ p) (x, z) ] of
+      (d : _) -> d
+      [] -> 0
+    (hx, hy, hz) = ahead reach (-0.29) (-0.17)
+    -- Aim at whatever is under the crosshair, so the bolt lands there.
+    (ax, ay, az) = ahead (max (reach + 1) aimed) 0 0
+    aimed = case [ d | i <- [1 .. 120 :: Int], let d = fromIntegral i * 0.25, let (x, y, z) = ahead d 0 0
+                 , blockedAt world g x z || y < lvFloor lv x z || y > lvCeil lv x z || not (null (struckAt lv g x y z)) ] of
+      (d : _) -> d
+      [] -> 30
     drink h | not (inDrink inp) = h
             | plPotions p < 1 = say "You have no potions." h
             | otherwise = say "You drink a healing potion." (onPlayer (\q -> q { plPotions = plPotions q - 1, plHealth = min (plMaxHealth q) (plHealth q + 30) }) h)
@@ -487,7 +508,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
             | otherwise -> put m { mbState = Hunting } g
           Dead -> g
         hex = let k = 8 / max 0.1 d; y = lvFloor lv (mbX m) (mbZ m) + 1.5
-              in Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) 3 False
+              in Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife False
         wander
           | l == LElder || d < 3 = put m { mbAnim = 0 } g
           | otherwise =
@@ -507,7 +528,7 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
     lv = level world (gArea g0)
     go g s
       | shLife s <= 0 || blockedAt world g x z || y < lvFloor lv x z || y > lvCeil lv x z = g
-      | shMine s, (i, _) : _ <- struck = damageMob i dmg g'
+      | shMine s, i : _ <- struckAt lv g x y z = damageMob i dmg g'
       | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = hurtPlayer (6 + 8 * r) g'
       | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }
       where
@@ -515,9 +536,13 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
         x = shX s + shDX s * dt; y = shY s + shDY s * dt; z = shZ s + shDZ s * dt
         (r, g') = roll g
         dmg = 9 + 9 * r + plDestruction p / 8
-        struck = [ (i, m) | (i, m) <- zip [0 ..] (mobsHere g), hostile (mbLook m), mbState m /= Dead
-                 , (mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int) < 0.45
-                 , let h = y - lvFloor lv (mbX m) (mbZ m), h > -0.1, h < (if mbLook m == LRat then 1.1 else 2.1) ]
+
+-- | Living monsters whose bodies contain a point.
+struckAt :: Level -> Game -> Float -> Float -> Float -> [Int]
+struckAt lv g x y z =
+  [ i | (i, m) <- zip [0 ..] (mobsHere g), hostile (mbLook m), mbState m /= Dead
+  , (mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int) < 0.45
+  , let h = y - lvFloor lv (mbX m) (mbZ m), h > -0.1, h < (if mbLook m == LRat then 1.1 else 2.1) ]
 
 pickUp :: Game -> Game
 pickUp g = foldl collect g { gItems = M.insert (gArea g) rest (gItems g) } taken

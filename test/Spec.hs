@@ -24,6 +24,8 @@ main = do
     , ("combat: a swung sword kills a rat", swordKills)
     , ("combat: monsters can kill the player", monstersKill)
     , ("combat: a firebolt hurts what it hits", boltHurts)
+    , ("casting: bolts land under the crosshair at any range", boltAims)
+    , ("casting: a bolt cannot pass a closed door", doorStopsBolt)
     , ("magicka: refills quickly in safety, slowly when hunted", magickaWorks)
     , ("casting: the hand appears, then goes away", castShows)
     , ("saves: games saved before the casting hand still load", oldSaveLoads)
@@ -81,10 +83,35 @@ facing :: Look -> Float -> Game
 facing l d = g { gMobs = M.insert Crypt [Mob l (plX p) (plZ p + d) 9 0 0 Calm] (gMobs g) }
   where g = inCrypt world start; p = gPlayer g
 
-swordKills, monstersKill, boltHurts, magickaWorks, castShows, oldSaveLoads, restWorks :: Bool
+swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, restWorks :: Bool
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
+-- | On open ground: casting at a still ghoul hits, looking just wide misses.
+-- (Up close, a ghoul left of the crosshair is in the way of the left hand.)
+boltAims = null aimErrors
+
+aimErrors :: [(Float, Float, Float)]
+aimErrors = [ (d, yaw, w) | (d, yaws) <- [(1.3, around), (2, around), (4, around), (8, [0, pi]), (11.5, [0, pi])], yaw <- yaws, w <- [0, -0.9] ++ [ 0.9 | d >= 4 ], hits d yaw w /= (w == 0) ]
+  where
+    around = [0, 1.1, 2.6, -2]
+    hits :: Float -> Float -> Float -> Bool
+    hits d yaw wide =
+      let p = (gPlayer start) { plX = 256, plZ = 256, plY = lvFloor (wWilds world) 256 256, plYaw = yaw + atan2 wide d }
+          mob = Mob LGhoul (256 + sin yaw * d) (256 + cos yaw * d) 9 0 0 (Striking 9)
+          cast = step world 0.02 noInput { inCast = True } start { gPlayer = p, gMobs = M.insert Wilds [mob] (gMobs start) }
+      in any ((< 9) . mbHealth) (concatMap (M.findWithDefault [] Wilds . gMobs) (take 80 (iterate (step world 0.02 noInput) cast)))
+doorStopsBolt = and [ hurtWith 1 gap && not (hurtWith 0 gap) | gap <- [0.6, 0.8, 1.1] ]
+  where
+    hurtWith open gap = case foldr (:) [] (lvDoors (wCrypt world)) of
+      [] -> False
+      (d : _) ->
+        let (ox, oz) = if dSpansX d then (0, 1) else (1, 0)
+            (px, pz) = (dX d - ox * gap, dZ d - oz * gap)
+            p = (gPlayer start) { plX = px, plZ = pz, plY = dY d, plYaw = atan2 ox oz }
+            mob = Mob LGhoul (dX d + ox) (dZ d + oz) 9 0 0 (Striking 9)
+            g = start { gArea = Crypt, gPlayer = p, gMobs = M.insert Crypt [mob] (gMobs start), gDoors = M.fromList [(0, DoorState open (open > 0.5))] }
+        in any ((< 9) . mbHealth) (concatMap cryptMobs (take 60 (iterate (step world 0.02 noInput) (step world 0.02 noInput { inCast = True } g))))
 magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
   where
     -- Magicka regained from empty in ten seconds beside a ghoul in some state.

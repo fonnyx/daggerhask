@@ -24,7 +24,7 @@ scenes world seed =
   , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap })
   , ("crypt", crypt)
   , ("fight", withMobs [(LSkeleton, 0, 2.4, Winding 0.3), (LGhoul, 1.4, 3.6, Hunting), (LRat, -1.3, 2.8, Hunting)] crypt { gSwing = Just (SwingRight, 0.12) })
-  ] ++ [ ("cast" ++ show i, iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } crypt) !! i) | i <- [0, 2, 4, 6, 8 :: Int] ] ++
+  ] ++ [ ("cast" ++ show i, iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } crypt) !! i) | i <- [0 .. 4 :: Int] ] ++
   [ ("lich", withMobs [(LLich, 0.4, 3.2, Hunting), (LSkeleton, -1.2, 3, Dead)] crypt { gHurt = 0.3 })
   , ("door", door)
   , ("crypt-map", crypt { gScreen = Automap, gSeen = gSeen explored })
