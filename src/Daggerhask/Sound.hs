@@ -11,13 +11,13 @@ import qualified Data.Vector.Unboxed as U
 import Daggerhask.Noise (ffloor, hash)
 
 data Sound
-  = StepStone | StepDirt | Swing | Clang | Parry | HitFlesh | HitBone | Grunt | Groan
+  = StepStone | StepDirt | StepWood | Swing | Clang | Parry | HitFlesh | HitBone | Grunt | Groan
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
   | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant
   | DoorCreak | DoorThud | Gate
   | CastFire | FireBurst | CastFrost | FrostBurst
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
-  | BedDay | BedNight | BedCrypt   -- ^ looping ambience
+  | BedDay | BedNight | BedCrypt | BedHearth   -- ^ looping ambience
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Mono samples in -1..1.
@@ -116,6 +116,7 @@ synth :: Sound -> Wave
 synth s = case s of
   StepStone -> finish 0.8 (mix [shape (decay 0.07) (lowpass 700 (lowpass 1400 (white 1 0.14))), gain 0.4 (knock 170 0.08), after 0.045 (gain 0.08 (shape (decay 0.05) (highpass 900 (white 2 0.08))))])
   StepDirt -> finish 0.7 (mix [shape (swell 0.02 0.16) (highpass 300 (lowpass 1000 (lowpass 1800 (white 3 0.17)))), gain 0.2 (knock 130 0.1)])
+  StepWood -> finish 0.75 (mix [gain 0.9 (knock 105 0.12), gain 0.35 (knock 240 0.07), gain 0.9 (shape (decay 0.05) (lowpass 900 (white 4 0.1)))])
   Swing -> finish 0.7 (shape (swell 0.12 0.3) (sweep 4 0.3 500 1700))
   Clang -> finish 0.85 (mix [gain 0.7 (knock 190 0.12), gain 0.35 (bell 640 0.22), gain 1.2 (shape (decay 0.05) (lowpass 2400 (white 8 0.1)))])
   Parry -> finish 0.85 (mix [gain 0.5 (bell 1480 0.9), gain 0.35 (bell 2230 0.7), gain 0.2 (bell 3710 0.4), gain 0.8 (shape (decay 0.03) (highpass 1500 (white 9 0.08)))])
@@ -153,6 +154,8 @@ synth s = case s of
   BedNight -> finishLoop 0.4 (mix [wind 43 0.55, gain 0.06 (tone bedLength (\t -> let c = t * 2.2 - fromIntegral (ffloor (t * 2.2)) in if c < 0.45 then sin (pi * c / 0.45) * (0.5 + 0.5 * sin (2 * pi * 32 * t)) * sin (2 * pi * 4150 * t) else 0))])
   BedCrypt -> finishLoop 0.5 (mix ([ gain 0.16 (tone bedLength (\t -> sin (2 * pi * 110 * t) + 0.7 * sin (2 * pi * 110.7 * t) + 0.4 * sin (2 * pi * 164.6 * t))), gain 0.8 (highpass 140 (lowpass 260 (white 44 bedLength))) ]
     ++ [ after at (gain 0.16 (echo 0.21 0.5 5 (drip k))) | (k, at) <- zip [0 ..] [1.7, 4.4, 6.1, 9.6] ]))
+  -- A low roar, and sparks snapping.
+  BedHearth -> finishLoop 0.5 (mix [gain 1.6 (lowpass 220 (lowpass 500 (white 48 bedLength))), gain 0.5 (shape (\t -> let k = ffloor (t * 300) in if hash 49 k 0 > 0.975 then hash 50 k 0 else 0) (highpass 1200 (white 49 bedLength)))])
   where
     breath = white 28 1.8
     creak = shape (swell 0.1 0.7) (mix [gain 1 (resonate 560 70 pulses), gain 0.8 (resonate 1180 90 pulses), gain 0.4 (resonate 2300 140 pulses)])

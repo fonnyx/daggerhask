@@ -59,6 +59,7 @@ data Tex
   | TAshlar | TAshlarWindow | TAshlarDoor
   | TShingle | TSlate | TDoor | TPortal
   | THeath | TMarsh | TSnow | TWater | TThatch
+  | TBoards | TCarpet | TLinen | TGoods | TBottles | TRack | TGlass  -- ^ indoors
   deriving (Eq, Show, Enum, Bounded)
 
 textures :: V.Vector Texture
@@ -112,6 +113,93 @@ paint t x y = case t of
   TThatch
     | y `mod` 16 == 15 -> col Brown (2 + 2 * hash 82 x y)
     | otherwise -> col Tan (4 + fromIntegral (y `mod` 16) * 0.12 + 4 * noise 83 64 (fromIntegral x) (fromIntegral y / 8) + 1.6 * grain 21 x y)
+
+  TBoards       -> boards x y
+  TCarpet
+    | side < 3 || side `elem` [6, 7] -> col Gold (7 + 2 * grain 22 x y)
+    | side > 7 && diamond `elem` [9, 10] -> col Gold (6 + 2 * grain 22 x y)
+    | otherwise -> col Red (4.6 + (if diamond < 9 then 1.4 else 0) + 1.6 * grain 23 x y)
+    where side = min x (63 - x); diamond = abs (2 * x - 63) `div` 2 + abs (2 * (y `mod` 32) - 31) `div` 2
+  TLinen
+    | y > 50 && y < 55 -> col Gold (8 + 2 * grain 24 x y)
+    | otherwise -> col Bone (10.6 + 1.3 * sin (fromIntegral x * pi / 8) + 0.8 * grain 25 x y)
+  TGoods        -> shelves False x y
+  TBottles      -> shelves True x y
+  TRack         -> rack x y
+  TGlass        -> stained x y
+
+-- | Floorboards, four to a tile, with staggered ends.
+boards :: Int -> Int -> Word8
+boards x y
+  | lx == 0 || ly == 0 = col Brown 1.6
+  | lx `elem` [3, 13] && ly `elem` [2, 62] = col Grey 4
+  | otherwise = col Brown (5.4 + 1.8 * hash 84 board 0 + 3.4 * (noise 85 32 (fromIntegral x / 2) (fromIntegral (abs (32 - y)) / 9) - 0.5) + 1.3 * grain 26 x y)
+  where
+    (board, lx) = x `quotRem` 16
+    ly = (y + 27 * board) `mod` 64
+
+-- | Three shelves of things for sale, or of drink.
+shelves :: Bool -> Int -> Int -> Word8
+shelves drink x y
+  | x < 2 || x > 61 = wood Brown 5 x y
+  | ly >= 18 || y == 63 = wood Brown (if ly == 18 then 8 else 5.5) y x
+  | otherwise = maybe (col Brown (1.6 + 0.8 * grain 27 x y - (if ly < 3 then 0.8 else 0))) id thing
+  where
+    (row, ly) = y `quotRem` 21
+    (slot, lx) = (x - 2) `quotRem` 10
+    up = 17 - ly                                     -- texels above the shelf
+    off = abs (fromIntegral lx - 4.5) :: Float
+    pick = hash (if drink then 86 else 87) slot row
+    shine = if lx == 3 then 3.5 else if lx > 6 then -1.6 else 0
+    ramp = [Teal, Red, Leaf, Violet, Gold, Blue] !! hashI 6 88 slot row
+    solid r b = Just (col r (b + shine + grain 28 x y))
+    thing
+      | pick < 0.12 = Nothing
+      | drink && pick < 0.7 || not drink && pick < 0.45 =            -- a bottle
+          if up < 8 && off < 3.6 then solid ramp 6 else if up < 12 && off < 1.6 then solid ramp 7 else if up < 14 && off < 1.6 then solid Brown 9 else Nothing
+      | drink = if up < 7 && off < 3 then solid Grey 8 else if up `elem` [2 .. 5] && lx == 8 then solid Grey 6 else Nothing  -- a tankard
+      | pick < 0.7 = if up < 9 && off < 4.6 then solid Tan (if up == 5 || off > 4 then 4 else 7) else Nothing  -- a box
+      | pick < 0.86 = if fromIntegral up < 9 - off * off * 0.25 then solid Bone 7 else if up < 11 && off < 1.6 then solid Bone 5 else Nothing  -- a sack
+      | otherwise = if up < 9 && off < 4.4 - 0.25 * abs (fromIntegral up - 4) then solid Stone 8 else Nothing  -- a pot
+
+-- | Weapons hung on a boarded wall.
+rack :: Int -> Int -> Word8
+rack x y
+  | min x (63 - x) < 2 || y < 2 || y > 61 = wood Brown 7 x y
+  | otherwise = maybe (if y `elem` [16, 17, 18, 44, 45, 46] then wood Brown (if y `elem` [16, 44] then 8 else 5) y x else col Brown (2.6 + 0.8 * grain 29 x y - (if x `mod` 12 == 0 then 1.4 else 0))) id hung
+  where
+    (slot, lx) = x `quotRem` 16
+    off = abs (2 * lx - 15)                          -- half texels from the middle
+    metal b = Just (col Grey (b + (if lx < 8 then 2.4 else -1) + grain 30 x y))
+    grip = Just (col Brown (6 + (if odd y then 1.5 else 0)))
+    hung = case slot of
+      1 | (2 * lx - 15) ^ (2 :: Int) + (2 * (y - 15)) ^ (2 :: Int) < 130 -> metal (if lx `mod` 4 == 0 then 4 else 7)
+        | off < 3 && y > 15 && y < 54 -> grip
+      2 | off < 4 && y > 18 && y < 36 -> metal 8
+        | off < 9 && y `elem` [36, 37] -> Just (col Gold 9)
+        | off < 4 && y > 37 && y < 46 -> grip
+      n | n /= 1, n /= 2, off < (if y < 10 then 2 else 4) && y > 6 && y < 44 -> metal 8
+        | n /= 1, n /= 2, off < 12 && y `elem` [44, 45] -> Just (col (if n == 0 then Gold else Grey) 8)
+        | n /= 1, n /= 2, off < 4 && y > 45 && y < 56 -> grip
+      _ -> Nothing
+
+-- | A pointed window of coloured glass, with a flame in the middle.
+stained :: Int -> Int -> Word8
+stained x y
+  | outside > 0 = ashlar x y
+  | outside > -3 = col Stone (8 + 2 * grain 31 x y)
+  | lead = col Grey 2
+  | flame < 1 = col Fire (13 - 6 * flame)
+  | flame < 1.7 = col Gold 11
+  | otherwise = col ([Blue, Violet, Blue, Teal, Red] !! hashI 5 89 cx cy) (8 + 3 * hash 90 cx cy + 1.4 * grain 32 x y)
+  where
+    fx = fromIntegral x - 31.5; fy = fromIntegral y :: Float
+    -- Texels outside the opening: straight sides under two crossing arcs.
+    outside | fy > 26 = max (abs fx - 24) (fy - 60)
+            | otherwise = sqrt ((abs fx + 8) ^ (2 :: Int) + (fy - 26) ^ (2 :: Int)) - 32
+    (cx, cy) = ((x + y) `div` 10, (x - y + 64) `div` 10)
+    lead = (x + y) `mod` 10 == 0 || (x - y + 64) `mod` 10 == 0 || x `elem` [31, 32] && flame >= 1.7
+    flame = let t = (fy - 24) / 22 in if t < 0 || t > 1 then 9 else abs fx / (0.5 + 8.5 * t * sqrt (max 0 (1.02 - t)) * 1.6)
 
 ashlar :: Int -> Int -> Word8
 ashlar = blocks Tan 61 16 16 6.8

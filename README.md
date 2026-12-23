@@ -58,6 +58,14 @@ goes. The travel map is quicker for you but not for your character: journeys
 take as long on the clock as walking would. Try to arrive before dark, as wolves
 waylay some of those who travel by night.
 
+## Indoors
+
+Every tavern, shop and chapel can be entered; other houses are locked. Go up to
+the innkeeper, shopkeeper or acolyte and press E for a bed, work, gear or
+healing. The rack on the shop's wall goes straight to the weapons. Taverns are
+quiet by day and crowded in the evening, and the drinkers have rumours of their
+own. Leave by the door you came in. No monster follows you inside.
+
 ## Jobs
 
 Once the elder's quest is done, every tavern has endless work: hunt a named
@@ -65,7 +73,7 @@ monster, recover an heirloom, find someone who went missing, or carry something
 to another settlement. Every job but a delivery has a newly generated crypt,
 usually close by but sometimes near a neighbouring settlement. They grow more
 dangerous, and pay better, as you level and finish more of them. Deliveries are
-paid on arrival; for anything else, go back to the tavern that gave you the job.
+paid by the innkeeper on arrival; for anything else, go back to the tavern that gave you the job.
 The flame mark on the compass and maps shows where to go.
 
 ## Weapons
@@ -128,6 +136,7 @@ and ghouls slow.
 | `World` | Level types and geometry chunks |
 | `Province` | Where settlements, roads and crypts are, and the shape of the ground |
 | `Overworld`, `Dungeon` | Buildings, plants and terrain, made in tiles as needed; the crypt generator |
+| `Interior` | Rooms and their furniture, each at the same coordinates as its building outside |
 | `Atlas` | The painted travel map |
 | `Game` | All rules, as a pure `step` function |
 | `Sound`, `Cues` | Synthesiser and mixer; which game events make which sounds |

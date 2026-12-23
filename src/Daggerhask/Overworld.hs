@@ -1,6 +1,9 @@
 -- | The surface of the province: terrain, buildings, plants and the way they
 -- are cut into tiles, over the plan in "Daggerhask.Province".
-module Daggerhask.Overworld (buildWilds, folkOf, arrival) where
+module Daggerhask.Overworld
+  ( buildWilds, folkOf, arrival
+  , Building (..), Facing (..), Bay (..), buildings, buildingsNear, bayAt, storey, doorOf, halfX, halfZ
+  ) where
 
 import Data.List (sortOn)
 import qualified Data.Map.Strict as M
@@ -217,6 +220,22 @@ doorOf b = case bFacing b of
   West  -> (bX b - halfX b, bZ b + off (bNZ b))
   where off n = (fromIntegral (n `div` 2) + 0.5 - fromIntegral n / 2) * bay
 
+-- | Height of a storey.
+storey :: Float
+storey = 3.2
+
+data Bay = Plain | Windowed | Doored
+
+-- | What is in a bay of a wall, on some storey. The same from both sides.
+bayAt :: Building -> Facing -> Int -> Int -> Bay
+bayAt b f i s
+  | f == bFacing b && s == 0 && i == n `div` 2 = Doored
+  | hash (230 + s + 4 * side) (round (bX b)) (round (bZ b) + i) < 0.62 = Windowed
+  | otherwise = Plain
+  where
+    n = if f `elem` [North, South] then bNX b else bNZ b
+    side = case f of North -> 0; South -> 1; East -> 2; West -> 3 :: Int
+
 buildingTris :: Building -> [Tri]
 buildingTris b = concat [wall f | f <- [North, South, East, West]] ++ roof
   where
@@ -224,7 +243,6 @@ buildingTris b = concat [wall f | f <- [North, South, East, West]] ++ roof
     z0 = bZ b - halfZ b; z1 = bZ b + halfZ b
     (doorX, doorZ) = doorOf b
     y0 = if isCrypt b then groundAt doorX (doorZ - 0.5) else minimum [ groundAt x z | x <- [x0, x1], z <- [z0, z1] ]
-    storey = 3.2
     top = y0 + storey * fromIntegral (bStories b)
     light f = case f of South -> 0.95; East -> 0.86; West -> 0.66; North -> 0.56
     (plain, windowed, doored)
@@ -242,11 +260,7 @@ buildingTris b = concat [wall f | f <- [North, South, East, West]] ++ roof
         point i = let d = fromIntegral i * bay in case f of
           South -> (x0 + d, z0); North -> (x0 + d, z1)
           East -> (x1, z0 + d); West -> (x0, z0 + d)
-        tex i s
-          | f == bFacing b && s == 0 && i == n `div` 2 = doored
-          | hash (230 + s + 4 * fromEnum' f) (round (bX b)) (round (bZ b) + i) < 0.62 = windowed
-          | otherwise = plain
-    fromEnum' f = case f of North -> 0; South -> 1; East -> 2; West -> 3 :: Int
+        tex i s = case bayAt b f i s of Doored -> doored; Windowed -> windowed; Plain -> plain
     over = 0.55
     roofTex | bStone b = TSlate | bThatch b = TThatch | otherwise = TShingle
     gable = if bStone b then TAshlar else TTimber

@@ -13,6 +13,8 @@ import Daggerhask.Palette
 import Daggerhask.Texture
 
 data Look = LRat | LSkeleton | LGhoul | LLich | LWolf | LWraith | LMimic | LCaller | LElder | LVillager !Int
+  | LInnkeeper | LMerchant | LAcolyte
+  | LPatron !Int  -- ^ sitting on a stool with a drink, which is raised in 'FWindup'
   deriving (Eq, Ord, Show, Read)
 
 -- | Everything that attacks the player.
@@ -27,6 +29,7 @@ data Sprite
   | SReeds | SDeadTree | SHeather | SSign
   | STorch !Int | SFire !Int | SFrost !Int | SGold | SPotion | SRelic
   | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1
+  | SStool | STankard | SCandle !Int | SCandles !Int | SLamp !Int | SHearth !Int | SMail  -- ^ furnishings
   | SMob !Look !MobFrame
   | SIce !Look !MobFrame  -- ^ the same, frozen stiff
   deriving (Eq, Ord, Show)
@@ -34,9 +37,10 @@ data Sprite
 -- | Every sprite the game can show, for building a cache up front.
 allSprites :: [Sprite]
 allSprites =
-  [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SReeds, SDeadTree, SHeather, SSign, SGold, SPotion, SRelic]
-  ++ [ f i | f <- [STorch, SFire, SFrost, SLure], i <- [0, 1] ]
+  [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SReeds, SDeadTree, SHeather, SSign, SGold, SPotion, SRelic, SStool, STankard, SMail]
+  ++ [ f i | f <- [STorch, SFire, SFrost, SLure, SCandle, SCandles, SLamp, SHearth], i <- [0, 1] ]
   ++ [ SMob l f | l <- monsters ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
+  ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
   ++ [ SIce l f | l <- monsters, f <- [FIdle, FWalkA, FWalkB] ]
 
 -- Painted back to front; coordinates are texels, y down.
@@ -46,6 +50,15 @@ data Prim
   | Foliage !Ramp !Float !Float !Float !Float !Float            -- ^ ragged ellipse
   | Bar !Ramp !Float !Float !Float !Float !Float !Float !Float  -- ^ flat two-tone blade, as Cap
   | Glow !Ramp !Float !Float !Float !Float !Float               -- ^ unlit ellipse, bright in the middle
+
+-- | A primitive moved down the image.
+lowered :: Float -> Prim -> Prim
+lowered d p = case p of
+  Cap r b x1 y1 r1 x2 y2 r2 -> Cap r b x1 (y1 + d) r1 x2 (y2 + d) r2
+  Bar r b x1 y1 r1 x2 y2 r2 -> Bar r b x1 (y1 + d) r1 x2 (y2 + d) r2
+  Ell r b cx cy rx ry -> Ell r b cx (cy + d) rx ry
+  Foliage r b cx cy rx ry -> Foliage r b cx (cy + d) rx ry
+  Glow r b cx cy rx ry -> Glow r b cx (cy + d) rx ry
 
 -- | Colour of a primitive at a texel, or 0 if it does not cover it.
 shadeAt :: Int -> Int -> Prim -> Word8
@@ -130,6 +143,20 @@ sprite s = case s of
   SRelic -> render 32 32
     [ Glow Violet 2 16 15 15 14, Cap Gold 8 16 28 6 16 28 6, Cap Gold 9 16 26 2 16 17 2
     , Ell Gold 9 16 11 9 8, Glow Violet 9 16 6 7 2.5 ]
+  SStool -> render 32 32 [Bar Brown 3 8 12 1.6 5 31 1.4, Bar Brown 3 24 12 1.6 27 31 1.4, Bar Brown 4 16 12 1.6 16 31 1.4, Ell Brown 4 16 10 13 4.6, Ell Brown 7 16 8 13 4]
+  STankard -> render 32 32 [Bar Brown 5 23 14 1.6 28 18 1.6, Bar Brown 5 28 18 1.6 23 25 1.6, Cap Brown 6 15 14 8 15 25 8, Bar Grey 7 6 17 1.2 24 17 1.2, Bar Grey 7 6 26 1.2 24 26 1.2, Ell Bone 11 15 9 8.4 3.6]
+  SCandle f -> render 32 32 [Ell Gold 5 16 29 9 2.6, Cap Bone 9 16 18 2.6 16 27 2.8, Glow Fire 6 (16 + j f * 0.3) 11 3 6, Glow Fire 11 16 12.5 1.6 3.4]
+  -- Three candles on a tall iron stand.
+  SCandles f -> render 32 128 ([Cap Grey 4 16 122 1.6 16 36 1.6, Ell Grey 4 16 124 9 3, Bar Grey 5 5 36 1.4 27 36 1.4]
+    ++ concat [ [Cap Bone 9 x (y + 14) 2 x 33 2.2, Glow Fire 6 (x + j f * 0.3) (y + 6) 2.6 6, Glow Fire 11 x (y + 7.5) 1.4 3.4] | (x, y) <- [(5.5, 6), (16, 0), (26.5, 6)] ])
+  SLamp f -> render 32 64 [ Bar Grey 4 16 0 0.8 16 32 0.8, Glow Fire (7 + j f * 0.4) 16 47 7 9, Glow Fire 11 16 (48 + j f * 0.3) 3 5
+    , Bar Grey 4 8 38 1 8 58 1, Bar Grey 4 24 38 1 24 58 1, Cap Grey 5 9 37 2.4 23 37 2.4, Cap Grey 4 16 32 2 16 35 5, Cap Grey 5 9 59 2.2 23 59 2.2 ]
+  SHearth f -> render 64 64 ([Cap Brown 3 8 58 4.4 56 60 4.4, Cap Brown 4 14 61 4 50 55 4]
+    ++ [ Glow Fire b (x + way * j f) (46 - h) (6 + w) (h + 12) | (x, h, w, b, way) <- [(16, 2, 2, 3, 1), (48, 4, 2, 3, -1), (32, 14, 6, 3, -1), (24, 6, 3, 6, 1), (41, 5, 3, 6, 1), (32, 8, 3, 7, 1), (31, 0, 5, 10, -1)] ])
+  -- Mail and a helmet on a wooden stand.
+  SMail -> render 64 128 ([Cap Brown 4 32 124 2.4 32 60 2.4, Bar Brown 5 18 124 2.4 46 124 2.4, Cap Grey 5 20 48 6 14 66 5, Cap Grey 5 44 48 6 50 66 5, Cap Grey 6 32 50 12.5 32 80 12, Ell Grey 4 32 90 13.5 6]
+    ++ [ Glow Grey (3 + 3 * hash 39 a b) (20.5 + 3 * fromIntegral a + (if odd b then 1.5 else 0)) (45 + 3.4 * fromIntegral b) 0.9 0.9 | b <- [0 .. 13 :: Int], a <- [0 .. 7 :: Int] ]
+    ++ [Bar Brown 5 20 76 2 44 76 2, Ell Grey 8 32 24 9 11, Bar Grey 2 26 24 1.2 38 24 1.2, Bar Grey 9 32 14 1.4 32 34 1.4])
   SMob l FCorpse -> corpse l
   SMob LRat f -> render 64 64 (rat f)
   SMob LMimic f -> render 64 64 (mimic f)
@@ -216,6 +243,16 @@ figure l f = case l of
   LElder -> robe Blue 5 ++ arms Blue 6 4.5 3.5 ++ headOf Bone ++ [Ell Bone 9 32 32 5.5 9, Bar Gold 8 24 68 1.8 40 68 1.8] ++ staff
   LVillager n | odd n -> robe (dress n) 6 ++ [Cap (dress (n + 3)) 7 32 42 9 32 58 7] ++ arms (dress n) 7 3.4 2.6 ++ headOf (hair n) ++ [Cap (hair n) 5 24 20 3 23 34 2.4, Cap (hair n) 5 40 20 3 41 34 2.4]
               | otherwise -> legs Brown 4 4.6 3.4 ++ [Cap (dress n) 6 32 42 10.5 32 68 9, Bar Brown 3 22 70 2 42 70 2] ++ arms (dress n) 6 4 3 ++ headOf (hair n)
+  LInnkeeper -> legs Brown 4 5.4 4 ++ [Cap Tan 7 32 44 12.5 32 64 13.5, Ell Tan 6 32 70 14 9, Bar Bone 11 32 50 8 32 94 11, Bar Bone 9 20 70 1.4 44 70 1.4] ++ arms Tan 7 5 4
+    ++ headOf Brown ++ [Ell Brown 5 32 26 5.6 2.2, Bar Bone 12 41 38 3 45 58 3.4]
+  LMerchant -> robe Teal 6 ++ [Cap Red 5 32 44 8 32 62 7, Bar Gold 9 23 68 2 41 68 2, Ell Brown 5 42 74 4 5] ++ arms Teal 7 4.6 3.6 ++ headOf Grey ++ [Ell Grey 9 32 29 5 5.6, Cap Red 5 23 12 3.4 41 12 3.4, Ell Red 6 32 9 9 6]
+  LAcolyte -> robe Bone 7 ++ arms Bone 8 5 4 ++ [Ell Bone 6 32 20 10.6 12.6] ++ headOf Brown ++ [Bar Gold 9 27 40 1.8 26 112 2.2, Bar Gold 9 37 40 1.8 38 112 2.2, Glow Fire 8 32 52 2.6 5]
+  LPatron n -> [Bar Brown 3 22 100 1.6 19 126 1.6, Bar Brown 3 42 100 1.6 45 126 1.6, Ell Brown 5 32 101 14 4.4]
+    ++ [ Cap leg 5 x 98 5.4 (x + d) 101 5.2 | (x, d) <- [(27, -2), (37, 2)], let leg = if odd n then dress n else Brown ]
+    ++ [ Cap (if odd n then dress n else Brown) 5 x 102 5 x 117 3.8 | x <- [24.5, 39.5] ] ++ [ Ell Brown 3 x 122 5 4 | x <- [23.5, 40.5] ]
+    ++ map (lowered 27) ([Cap (dress n) 6 32 42 10.5 32 66 9.5] ++ [ Cap (dress (n + 3)) 7 32 43 8.5 32 56 7 | odd n ] ++ headOf (hair n)
+      ++ concat [ [Cap (hair n) 5 24 20 3 23 34 2.4, Cap (hair n) 5 40 20 3 41 34 2.4] | odd n ] ++ arms (dress n) 7 3.8 3
+      ++ [Cap Brown 7 (hx - 4) (hy - 4) 3.6 (hx - 4) (hy + 2) 3.6, Ell Bone 11 (hx - 4) (hy - 7) 3.6 1.6])
   LRat -> rat f
   LMimic -> mimic f
   LWolf -> wolf f
@@ -229,13 +266,15 @@ figure l f = case l of
     robe r b = Cap r b 32 44 10 32 62 9 : Cap r b 32 66 10 32 112 17 : Ell r (b - 2) 32 118 17 7
       : [ Bar r (b - 1) (32 + x * 0.5) 70 1.4 (32 + x) 120 2.2 | x <- [-11, -3 + s * 0.6, 7 + s * 0.6] ]
     (hx, hy) = case f of
+      _ | LPatron _ <- l -> if f == FWindup then (40, 35) else (46, 60)
       FWindup -> (52, 14); FStrike | hostile -> (40, 62)
       _ | l == LGhoul -> (46, 50 + s); _ -> (48, 74 - s)
     arms r b hi lo =
       [ Cap r b 21 42 hi 17 58 lo, Cap r b 17 58 lo lhx lhy lo, Ell handR 7 lhx lhy 3 3.4
       , Cap r (b + 1) 43 42 hi ex ey lo, Cap r (b + 1) ex ey lo hx hy lo, Ell handR 8 hx hy 3 3.4 ]
     (lhx, lhy) = if l == LGhoul then (20, 48 - s) else (17 - s * 0.4, 74 + s)
-    (ex, ey) = if f == FWindup then (52, 32) else (47, 58)
+    (ex, ey) | LPatron _ <- l = (50, 54)
+             | otherwise = if f == FWindup then (52, 32) else (47, 58)
     handR = case l of LSkeleton -> Bone; LLich -> Bone; LGhoul -> Moss; LWraith -> Bone; LCaller -> Bone; _ -> Skin
     spine = Cap Bone 5 32 34 2 32 72 2 : Ell Bone 5 32 72 8 4
       : concat [ [Cap Bone 6 (32 - w) (y + 2) 1.2 32 y 1.4, Cap Bone 6 32 y 1.4 (32 + w) (y + 2) 1.2]
@@ -347,19 +386,13 @@ castFrame :: Int -> Texture
 castFrame i = castImages V.! max 0 (min (castFrames - 1) i)
 
 castImages :: V.Vector Texture
-castImages = V.fromList [ render 160 200 (map (lower d) arm) | d <- [34, 8, 0, 0, 2, 8, 24, 48, 76] ]
+castImages = V.fromList [ render 160 200 (map (lowered d) arm) | d <- [34, 8, 0, 0, 2, 8, 24, 48, 76] ]
   where
     -- The back of an open left hand, thumb towards the middle of the screen.
     arm = [ Cap Brown 5 58 262 24 86 194 14, Cap Brown 7 82 194 13.5 88 188 13, Cap Skin 6 88 184 8.5 94 166 10.5, Ell Skin 7 95 160 12.5 12 ]
       ++ [ Cap Skin 7 103 168 5 113 156 4, Cap Skin 8 113 156 4 119 145 2.8 ]
       ++ concat [ [Cap Skin 7 bx by 3.6 mx my 3.3, Cap Skin 8 mx my 3.3 tx ty 2.4]
                 | (bx, by, mx, my, tx, ty) <- [(86, 156, 80, 143, 77, 132), (92, 152, 89, 137, 88, 123), (98, 152, 99, 136, 101, 122), (104, 155, 108, 141, 112, 129)] ]
-    lower d p = case p of
-      Cap r b x1 y1 r1 x2 y2 r2 -> Cap r b x1 (y1 + d) r1 x2 (y2 + d) r2
-      Bar r b x1 y1 r1 x2 y2 r2 -> Bar r b x1 (y1 + d) r1 x2 (y2 + d) r2
-      Ell r b cx cy rx ry -> Ell r b cx (cy + d) rx ry
-      Foliage r b cx cy rx ry -> Foliage r b cx (cy + d) rx ry
-      Glow r b cx cy rx ry -> Glow r b cx (cy + d) rx ry
 
 -- | A weapon in the right hand, given where the hand is and where the tip of
 -- a sword would be. Shorter weapons stop short of it.

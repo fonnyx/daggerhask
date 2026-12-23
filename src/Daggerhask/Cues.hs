@@ -6,6 +6,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 
 import Daggerhask.Game
+import Daggerhask.Interior (Room (..), roomAt)
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..))
@@ -17,12 +18,21 @@ bedLevel g s = case s of
   BedCrypt | gArea g == Crypt -> 0.8
   BedNight | outdoors && isNight g -> 0.7
   BedDay | outdoors && not (isNight g) -> 0.6
+  -- Indoors the outside is faint, and a tavern has its fire.
+  BedNight | gArea g == Indoors && isNight g -> 0.12
+  BedDay | gArea g == Indoors && not (isNight g) -> 0.12
+  BedHearth | roomUse g == Just Tavern -> 0.5
   _ -> 0
   where outdoors = gArea g == Wilds
 
+-- | What the building the player is in is for, if they are in one.
+roomUse :: Game -> Maybe Service
+roomUse g | gArea g == Indoors = rmUse <$> roomAt (plX (gPlayer g)) (plZ (gPlayer g))
+          | otherwise = Nothing
+
 cuesBetween :: World -> Game -> Game -> [Cue]
 cuesBetween world old new
-  | gArea old /= gArea new = [Cue Gate 0.8 0 1]
+  | gArea old /= gArea new = [if Indoors `elem` [gArea old, gArea new] then Cue DoorCreak 0.7 0 1 else Cue Gate 0.8 0 1]
   | otherwise = concat [body, menus, purse, doors, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
   where
     p = gPlayer old; q = gPlayer new
@@ -42,7 +52,10 @@ cuesBetween world old new
         g = loud * (if clear then 1 else 0.4) / (1 + (d / 5) * (d / 5))
         pan = 0.85 * min 1 (d / 1.5) * sin (atan2 dx dz - plYaw q)
 
-    footstep = if gArea new == Crypt then StepStone else StepDirt
+    footstep = case gArea new of
+      Wilds -> StepDirt
+      Indoors | roomUse new /= Just Temple -> StepWood
+      _ -> StepStone
     ran = plFatigue q < plFatigue p
     body = when' (ffloor (plBob p / pi) /= ffloor (plBob q / pi)) (here footstep (if ran then 0.42 else 0.28))
       ++ when' (plVelY p < -3 && plVelY q == 0) (here footstep 0.6)

@@ -19,6 +19,7 @@ import qualified Data.Vector as V
 import Text.Read (readMaybe)
 
 import Daggerhask.Dungeon (CryptSpec (..), Goal (..), buildCrypt)
+import Daggerhask.Interior (Room (..), buildIndoors, roomAt, roomBehind)
 import Daggerhask.Noise (ffloor, hash, hashI)
 import Daggerhask.Overworld (arrival, buildWilds, folkOf)
 import Daggerhask.Province
@@ -26,10 +27,10 @@ import Daggerhask.Sprites (Look (..), Material (..), SwingDir (..), Weapon (..),
 import Daggerhask.World
 
 -- | Static levels, rebuilt from the seed rather than saved.
-data World = World { wWilds, wCrypt :: Level, wSpec :: CryptSpec }
+data World = World { wWilds, wCrypt, wIndoors :: Level, wSpec :: CryptSpec }
 
 buildWorld :: Int -> World
-buildWorld seed = World buildWilds (buildCrypt spec) spec
+buildWorld seed = World buildWilds (buildCrypt spec) buildIndoors spec
   where spec = CryptSpec seed 0 Story
 
 -- | The world with whichever crypt the game now needs. Call after 'step',
@@ -43,6 +44,7 @@ worldFor w g
 level :: World -> Area -> Level
 level w Wilds = wWilds w
 level w Crypt = wCrypt w
+level w Indoors = wIndoors w
 
 -- | Body armour, from worst to best.
 data Armour = Clothes | Leather | Chain | Plate
@@ -399,6 +401,8 @@ nameOf l = case l of
   LWolf -> "wolf"; LWraith -> "wraith"; LMimic -> "mimic"; LCaller -> "gravecaller"
   LElder -> "Elder Maerwyn"
   LVillager n -> ["Tobin", "Ysolde", "Garrick", "Linnet", "Corwin", "Hesper"] !! (n `mod` 6)
+  LPatron n -> ["Hob", "Agnes", "Diccon", "Marjory", "Rafe", "Edith"] !! (n `mod` 6)
+  LInnkeeper -> "Innkeeper"; LMerchant -> "Shopkeeper"; LAcolyte -> "Acolyte"
 
 -- Helpers --------------------------------------------------------------------
 
@@ -511,7 +515,10 @@ movePlayer world dt inp g = (if running then practise plAthletics (\v q -> q { p
     dx = (sin yaw * f + cos yaw * s) * speed * dt
     dz = (cos yaw * f - sin yaw * s) * speed * dt
     (x, z) = slide world g 0.35 (plY p) (plX p, plZ p) (dx, dz)
-    ground = lvFloor lv x z
+    -- Furniture bears anyone with so much as a foot on it. They would sink in
+    -- beside it otherwise, and be held fast.
+    ground | gArea g == Indoors = maximum (lvFloor lv x z : [ h | i <- [-0.35, 0, 0.35], j <- [-0.35, 0, 0.35], let h = lvFloor lv (x + i) (z + j), h <= plY p + 0.65 ])
+           | otherwise = lvFloor lv x z
     gap = plY p - ground
     jumping = inJump inp && gap < 0.1 && plFatigue p > 5
     vel = if jumping then 4.4 else plVelY p
@@ -577,15 +584,28 @@ useThing world inp g
       EnterCrypt i | i == openSite g -> say "The air turns cold and stale." (travel Crypt (lvStart (wCrypt world)))
                    | otherwise -> say "The way is barred. You have no business here." g
       LeaveCrypt -> say "You step out into the open air." (travel Wilds (outside (wWilds world)))
+      LeaveHouse | Just r <- roomAt (plX (gPlayer g)) (plZ (gPlayer g)) -> travel Wilds (rmOutside r)
+                 | otherwise -> g
+      s | s `elem` [Tavern, Store, Temple], Just r <- roomBehind (ptX q) (ptZ q) -> peopled (travel Indoors (rmInside r))
       House | isNight g -> say "The door is barred for the night." g
             | otherwise -> say "The door is locked. Nobody answers." g
       Signpost i -> g { gScreen = Talk (ptName q) (signText (signs !! i)) Nothing }
-      s -> g { gScreen = Talk (ptName q) (greeting s) (Just s) }
+      s -> serve (ptName q) s g
     outside lv = case [ q | q <- lvPortals lv, ptService q == EnterCrypt (openSite g) ] of
       (q : _) -> (ptX q, ptZ q - 1.6, pi)
       [] -> lvStart lv
     travel a (x, z, yaw) = onPlayer (\p -> p { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw, plPitch = 0, plVelY = 0 })
                              g { gArea = a, gShots = [], gSwing = Nothing, gCast = Nothing }
+
+-- | Fill the room the player is in with whoever is there at this hour.
+peopled :: Game -> Game
+peopled g = case roomAt (plX (gPlayer g)) (plZ (gPlayer g)) of
+  Just r | gArea g == Indoors -> setMobs [ Mob l x z (maxHealthOf l) 0 0 Calm | (l, x, z) <- rmFolk r (gClock g) ] g
+  _ -> g
+
+-- | Open a service's menu.
+serve :: String -> Service -> Game -> Game
+serve who s g = g { gScreen = Talk who (greeting s) (Just s) }
 
 signText :: Sign -> String
 signText s = unlines [ tnName t ++ ", " ++ km (sqrt ((tnX t - sgX s) ^ (2 :: Int) + (tnZ t - sgZ s) ^ (2 :: Int))) ++ " " ++ bearingName (tnX t - sgX s) (tnZ t - sgZ s) | t <- map townAt (sgLeads s) ]
@@ -595,7 +615,8 @@ greeting :: Service -> String
 greeting s = case s of
   Tavern -> "A low fire, a sour smell of ale. \"Bed's clean enough. Mostly.\""
   Store -> "Blades on the wall, mail on a stand, stoppered glass on the shelves. \"Going up to the crypt? Not dressed like that.\""
-  Temple -> "A single flame burns without smoke. The acolyte looks over your wounds."
+  Temple -> "The acolyte looks over your wounds. \"Sit where the flame can see you. The chapel asks a little for its upkeep.\""
+  WeaponRack -> "Oiled and hung with care, each with its price on a tag."
   _ -> ""
 
 -- | Numbered options offered by a service.
@@ -638,7 +659,7 @@ choices s g = case s of
     pay n act h
       | plGold (gPlayer h) >= n = act (onPlayer (\p -> p { plGold = plGold p - n }) h)
       | otherwise = say "You cannot afford that." h
-    sleepTill hour s h = say s (onPlayer refresh h { gClock = nextTime (hour * 60) (gClock h) })
+    sleepTill hour s h = say s (peopled (onPlayer refresh h { gClock = nextTime (hour * 60) (gClock h) }))
     refresh p = p { plHealth = plMaxHealth p, plFatigue = plMaxFatigue p, plMagicka = plMaxMagicka p }
     nextTime m t = fromIntegral (ffloor ((t - m) / 1440) + 1) * 1440 + m
 
@@ -649,10 +670,22 @@ talkTo LElder g = case gQuest g of
   Recovered -> say "You receive 200 gold." (onPlayer (\p -> p { plGold = plGold p + 200 }) g { gQuest = Rewarded, gScreen = Victory })
   Rewarded -> talk "\"Harrowmere sleeps soundly, thanks to you. If you want more work, ask at the Drowned Lantern.\"" g
   where talk s h = h { gScreen = Talk (nameOf LElder) s Nothing }
+talkTo LInnkeeper g = serve (tnTavern (here g)) Tavern g
+talkTo LMerchant g = serve (tnStore (here g)) Store g
+talkTo LAcolyte g = serve (tnTemple (here g)) Temple g
 talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1) (floor (r * fromIntegral (length rumours)))) Nothing }
   where
     (r, g') = roll g
-    rumours = if tnId (here g) == 0 then ofHarrowmere else ofElsewhere (here g)
+    rumours | LPatron _ <- l = overAle
+            | tnId (here g) == 0 = ofHarrowmere
+            | otherwise = ofElsewhere (here g)
+    overAle =
+      [ "\"Pull up a stool. Mind that one, it's got a short leg.\""
+      , "\"I'd go down a crypt myself, if it weren't for my knees.\""
+      , "\"It fills up in here after dark. Nobody likes the walk home.\""
+      , "\"The beds are clean. It's the snoring through the wall you pay for.\"" ]
+      ++ [ "\"I walked here from " ++ tnName o ++ ". Never again without a dagger. Wolves.\"" | o <- neighbours (here g) ]
+      ++ common
     ofElsewhere t =
       [ "\"You've found " ++ tnName t ++ ". Not much of a " ++ kindName (tnKind t) ++ ", but it's ours.\""
       , "\"There's beds at " ++ lowerThe (tnTavern t) ++ ", if you've eight gold.\"" ]
@@ -863,11 +896,13 @@ objective world g
       Nothing -> case gQuest g of
         Seeking -> gate
         Rewarded -> tavern home
-        _ -> case [ (mbX m, mbZ m) | m <- mobsHere g, mbLook m == LElder ] of (p : _) -> Just p; [] -> Nothing
+        _ -> case [ (mbX m, mbZ m) | m <- M.findWithDefault [] Wilds (gMobs g), mbLook m == LElder ] of (p : _) -> Just p; [] -> Nothing
   where
     done = maybe (gQuest g == Recovered) ((== Fulfilled) . jbState) (gJob g)
     gate = portal (EnterCrypt (openSite g)) (wWilds world)
-    tavern t = case [ (ptX q, ptZ q) | q <- lvPortals (wWilds world), ptService q == Tavern, fst (townNear (ptX q) (ptZ q)) `is` t ] of (p : _) -> Just p; [] -> Nothing
+    -- Once inside, to whoever keeps the bar.
+    tavern t | gArea g == Indoors, here g `is` t, p : _ <- [ (mbX m, mbZ m) | m <- mobsHere g, mbLook m == LInnkeeper ] = Just p
+             | otherwise = case [ (ptX q, ptZ q) | q <- lvPortals (wWilds world), ptService q == Tavern, fst (townNear (ptX q) (ptZ q)) `is` t ] of (p : _) -> Just p; [] -> Nothing
     is a b = tnId a == tnId b
     portal s lv = case [ (ptX q, ptZ q) | q <- lvPortals lv, ptService q == s ] of (p : _) -> Just p; [] -> Nothing
 
@@ -1169,7 +1204,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
         hex = let k = 8 / max 0.1 d; y = lvFloor lv (mbX m) (mbZ m) + 1.5
               in Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife Firebolt False
         wander
-          | l == LElder || gArea g == Crypt || d < 3 = put m { mbAnim = 0 } g
+          | l == LElder || gArea g /= Wilds || d < 3 = put m { mbAnim = 0 } g
           | otherwise =
               -- Pick a new heading every few seconds; stand still a third of the time.
               let beat = ffloor (mbAnim m / 4) + i * 57

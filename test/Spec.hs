@@ -17,6 +17,7 @@ import Daggerhask.Cues
 import Daggerhask.Dungeon
 import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
+import Daggerhask.Interior (Room (..), roomAt, roomBehind)
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Overworld (arrival, folkOf)
 import Daggerhask.Province hiding (centre)
@@ -111,6 +112,14 @@ tests =
     , ("jobs: pay is collected where the job was given, and nowhere else", payAtHome)
     , ("jobs: a delivery is paid on arrival, and opens no crypt", deliveriesPay)
     , ("jobs: one saved before the province still loads and pays", oldJobLoads)
+    , ("interiors: every tavern, shop and chapel can be entered, crossed to its keeper, and left", null badRooms)
+    , ("interiors: nobody and nothing stands in a wall or furniture", null misplacedIndoors)
+    , ("interiors: walls and furniture hold walkers, who never get stuck", all roomFuzz [1 .. 8])
+    , ("interiors: taverns fill in the evening, and after resting until night", tavernsFill)
+    , ("interiors: the weapon rack sells weapons", rackSells)
+    , ("interiors: a game saved indoors loads", savedIndoors)
+    , ("interiors: the compass leads to the innkeeper, and out again to other places", compassIndoors)
+    , ("interiors: no setting out, wolves or wandering indoors", quietIndoors)
     , ("travel: every settlement and crypt errand can be reached by day", travelReaches)
     , ("travel: the direction keys can pick out every settlement", travelPicks)
     , ("travel: wolves waylay some travellers after dark, on open road", travelAmbush)
@@ -144,7 +153,7 @@ bossDistance p = M.findWithDefault 0 (plBoss p) (reachable (plCells p) (plStart 
 misplaced :: World -> [String]
 misplaced w = concat
   [ [ show (lvArea lv) ++ " " ++ what | (what, x, z) <- points, lvSolid lv x z ]
-  | a <- [Wilds, Crypt], let lv = level w a, let (sx, sz, _) = lvStart lv
+  | a <- [Wilds, Crypt, Indoors], let lv = level w a, let (sx, sz, _) = lvStart lv
   , let points = ("start", sx, sz) : [ (show l, x, z) | (l, x, z) <- lvSpawns lv ] ++ [ (show l, x, z) | (l, x, z) <- lvLoot lv ] ]
 
 fuzz :: Int -> Bool
@@ -574,6 +583,9 @@ missingCues =
       , ("drinking", heard noInput { inDrink = True } 1 start, [Drink])
       , ("talking", heard noInput { inUse = True } 1 (place 259 250.4 0), [Page])
       , ("shopping", heard noInput { inChoice = Just 1 } 1 start { gScreen = Talk "" "" (Just Store) }, [Coins, Glass])
+      , ("walking on boards", heard noInput { inForward = 1 } 20 (enterRoom (tavernIn home) start), [StepWood])
+      , ("walking in a chapel", heard noInput { inForward = 1 } 20 (enterRoom (doorIn Temple home) start), [StepStone])
+      , ("entering a tavern", let (x, z, yaw) = outsideOf (tavernIn home) in heard noInput { inUse = True } 1 (place x z (yaw + pi)), [DoorCreak])
       , ("entering the crypt", heard noInput { inUse = True } 1 (place 256 375 0), [Gate])
       , ("a door", heard noInput 60 empty { gDoors = M.fromList [ (i, DoorState 1 False) | i <- [0 .. 20] ] }, [DoorThud])
       , ("dying", cuesBetween world start start { gScreen = Slain }, [Groan])
@@ -635,17 +647,58 @@ playJobs n g0 = case gJob taken of
   Nothing -> []
   Just j -> (j, paid) : playJobs (n - 1) paid
   where
-    taken = choose "Take the job" (choose "Ask about work" (tavern g0))
+    taken = tavern (choose "Take the job" . choose "Ask about work") g0
     w = worldFor world taken
     paid = case maybe Fetch jbGoal (gJob taken) of
-      Deliver i -> choose "Hand over" (useAt w (tavernIn (townAt i)) (1.5, 0) taken)
-      _ -> choose "Collect your pay" (tavern (delve w (enter taken)))
+      Deliver i -> visiting (townAt i) (choose "Hand over") taken
+      _ -> tavern (choose "Collect your pay") (delve w (enter taken))
     enter g = useAt w (portalAt (EnterCrypt (maybe 0 jbSite (gJob g))) (wWilds w)) (0, -1.5) g
-    tavern = useAt world (tavernIn (townAt (maybe 0 jbHome (gJob g0)))) (1.5, 0)
+    tavern = visiting (townAt (maybe 0 jbHome (gJob g0)))
 
 -- | The tavern door in a settlement.
 tavernIn :: Town -> (Float, Float)
-tavernIn t = case [ (ptX q, ptZ q) | q <- lvPortals (wWilds world), ptService q == Tavern, tnId (fst (townNear (ptX q) (ptZ q))) == tnId t ] of (q : _) -> q; [] -> (0, 0)
+tavernIn = doorIn Tavern
+
+doorIn :: Service -> Town -> (Float, Float)
+doorIn s t = case [ d | (s', i, d) <- serviceDoors, s' == s, i == tnId t ] of (q : _) -> q; [] -> (0, 0)
+
+-- | The door of every tavern, shop and chapel, with its settlement.
+serviceDoors :: [(Service, Int, (Float, Float))]
+serviceDoors = [ (ptService q, tnId (fst (townNear (ptX q) (ptZ q))), (ptX q, ptZ q)) | q <- lvPortals (wWilds world), ptService q `elem` [Tavern, Store, Temple] ]
+
+-- | Where someone stands to knock, facing away.
+outsideOf :: (Float, Float) -> (Float, Float, Float)
+outsideOf (x, z) = maybe (x, z, 0) rmOutside (roomBehind x z)
+
+-- | Go up to a door on the surface and in.
+enterRoom :: (Float, Float) -> Game -> Game
+enterRoom d@(x, z) = useAt world d (ox - x, oz - z) where (ox, oz, _) = outsideOf d
+
+-- | Walk to a place in the same room, or for as long as that should take.
+crossTo :: Float -> (Float, Float) -> Game -> Game
+crossTo reach t g0 = go (200 :: Int) g0
+  where go n g | n == 0 || near t g < reach = g
+               | otherwise = go (n - 1) (act world (toward t g) g)
+
+-- | Walk from the door to whoever keeps a place, and talk to them.
+meetKeeper :: Game -> Game
+meetKeeper g = case roomMobs g of
+  m : _ -> let t = (mbX m, mbZ m); g' = crossTo 2.6 t g in act world noInput { inUse = True, inTurn = bearing t g' } g'
+  [] -> g
+
+-- | Walk back to the door of a room and leave.
+leaveRoom :: Game -> Game
+leaveRoom g0 = act world noInput { inUse = True, inTurn = bearing door g } g
+  where
+    door = case roomAt (plX (gPlayer g0)) (plZ (gPlayer g0)) of Just r | q : _ <- rmPortals r -> (ptX q, ptZ q); _ -> (0, 0)
+    g = crossTo 1.2 door g0 { gScreen = Playing }
+
+-- | Do something with the innkeeper's menu, there and back.
+visiting :: Town -> (Game -> Game) -> Game -> Game
+visiting t f = leaveRoom . f . meetKeeper . enterRoom (tavernIn t)
+
+roomMobs :: Game -> [Mob]
+roomMobs = M.findWithDefault [] Indoors . gMobs
 
 -- | Stand somewhere near a point on the surface, facing it, and press use.
 useAt :: World -> (Float, Float) -> (Float, Float) -> Game -> Game
@@ -884,6 +937,64 @@ signsRead = length signs >= length towns && and
   , let g = act world noInput { inUse = True } (standing (sgX s + 1.2 * dx / r, sgZ s + 1.2 * dz / r) start { gPlayer = (gPlayer start) { plYaw = atan2 (-dx) (-dz) } }) ]
 travelFits = all ((<= 100) . textWidth) (concat [ wrapText 96 (dsName q) ++ [dsKind q] | q <- destinations start { gQuest = Seeking } ])
 
+-- Interiors -----------------------------------------------------------------
+
+-- | What goes wrong on a visit to each place, at noon and by night.
+badRooms :: [String]
+badRooms = [ show s ++ " in " ++ tnName (townAt i) ++ ": " ++ what | (s, i, d) <- serviceDoors, hour <- [12, 21]
+           , let inside = enterRoom d start { gClock = hour * 60 }; met = meetKeeper inside; out = leaveRoom met
+           , (what, ok) <- [ ("no way in", gArea inside == Indoors), ("the keeper cannot be reached", talking s (gScreen met))
+                           , ("no way out", gArea out == Wilds && near d out < 2 && not (lvSolid wilds (plX (gPlayer out)) (plZ (gPlayer out)))) ], not ok ]
+  where talking s scr = case scr of Talk _ said (Just s') -> s' == s && not (null said); _ -> False
+
+misplacedIndoors :: [String]
+misplacedIndoors = [ show s ++ " in " ++ tnName (townAt i) ++ ": " ++ what | (s, i, (dx, dz)) <- serviceDoors, Just r <- [roomBehind dx dz], let (ex, ez, _) = rmInside r
+                   , (what, x, z) <- ("entry", ex, ez) : [ (show l, x, z) | hour <- [3, 12, 21, 36, 45, 60, 69], (l, x, z) <- rmFolk r (hour * 60) ]
+                   , lvSolid indoors x z || lvFloor indoors x z > lvFloor indoors ex ez + 0.25 || or [ (x - obX o) ^ (2 :: Int) + (z - obZ o) ^ (2 :: Int) < obRadius o ^ (2 :: Int) | o <- lvObstacles indoors x z ] ]
+
+indoors :: Level
+indoors = wIndoors world
+
+-- | Blunder about, jumping on the furniture, and then find the door again.
+roomFuzz :: Int -> Bool
+roomFuzz n = and [ all fine gs && moved gs | (_, _, d) <- take 6 (drop (6 * n) serviceDoors), let gs = take 900 (iterate' (enterRoom d start)) ]
+  where
+    iterate' g = map snd (iterate (\(k, h) -> (k + 1, immortal (step world 0.04 (inputs k) h { gScreen = Playing }))) (0 :: Int, g))
+    inputs k = let r i = hash (900 + n) (k `div` 14) i in noInput
+      { inForward = if r 1 < 0.8 then 1 else -1, inStrafe = r 2 * 2 - 1, inTurn = (r 3 - 0.5) * 0.25, inRun = r 4 < 0.5, inJump = r 5 < 0.4, inCast = r 6 < 0.1 }
+    fine g = let p = gPlayer g in gArea g == Indoors && not (lvSolid indoors (plX p) (plZ p)) && plY p >= lvFloor indoors (plX p) (plZ p) - 0.7
+    -- However it ended up, it was still getting about at the end.
+    moved gs = let late = [ (plX p, plZ p) | g <- drop 600 gs, let p = gPlayer g ] in maximum (map fst late) - minimum (map fst late) + maximum (map snd late) - minimum (map snd late) > 1
+
+tavernsFill, rackSells, savedIndoors, compassIndoors, quietIndoors :: Bool
+tavernsFill = total 21 > 2 * total 10 && total 10 > 0 && total 21 > 3 * length towns
+    && and [ map mbLook (take 1 (roomMobs (at 21 t))) == [LInnkeeper] | t <- towns ]
+    && length (roomMobs rested) > length (roomMobs (at 10 crowded)) && isNight rested && gArea rested == Indoors
+  where
+    at hour t = enterRoom (tavernIn t) start { gClock = hour * 60 }
+    total hour = sum [ length (roomMobs (at hour t)) - 1 | t <- towns ]
+    crowded = townAt (snd (maximum [ (length (roomMobs (at 21 t)) - length (roomMobs (at 10 t)), tnId t) | t <- towns ]))
+    rested = choose "Rest until night" (meetKeeper (at 10 crowded))
+rackSells = and [ plWeapon (gPlayer (bought i)) == SteelMace && plGold (gPlayer (bought i)) == 20 | (Store, i, _) <- take 40 serviceDoors ]
+  where
+    bought i = let g = enterRoom (doorIn Store (townAt i)) start { gPlayer = (gPlayer start) { plGold = 100 } }
+                   rack = case [ (ptX q, ptZ q) | q <- lvPortalsNear indoors (plX (gPlayer g)) (plZ (gPlayer g)), ptService q == WeaponRack ] of q : _ -> q; [] -> (0, 0)
+                   g' = crossTo 1.4 rack g
+               in choose (weaponName SteelMace) (act world noInput { inUse = True, inTurn = bearing rack g' } g')
+savedIndoors = readSave (show g) == Just g && fmap (gArea . leaveRoom) (readSave (show g)) == Just Wilds
+  where g = enterRoom (doorIn Temple (townAt 3)) start
+compassIndoors = and [ near' (objective world g) (fmap (\m -> (mbX m, mbZ m)) (first (roomMobs g))) | t <- take 6 towns, let g = enterRoom (tavernIn t) afterStory { gJob = Just (owed t) } ]
+    && near' (objective world (enterRoom (doorIn Store home) afterStory { gJob = Just (owed (townAt 4)) })) (Just (tavernIn (townAt 4)))
+    && near' (objective world (enterRoom (tavernIn home) start)) (Just (259, 252))
+  where
+    owed t = (jobOnOffer afterStory) { jbHome = tnId t, jbState = Fulfilled }
+    first xs = case xs of x : _ -> Just x; [] -> Nothing
+    near' a b = case (a, b) of (Just (x, z), Just (x', z')) -> abs (x - x') + abs (z - z') < 1.5; _ -> False
+quietIndoors = gScreen (step world 0.01 noInput { inTravel = True } night) == Playing
+    && all (\g -> gArea g == Indoors && null [ () | ms <- M.elems (gMobs g), m <- ms, mbLook m == LWolf ]) (waiting 3000 night)
+    && [ (mbX m, mbZ m) | m <- roomMobs (last (waiting 200 night)) ] == [ (mbX m, mbZ m) | m <- roomMobs night ]
+  where night = enterRoom (tavernIn home) start { gClock = 21 * 60 }
+
 -- Jobs across the province ----------------------------------------------------
 
 jobsEverywhere, payAtHome, deliveriesPay, oldJobLoads, copiesMatch :: Bool
@@ -897,17 +1008,16 @@ jobsEverywhere = and
       _ -> jbSite j > 0 && jbSite j < length sites && jbPay j >= 90
 payAtHome = and [ paidAt giver == plGold (gPlayer done) + jbPay job && paidAt other == plGold (gPlayer done) | (giver, other) <- [(townAt 5, home), (home, townAt 9)]
                 , let job = (jobOnOffer (standing (tavernIn giver) afterStory)) { jbState = Fulfilled }, let done = afterStory { gJob = Just job }
-                , let paidAt t = plGold (gPlayer (choose "Collect your pay" (useAt world (tavernIn t) (1.5, 0) done))) ]
+                , let paidAt t = plGold (gPlayer (visiting t (choose "Collect your pay") done)) ]
 deliveriesPay = not (null carrying') && and
   [ plGold (gPlayer paid) == plGold (gPlayer g) + jbPay j && gJobsDone paid == 1 && fmap jbState (gJob paid) == Just Closed
-    && plGold (gPlayer (choose "Hand over" (visit home g))) == plGold (gPlayer g)
+    && plGold (gPlayer (visiting home (choose "Hand over") g)) == plGold (gPlayer g)
     && and [ gArea (useAt (worldFor world g) (portalAt (EnterCrypt k) wilds) (0, -1.5) g) == Wilds | k <- [0 .. 3] ]
     && gScreen (step world 0.01 noInput { inTravel = True } g { gScreen = Playing }) == Travel dest && maybe False ((< 1) . dist (tavernIn (townAt dest))) (objective world g)
-  | (dest, j, g) <- carrying', let paid = choose "Hand over" (visit (townAt dest) g) ]
+  | (dest, j, g) <- carrying', let paid = visiting (townAt dest) (choose "Hand over") g ]
   where
-    visit t = useAt world (tavernIn t) (1.5, 0)
     dist (a, b) (c, d) = abs (a - c) + abs (b - d)
-    carrying' = [ (i, j, g) | n <- [0 .. 7], let offer = afterStory { gJobsOffered = n }, Deliver i <- [jbGoal (jobOnOffer offer)], let g = choose "Take the job" (choose "Ask about work" (visit home offer)), Just j <- [gJob g] ]
+    carrying' = [ (i, j, g) | n <- [0 .. 7], let offer = afterStory { gJobsOffered = n }, Deliver i <- [jbGoal (jobOnOffer offer)], let g = visiting home (choose "Take the job" . choose "Ask about work") offer, Just j <- [gJob g] ]
 copiesMatch = all ok textures
   where
     ok t = and [ copy t 0 0 x y == tPix t U.! (y * 64 + x) | y <- [0 .. 63], x <- [0 .. 63] ]

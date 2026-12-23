@@ -10,6 +10,7 @@ import qualified Data.Vector.Unboxed as U
 import Daggerhask.Atlas
 import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
+import Daggerhask.Interior (Room (..), roomAt)
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Palette
 import Daggerhask.Province (Kind (..), Town (..), bearingName, towns)
@@ -259,13 +260,13 @@ travelMap world fr g sel = do
 automap :: World -> Frame -> Game -> IO ()
 automap world fr g = do
   dimRect fr 0 0 screenW screenH 6
-  drawCentered fr 5 gold (if indoors then cryptName g else whereabouts g)
+  drawCentered fr 5 gold (case gArea g of Crypt -> cryptName g; Indoors -> maybe (whereabouts g) rmName (roomAt (plX p) (plZ p)); Wilds -> whereabouts g)
   forM_ [-(halfH `div` px) .. halfH `div` px] $ \j -> forM_ [-(150 `div` px) .. 150 `div` px] $ \i -> do
     let c = lvMapCell lv (cx + i) (cz + j)
-    when (c /= 0 && (not indoors || S.member (cx + i, cz + j) (gSeen g))) $
+    when (c /= 0 && (gArea g /= Crypt || S.member (cx + i, cz + j) (gSeen g))) $
       fillRect fr (160 + i * px) (103 - j * px) (px - edge) (px - edge) c
   unless indoors $ drawCentered fr 191 dimText "[T] Travel map"
-  when indoors $ forM_ (zip [0 ..] (foldr (:) [] (lvDoors lv))) $ \(i, d) -> do
+  when (gArea g == Crypt) $ forM_ (zip [0 ..] (foldr (:) [] (lvDoors lv))) $ \(i, d) -> do
     let di = ffloor (dX d / lvCell lv); dj = ffloor (dZ d / lvCell lv)
     when (S.member (di, dj) (gSeen g)) $
       fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else col Red 8)
@@ -277,9 +278,9 @@ automap world fr g = do
   where
     p = gPlayer g
     lv = level world (gArea g)
-    indoors = gArea g == Crypt
+    indoors = gArea g /= Wilds
     px = if indoors then 6 else 3
-    edge = if indoors then 1 else 0
+    edge = if gArea g == Crypt then 1 else 0
     halfH = 84
     cx = ffloor (plX p / lvCell lv); cz = ffloor (plZ p / lvCell lv)
     -- Kept on the map's edge when the place itself is off it.

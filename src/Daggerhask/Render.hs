@@ -83,7 +83,12 @@ renderView assets world fr time g = do
   V.imapM_ drawDoor (lvDoors lv)
   forM_ (lvPropsNear lv (plX p) (plZ p) viewDist) $ \(Prop s x y z w h) -> case s of
     STorch _ -> billboard (STorch (flicker x)) x y z w h 1.6
-    _ -> billboard s x y z w h (if outdoors then 0.95 else 0.6)
+    SHearth _ -> billboard (SHearth (flicker x)) x y z w h 2
+    SFire _ -> billboard (SFire (flicker x)) x y z w h 2
+    SCandle _ -> billboard (SCandle (flicker (x + 3 * z))) x y z w h 1.3
+    SCandles _ -> billboard (SCandles (flicker (x + 3 * z))) x y z w h 1.3
+    SLamp _ -> billboard (SLamp (flicker (x + 3 * z))) x y z w h 1.3
+    _ -> billboard s x y z w h (case gArea g of Wilds -> 0.95; Crypt -> 0.6; Indoors -> 0.85)
   forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x z) -> case l of
     LootGold _ -> billboard SGold x (lvFloor lv x z) z 0.7 0.7 0.9
     LootPotion -> billboard SPotion x (lvFloor lv x z) z 0.6 0.6 0.9
@@ -100,6 +105,7 @@ renderView assets world fr time g = do
     outdoors = gArea g == Wilds
     (ambient, skyKind) = daylight g
     shade | outdoors = Shade ambient (asFogs assets V.! fromEnum skyKind) 45 viewDist
+          | gArea g == Indoors = Shade (0.8 + 0.25 * ambient) (asDark assets) 6 40  -- a little daylight gets in
           | otherwise = Shade 1.1 (asDark assets) 3 viewDist
     viewDist = if outdoors then 170 else 30
     eyeAt = min (lvCeil lv (plX p) (plZ p) - 0.15) (plY p + eyeHeight + 0.05 * sin (plBob p))
@@ -171,7 +177,8 @@ renderView assets world fr time g = do
           Reeling _ -> FIdle
           Hunting -> walking
           Frozen _ -> walking  -- stopped in mid-stride, as its clock is
-          Calm | mbAnim m == 0 -> FIdle
+          Calm | LPatron _ <- l -> if fracOf (time / 9 + mbX m * 3) < 0.16 then FWindup else FIdle  -- having a drink
+               | mbAnim m == 0 -> FIdle
                | l /= LWolf && l `elem` monsters -> FIdle
                | otherwise -> walking
 

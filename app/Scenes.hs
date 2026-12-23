@@ -2,11 +2,11 @@
 module Scenes (scenes) where
 
 import qualified Data.Map.Strict as M
-import Data.Maybe (fromMaybe, listToMaybe)
 import qualified Data.Vector as V
 
 import Daggerhask.Dungeon (Goal (..))
 import Daggerhask.Game
+import Daggerhask.Interior (Room (..), roomAt, roomBehind)
 import Daggerhask.Overworld (arrival)
 import Daggerhask.Province hiding (centre)
 import Daggerhask.Noise (hash)
@@ -40,12 +40,15 @@ scenes world seed =
   , ("crypt-gate", at Wilds 257 366 0 playing)
   , ("hills", at Wilds 180 330 2.4 playing)
   , ("talk", settled (step world 0.01 noInput { inUse = True } (at Wilds 259 250.4 0 playing)))
-  , ("tavern", step world 0.01 noInput { inUse = True } (at Wilds (tx + 1.5) tz (-1.57) playing))
-  , ("shop", step world 0.01 noInput { inUse = True } (at Wilds (sx - 1.5) sz 1.57 playing))
+  , ("tavern", tavernDay), ("tavern-evening", evening tavernDay), ("tavern-menu", served tavernDay), ("tavern-map", tavernDay { gScreen = Automap })
+  , ("tavern-hearth", turned 0.9 (evening tavernDay)), ("tavern-tables", turned (-0.9) (evening tavernDay)), ("tavern-back", turned pi (advanced 3.4 tavernDay))
+  , ("shop", shopDay), ("shop-menu", served shopDay), ("shop-left", turned (-1.1) (advanced 1 shopDay)), ("shop-right", turned 1.1 (advanced 0.6 shopDay))
+  , ("chapel", chapelDay), ("chapel-altar", advanced 3 chapelDay), ("chapel-menu", served chapelDay), ("chapel-roof", lookUp 0.8 chapelDay)
+  , ("city-tavern", evening (within Tavern city)), ("city-shop", within Store city), ("city-chapel", within Temple city)
   , ("sheet", (equip SilverSword Plate playing) { gScreen = Sheet })
   , ("inventory", carrying [IronSword, IronMace, SteelMace, SilverDagger] playing { gScreen = Inventory })
   , ("inventory-full", carrying [minBound .. maxBound] playing { gScreen = Inventory })
-  , ("weapon-rack", step world 0.01 noInput { inChoice = Just 2 } (step world 0.01 noInput { inUse = True } (at Wilds (sx - 1.5) sz 1.57 playing)))
+  , ("weapon-rack", step world 0.01 noInput { inChoice = Just 2 } (served shopDay))
   , ("iron-mace", equip IronMace Clothes crypt)
   , ("steel-mace", equip SteelMace Leather crypt)
   , ("silver-mace", equip SilverMace Plate crypt)
@@ -85,7 +88,19 @@ scenes world seed =
   where
     start = newGame world seed
     playing = start { gScreen = Playing }
-    tavern = step world 0.01 noInput { inUse = True } (at Wilds (tx + 1.5) tz (-1.57) playing { gQuest = Rewarded })
+    tavern = served (entered Tavern home playing { gQuest = Rewarded })
+    tavernDay = within Tavern home; shopDay = within Store home; chapelDay = within Temple home
+    city = head' home [ t | t <- towns, tnKind t == City ]
+    within s t = settled (entered s t playing)
+    -- Through a settlement's door, and then up to whoever keeps the place.
+    entered s t g = case [ q | q <- lvPortals (wWilds world), ptService q == s, tnId (fst (townNear (ptX q) (ptZ q))) == tnId t ] of
+      q : _ | Just r <- roomBehind (ptX q) (ptZ q), (x, z, yaw) <- rmOutside r -> step world 0.01 noInput { inUse = True } (at Wilds x z (yaw + pi) g)
+      _ -> g
+    served g = step world 0.01 noInput { inUse = True } (until (\h -> any (close h) (M.findWithDefault [] Indoors (gMobs h))) (step world 0.05 noInput { inForward = 1 }) g { gLog = [] })
+    close h m = mbLook m `elem` [LInnkeeper, LMerchant, LAcolyte] && sqrt ((mbX m - plX (gPlayer h)) ^ (2 :: Int) + (mbZ m - plZ (gPlayer h)) ^ (2 :: Int)) < 2.6
+    evening g = let (x, z, yaw) = maybe (0, 0, 0) rmOutside (roomAt (plX (gPlayer g)) (plZ (gPlayer g))) in settled (step world 0.01 noInput { inUse = True } (at Wilds x z (yaw + pi) g { gClock = 20 * 60 }))
+    turned a g = g { gPlayer = (gPlayer g) { plYaw = plYaw (gPlayer g) + a } }
+    advanced d g = iterate (step world 0.05 noInput { inForward = 1 }) g !! round (d / 0.16 :: Float)
     choose n = step world 0.01 noInput { inChoice = Just n }
     offered = choose 3 tavern
     delivery = head' offered [ g | n <- [0 .. 7], let g = choose 3 tavern { gJobsOffered = n }, Deliver _ <- [jbGoal (jobOnOffer g)] ]
@@ -104,9 +119,6 @@ scenes world seed =
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
     guarded w t k = (equip w Leather (withMobs [(LSkeleton, 0, 2, if k > 1 then Reeling 1 else Winding 0.3)] crypt)) { gGuard = Guard (Just t) 0 k }
     carrying ws g = g { gPlayer = (gPlayer g) { plWeapon = ws !! (length ws `div` 2), plPack = ws } }
-    (tx, tz) = portal Tavern
-    (sx, sz) = portal Store
-    portal s = fromMaybe (256, 256) (listToMaybe [ (ptX p, ptZ p) | p <- lvPortals (wWilds world), ptService p == s ])
     at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw } }
     (cx, cz, cyaw) = lvStart (wCrypt world)
     crypt = settled (at Crypt cx (cz + 0.6) cyaw playing)
