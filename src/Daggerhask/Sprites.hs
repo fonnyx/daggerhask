@@ -1,7 +1,7 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art.
 module Daggerhask.Sprites
-  ( Sprite (..), Look (..), MobFrame (..), sprite, allSprites, SwingDir (..), Weapon (..), weaponFrame, weaponFrames, castFrame, castFrames
+  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, SwingDir (..), Weapon (..), weaponFrame, weaponFrames, castFrame, castFrames
   ) where
 
 import qualified Data.Vector as V
@@ -11,8 +11,12 @@ import Daggerhask.Noise
 import Daggerhask.Palette
 import Daggerhask.Texture
 
-data Look = LRat | LSkeleton | LGhoul | LLich | LElder | LVillager !Int
+data Look = LRat | LSkeleton | LGhoul | LLich | LWolf | LWraith | LMimic | LCaller | LElder | LVillager !Int
   deriving (Eq, Ord, Show, Read)
+
+-- | Everything that attacks the player.
+monsters :: [Look]
+monsters = [LRat, LSkeleton, LGhoul, LLich, LWolf, LWraith, LMimic, LCaller]
 
 data MobFrame = FIdle | FWalkA | FWalkB | FWindup | FStrike | FCorpse
   deriving (Eq, Ord, Show, Enum, Bounded)
@@ -20,6 +24,7 @@ data MobFrame = FIdle | FWalkA | FWalkB | FWindup | FStrike | FCorpse
 data Sprite
   = SOak | SPine | SBirch | SBush | SBoulder | SBarrel
   | STorch !Int | SFire !Int | SGold | SPotion | SRelic
+  | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1
   | SMob !Look !MobFrame
   deriving (Eq, Ord, Show)
 
@@ -27,8 +32,8 @@ data Sprite
 allSprites :: [Sprite]
 allSprites =
   [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SGold, SPotion, SRelic]
-  ++ [ f i | f <- [STorch, SFire], i <- [0, 1] ]
-  ++ [ SMob l f | l <- [LRat, LSkeleton, LGhoul, LLich, LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
+  ++ [ f i | f <- [STorch, SFire, SLure], i <- [0, 1] ]
+  ++ [ SMob l f | l <- monsters ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
 
 -- Painted back to front; coordinates are texels, y down.
 data Prim
@@ -98,15 +103,19 @@ sprite s = case s of
     [ Bar Grey 4 16 60 3 16 34 5, Cap Brown 5 16 36 4 16 28 5
     , Glow Fire 4 (15 + j f) 20 8 13, Glow Fire 8 (16 - j f) 23 5 8, Glow Fire 11 16 25 3 4 ]
   SFire f -> render 32 32 [Glow Fire 3 16 16 14 13, Glow Fire 7 (15 + j f) (16 - j f) 9 9, Glow Fire 11 16 16 5 5]
-  SGold -> render 32 32 [ Ell Gold (8 + 4 * hash 21 i 0) (6 + 20 * hash 22 i 0) (29 - 8 * hash 23 i 0 * (1 - abs (hash 22 i 0 - 0.5) * 2)) 3.2 2 | i <- [0 .. 26] ]
+  SGold -> render 32 32 coins
+  SLure f -> render 32 32 (coins ++ concat [ [Ell Red 3 x 25 2.4 1.7, Glow Fire 10 x 25 1.3 1.1] | f == 1, x <- [12, 20] ])
   SPotion -> render 32 32 [Ell Red 8 16 23 7 7, Cap Sky 9 16 16 2.5 16 11 2.5, Cap Brown 8 16 10 2.6 16 8 2.6, Glow Grey 12 13 20 1.6 2]
   SRelic -> render 32 32
     [ Glow Violet 2 16 15 15 14, Cap Gold 8 16 28 6 16 28 6, Cap Gold 9 16 26 2 16 17 2
     , Ell Gold 9 16 11 9 8, Glow Violet 9 16 6 7 2.5 ]
   SMob l FCorpse -> corpse l
   SMob LRat f -> render 64 64 (rat f)
+  SMob LMimic f -> render 64 64 (mimic f)
+  SMob LWolf f -> render 128 64 (wolf f)
   SMob l f -> render 64 128 (figure l f)
   where
+    coins = [ Ell Gold (8 + 4 * hash 21 i 0) (6 + 20 * hash 22 i 0) (29 - 8 * hash 23 i 0 * (1 - abs (hash 22 i 0 - 0.5) * 2)) 3.2 2 | i <- [0 .. 26] ]
     j f = if even (f :: Int) then 1.5 else -1.5
     trunk r = [Cap r 5 33 122 5 31 60 3, Cap r 5 31 80 2 18 56 1.5, Cap r 5 32 76 2 46 52 1.5]
 
@@ -129,6 +138,44 @@ rat f =
     up = case f of FWindup -> 5; FStrike -> -1; _ -> 0
     leg x d = Cap Brown 3 x 54 3 (x + d) 62 1.8
 
+-- | Side on, facing left like the rat, but head on to attack.
+wolf :: MobFrame -> [Prim]
+wolf f = case f of
+  FWindup -> headOn 6 0
+  FStrike -> headOn (-4) 1
+  _ ->
+    [ Cap Grey 6 96 27 4 114 (38 + s * 0.5) 2, leg 46 (-s), leg 88 s
+    , Cap Grey 7 44 31 11 70 30 9, Cap Grey 7 70 30 9 92 30 8.5, Cap Grey 5 46 22 4 88 23 3
+    , leg 40 s, leg 94 (-s)
+    , Cap Grey 8 42 27 9 28 20 7, Cap Grey 8 26 20 7 11 25 3, Ell Grey 1 8.5 23.5 2 1.8, Bar Grey 1 10 28 0.7 22 27 0.7
+    , Cap Grey 6 29 15 3 32 5 0.8, Cap Grey 8 25 15 3 25 5 0.8, Glow Gold 10 21 18 1.7 1.4 ]
+  where
+    s = case f of FWalkA -> 7; FWalkB -> -7; _ -> 0
+    leg x d = Cap Grey 6 x 36 4.5 (x + d) 61 1.8
+    -- Crouched low, or springing with jaws open.
+    headOn dy gape =
+      [ Cap Grey 6 56 (32 + dy) 6 52 61 2.6, Cap Grey 6 72 (32 + dy) 6 76 61 2.6
+      , Ell Grey 6 64 (30 + dy) 15 14, Ell Grey 5 64 (22 + dy) 11 9
+      , Cap Grey 7 56 (18 + dy) 4 51 (6 + dy) 0.8, Cap Grey 7 72 (18 + dy) 4 77 (6 + dy) 0.8
+      , Ell Grey 9 64 (24 + dy) 11 10, Ell Grey 10 64 (31 + dy) 6.5 (6 + gape), Ell Grey 1 64 (27 + dy) 2.8 1.8
+      , Glow Gold 11 58.5 (21 + dy) 2 1.5, Glow Gold 11 69.5 (21 + dy) 2 1.5, Ell Red 3 64 (33 + dy + gape) 4.6 (1.6 + 3 * gape) ]
+      ++ [ Bar Bone 13 (64 + x) (31.5 + dy) 1.1 (64 + x) (34 + dy + gape) 0.4 | x <- [-3.4, -1.2, 1.2, 3.4] ]
+
+-- | A heap of gold with a mouth.
+mimic :: MobFrame -> [Prim]
+mimic f =
+  [ Cap Red 4 14 50 3 (5 - s) 61 2, Cap Red 4 50 50 3 (59 + s) 61 2, Ell Gold 5 32 52 25 11 ]
+  ++ [ Ell Gold (7 + 4 * hash 24 i 0) (9 + 46 * hash 25 i 0) (60 - 13 * hash 26 i 0) 4 2.4 | i <- [0 .. 40] ]
+  ++ [ Ell Red 2 32 (45 - open * 0.5) 18 (4 + open), Cap Red 7 32 (47 + open * 0.3) 4 (28 + s) (51 + open * 0.4) 3
+     , Ell Gold 6 32 (37 - open * 1.5) 20 8 ]
+  ++ [ Ell Gold (8 + 4 * hash 27 i 0) (14 + 36 * hash 28 i 0) (40 - open * 1.5 - 9 * hash 29 i 0) 4 2.4 | i <- [0 .. 26] ]
+  ++ [ Bar Bone 12 x (42 - open * 1.2) 1.8 x (47 - open * 0.8) 0.3 | x <- [18, 23 .. 46] ]
+  ++ [ Bar Bone 12 x (50 + open * 0.5) 1.8 x (45 + open * 0.3) 0.3 | x <- [20.5, 25.5 .. 45] ]
+  ++ [ Glow Fire 10 x (34 - open * 1.5) 2.6 2.2 | x <- [25, 39] ]
+  where
+    s = case f of FWalkA -> 3; FWalkB -> -3; _ -> 0
+    open = case f of FWindup -> 9; FStrike -> 2; FWalkA -> 4; FWalkB -> 3; _ -> 1 :: Float
+
 -- | Upright figures: 64x128, feet at the bottom, facing the viewer.
 figure :: Look -> MobFrame -> [Prim]
 figure l f = case l of
@@ -140,13 +187,20 @@ figure l f = case l of
     ++ [Glow Teal 10 28.5 19 1.8 1.8, Glow Teal 10 35.5 19 1.8 1.8]
     ++ [ Bar Gold 9 (24 + 4 * fromIntegral i) 12 1.8 (24 + 4 * fromIntegral i) 5 0.4 | i <- [0 .. 4 :: Int] ]
     ++ [Bar Gold 8 23 12 1.8 41 12 1.8] ++ staff
+  LWraith -> [ Foliage Grey (4 - i * 0.5) (32 + 3 * sin (i * 2 + s)) (78 + i * 10) (13 - i * 1.6) 12 | i <- [0 .. 4] ]
+    ++ [Cap Grey 4 32 44 11 32 78 11] ++ [ Bar Grey 3 (32 + x * 0.6) 50 0.8 (32 + x) 94 1.4 | x <- [-9, -2, 6] ] ++ arms Grey 5 4.6 2.6
+    ++ [Cap Grey 5 32 20 10 32 33 11, Ell Grey 0 32 23 6.6 9.5, Glow Sky 12 29 22 1.9 1.3, Glow Sky 12 35 22 1.9 1.3]
+  LCaller -> robe Moss 3 ++ arms Moss 4 5 4 ++ [Ell Moss 4 32 20 11 13.5] ++ skull ++ [Glow Leaf 11 28.5 19 1.6 1.6, Glow Leaf 11 35.5 19 1.6 1.6]
+    ++ [Bar Bone 7 32 44 1 32 60 1, Ell Bone 9 32 60 3 3.4] ++ staff ++ [ Glow Leaf 8 x y 6 6 | f == FWindup, (x, y) <- [(lhx, lhy), (hx, hy)] ]
   LElder -> robe Blue 5 ++ arms Blue 6 4.5 3.5 ++ headOf Bone ++ [Ell Bone 9 32 32 5.5 9, Bar Gold 8 24 68 1.8 40 68 1.8] ++ staff
   LVillager n | odd n -> robe (dress n) 6 ++ [Cap (dress (n + 3)) 7 32 42 9 32 58 7] ++ arms (dress n) 7 3.4 2.6 ++ headOf (hair n) ++ [Cap (hair n) 5 24 20 3 23 34 2.4, Cap (hair n) 5 40 20 3 41 34 2.4]
               | otherwise -> legs Brown 4 4.6 3.4 ++ [Cap (dress n) 6 32 42 10.5 32 68 9, Bar Brown 3 22 70 2 42 70 2] ++ arms (dress n) 6 4 3 ++ headOf (hair n)
   LRat -> rat f
+  LMimic -> mimic f
+  LWolf -> wolf f
   where
     s = case f of FWalkA -> 5; FWalkB -> -5; _ -> 0
-    hostile = l `elem` [LSkeleton, LGhoul, LLich]
+    hostile = l `elem` monsters
     eye r x y = Glow r 9 x y 1.7 1.5
     legs r b hi lo =
       [ Cap r b 27 72 hi (26 - s * 0.4) 97 lo, Cap r b (26 - s * 0.4) 97 lo (26 - s) (121 - abs s * 0.6) lo, Ell Brown 3 (25 - s) (123 - abs s * 0.6) 5 3.4
@@ -161,7 +215,7 @@ figure l f = case l of
       , Cap r (b + 1) 43 42 hi ex ey lo, Cap r (b + 1) ex ey lo hx hy lo, Ell handR 8 hx hy 3 3.4 ]
     (lhx, lhy) = if l == LGhoul then (20, 48 - s) else (17 - s * 0.4, 74 + s)
     (ex, ey) = if f == FWindup then (52, 32) else (47, 58)
-    handR = case l of LSkeleton -> Bone; LLich -> Bone; LGhoul -> Moss; _ -> Skin
+    handR = case l of LSkeleton -> Bone; LLich -> Bone; LGhoul -> Moss; LWraith -> Bone; LCaller -> Bone; _ -> Skin
     spine = Cap Bone 5 32 34 2 32 72 2 : Ell Bone 5 32 72 8 4
       : concat [ [Cap Bone 6 (32 - w) (y + 2) 1.2 32 y 1.4, Cap Bone 6 32 y 1.4 (32 + w) (y + 2) 1.2]
                | (y, w) <- [(41, 10), (46, 10.5), (51, 9.5), (56, 7.5)] ]
@@ -173,12 +227,16 @@ figure l f = case l of
       FWindup -> [Bar Grey 9 hx hy 2.4 44 (-18) 1]
       FStrike -> [Bar Grey 9 hx hy 2.6 16 96 1]
       _ -> [Bar Grey 8 hx hy 2.2 56 (hy - 34) 1, Bar Brown 6 (hx - 5) (hy - 3) 1.4 (hx + 6) (hy - 1) 1.4]
-    staff = [Bar Brown 7 hx 122 1.6 hx (hy - 44) 1.6, Glow (if l == LLich then Teal else Gold) 8 hx (hy - 46) 4 4.4]
+    staff = [Bar Brown 7 hx 122 1.6 hx (hy - 44) 1.6, Glow (case l of LLich -> Teal; LCaller -> Leaf; _ -> Gold) 8 hx (hy - 46) 4 4.4]
     dress n = [Red, Leaf, Blue, Tan, Teal, Olive] !! (n `mod` 6)
     hair n = [Brown, Gold, Grey, Red] !! (n `div` 2 `mod` 4)
 
 corpse :: Look -> Texture
 corpse LRat = render 64 64 [Cap Brown 4 22 56 7 44 57 8, Cap Brown 5 16 57 5 10 59 3, Cap Skin 5 50 58 1.6 61 60 1, Ell Red 5 30 62 14 2]
+corpse LWolf = render 128 32 [ Ell Red 3 58 29 30 3, Cap Stone 4 86 25 5 112 28 2, Cap Stone 5 44 23 8 82 24 7, Cap Stone 4 46 27 3 34 30 1.6, Cap Stone 4 80 28 3 96 30 1.6
+                              , Cap Stone 6 34 24 6 18 28 3, Cap Stone 5 36 19 2.6 40 13 0.8, Ell Grey 1 15.5 27.5 1.8 1.6 ]
+corpse LMimic = render 64 64 ([Ell Red 3 32 61 26 3, Cap Red 5 32 58 4 46 61 2.4] ++ [ Ell Gold (6 + 4 * hash 24 i 1) (7 + 50 * hash 25 i 1) (62 - 7 * hash 26 i 1) 4 2 | i <- [0 .. 26] ] ++ [ Bar Bone 11 x 58 1.6 (x + 2) 53 0.3 | x <- [18, 24, 37, 43] ])
+corpse LWraith = render 128 32 ([ Foliage Grey (4 + 2 * hash 35 i 0) (30 + 68 * hash 36 i 0) 27 13 5 | i <- [0 .. 7] ] ++ [Glow Sky 7 64 26 5 2])
 corpse l = render 128 32 (Ell Red 3 50 28 34 4 : map lie (figure l FIdle))
   where
     -- Swap axes so the figure lies on its back, then squash it a little.

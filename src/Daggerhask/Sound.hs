@@ -13,6 +13,7 @@ import Daggerhask.Noise (ffloor, hash)
 data Sound
   = StepStone | StepDirt | Swing | HitFlesh | HitBone | Grunt | Groan
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
+  | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant
   | DoorCreak | DoorThud | Gate
   | CastFire | FireBurst
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
@@ -107,6 +108,10 @@ loopable overlap w = U.generate n (\i -> if i < m then let k = fromIntegral i / 
 
 -- The sounds -------------------------------------------------------------------
 
+-- | Phase of a wolf's howl, which climbs, holds and falls away.
+howl :: Float -> Float
+howl t = 2 * pi * (330 * t + 190 * min 0.6 t * (if t < 0.6 then t / 1.2 else 0.5) + 190 * max 0 (t - 0.6) - 40 * max 0 (t - 1.6) ^ (2 :: Int)) + 1.5 * sin (2 * pi * 5 * t)
+
 synth :: Sound -> Wave
 synth s = case s of
   StepStone -> finish 0.8 (mix [shape (decay 0.07) (lowpass 700 (lowpass 1400 (white 1 0.14))), gain 0.4 (knock 170 0.08), after 0.045 (gain 0.08 (shape (decay 0.05) (highpass 900 (white 2 0.08))))])
@@ -121,6 +126,11 @@ synth s = case s of
   GhoulMoan -> finish 0.8 (shape (swell 0.35 1.5) (throat 13 1.5 (\t -> 82 + 14 * sin (t * 4) - 12 * t) 0.7 [(380, 90, 1), (820, 120, 0.7), (1900, 200, 0.15)]))
   LichWhisper -> finish 0.7 (mix [ shape (\t -> swell 0.4 1.8 t * (0.55 + 0.45 * sin (t * 21 + 3 * sin (t * 5)))) (mix [resonate 900 160 breath, gain 0.8 (resonate 1700 200 breath), gain 0.5 (resonate 3100 300 breath)])
                                  , gain 0.05 (shape (swell 0.5 1.8) (throat 14 1.8 (const 55) 0.2 [(240, 90, 1)])) ])
+  WolfGrowl -> finish 0.75 (shape (swell 0.08 0.7) (throat 41 0.7 (\t -> 74 + 20 * t) 1.1 [(420, 120, 1), (950, 180, 0.7), (2100, 300, 0.25)]))
+  WolfHowl -> finish 0.7 (shape (swell 0.5 2.6) (tone 2.6 (\t -> let a = howl t in sin a + 0.35 * sin (2 * a) + 0.12 * sin (3 * a))))
+  WraithSigh -> finish 0.65 (shape (swell 0.35 1.3) (mix [resonate 620 60 (white 42 1.3), gain 0.7 (resonate 1240 90 (white 43 1.3)), gain 0.3 (resonate 2500 200 (white 44 1.3))]))
+  MimicSnarl -> finish 0.85 (mix [shape (swell 0.02 0.45) (throat 45 0.45 (\t -> 190 - 150 * t) 1.2 [(700, 160, 1), (1500, 220, 0.7)]), gain 0.25 (bell 2300 0.35), after 0.07 (gain 0.2 (bell 2900 0.3))])
+  CallerChant -> finish 0.75 (shape (swell 0.2 1.2) (throat 46 1.2 (\t -> if t < 0.45 then 98 else if t < 0.8 then 116 else 87) 0.2 [(330, 70, 1), (870, 100, 0.6), (2300, 200, 0.15)]))
   DoorCreak -> finish 0.7 (mix [gain 0.9 creak, gain 0.25 (knock 120 0.08)])
   DoorThud -> finish 0.9 (mix [gain 0.7 (knock 115 0.3), gain 1.6 (shape (decay 0.1) (lowpass 900 (white 15 0.15))), after 0.05 (gain 0.12 (resonate 1400 70 (shape (decay 0.02) (white 16 0.2))))])
   Gate -> finish 0.95 (echo 0.19 0.45 5 (mix [gain 0.35 creak, after 0.55 (gain 0.8 (knock 88 0.6)), after 0.55 (gain 2 $ shape (decay 0.25) (lowpass 600 (white 17 0.4)))]))

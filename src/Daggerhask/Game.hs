@@ -5,11 +5,11 @@ module Daggerhask.Game
   , Job (..), JobState (..), jobOnOffer, objective, cryptName
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, DoorState (..)
   , Input (..), noInput, newGame, readSave, step, castTime, shotLife
-  , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, choices, focusName, questLine
+  , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
 
 import Data.Char (toLower, toUpper)
-import Data.List (isInfixOf, isPrefixOf, minimumBy, partition)
+import Data.List (isInfixOf, isPrefixOf, minimumBy, partition, sortOn)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
 import qualified Data.Set as S
@@ -19,7 +19,7 @@ import Text.Read (readMaybe)
 import Daggerhask.Dungeon (CryptSpec (..), Goal (..), buildCrypt)
 import Daggerhask.Noise (ffloor, hash, hashI)
 import Daggerhask.Overworld (Site (..), buildWilds, siteAt, sites)
-import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
+import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..), monsters)
 import Daggerhask.World
 
 -- | Static levels, rebuilt from the seed rather than saved.
@@ -223,10 +223,22 @@ sightline world g (x0, z0) (x1, z1) = not (any blocked [1 .. n - 1])
     blocked i = let t = fromIntegral i / fromIntegral n in blockedAt world g (x0 + (x1 - x0) * t) (z0 + (z1 - z0) * t)
 
 maxHealthOf, damageOf, speedOf, armourOf :: Look -> Float
-maxHealthOf l = case l of LRat -> 9; LSkeleton -> 24; LGhoul -> 34; LLich -> 80; _ -> 1000
-damageOf l = case l of LRat -> 4; LSkeleton -> 8; LGhoul -> 10; LLich -> 12; _ -> 0
-speedOf l = case l of LRat -> 3.4; LSkeleton -> 2.7; LGhoul -> 1.9; LLich -> 1.8; _ -> 0.9
-armourOf l = case l of LRat -> 5; LSkeleton -> 15; LGhoul -> 5; LLich -> 25; _ -> 0
+maxHealthOf l = case l of LRat -> 9; LSkeleton -> 24; LGhoul -> 34; LLich -> 80; LWolf -> 16; LWraith -> 26; LMimic -> 24; LCaller -> 30; _ -> 1000
+damageOf l = case l of LRat -> 4; LSkeleton -> 8; LGhoul -> 10; LLich -> 12; LWolf -> 6; LWraith -> 5; LMimic -> 11; LCaller -> 6; _ -> 0
+speedOf l = case l of LRat -> 3.4; LSkeleton -> 2.7; LGhoul -> 1.9; LLich -> 1.8; LWolf -> 5; LWraith -> 2.3; LMimic -> 2.4; LCaller -> 2; _ -> 0.9
+armourOf l = case l of LRat -> 5; LSkeleton -> 15; LGhoul -> 5; LLich -> 25; LWolf -> 8; LWraith -> 10; LMimic -> 12; LCaller -> 5; _ -> 0
+
+-- | How tall a creature stands, for bolts to hit.
+bodyHeight :: Mob -> Float
+bodyHeight m = case mbLook m of
+  LRat -> 1.1
+  LWolf -> 1.1
+  LMimic -> if mbState m == Calm then 0.6 else 1.2
+  _ -> 2.1
+
+-- | The share of a blade's damage that a creature feels.
+bladeBites :: Weapon -> Look -> Float
+bladeBites w l = if l == LWraith && w /= SilverSword then 0.3 else 1
 
 -- | Damage multiplier of a sword, and the share of damage armour lets through.
 weaponPower :: Weapon -> Float
@@ -248,11 +260,12 @@ armourPrice :: Armour -> Int
 armourPrice a = case a of Clothes -> 5; Leather -> 45; Chain -> 120; Plate -> 260
 
 hostile :: Look -> Bool
-hostile l = l `elem` [LRat, LSkeleton, LGhoul, LLich]
+hostile l = l `elem` monsters
 
 nameOf :: Look -> String
 nameOf l = case l of
   LRat -> "giant rat"; LSkeleton -> "skeletal warrior"; LGhoul -> "ghoul"; LLich -> "Veldrane the Unburied"
+  LWolf -> "wolf"; LWraith -> "wraith"; LMimic -> "mimic"; LCaller -> "gravecaller"
   LElder -> "Elder Maerwyn"
   LVillager n -> ["Tobin", "Ysolde", "Garrick", "Linnet", "Corwin", "Hesper"] !! (n `mod` 6)
 
@@ -315,7 +328,7 @@ step world dt inp g = case gScreen g of
   Playing
     | inSheet inp -> g { gScreen = Sheet }
     | inMap inp -> g { gScreen = Automap }
-    | otherwise -> checkDeath . checkQuarry . pickUp . explore . moveShots world dt . moveMobs world dt . fight world dt inp
+    | otherwise -> checkDeath . checkQuarry . pickUp . explore . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
                      . magic world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt $ g
 
 tick :: World -> Float -> Game -> Game
@@ -485,6 +498,9 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
       , "\"Skeletons turn a clumsy blade. Take your time, or practise on the rats.\""
       , "\"A downward chop hits hardest, but it's the easiest to dodge.\""
       , "\"Lights up at the crypt again last night. The elder is beside herself.\""
+      , "\"Wolves come down from the hills after dark. You'll hear them before you see them.\""
+      , "\"Steel goes through a wraith like smoke. Fire doesn't, nor silver.\""
+      , "\"If a heap of gold winks at you, hit it.\""
       , "\"The chapel will close your wounds, for a coin or two.\"" ]
 
 -- Jobs -----------------------------------------------------------------------
@@ -514,7 +530,7 @@ jobOnOffer g = Job
     choose xs salt = xs !! pick (length xs) salt
     tier = min 10 (1 + (charLevel (gPlayer g) - 1 + gJobsDone g) `div` 2)
     (goal, target) = case (n + gSeed g) `mod` 3 of
-      0 -> (Slay (choose ([LSkeleton, LGhoul] ++ [ LLich | tier >= 3 ]) 4), choose ["Old Marrow", "the Pale Warden", "Hollow Bess", "Sir Aldous the Unquiet", "the Gravewright", "Mother Tallow", "the Lame Reeve"] 5)
+      0 -> (Slay (choose ([LSkeleton, LGhoul] ++ [ LWraith | tier >= 2 ] ++ [ LLich | tier >= 3 ] ++ [ LCaller | tier >= 4 ]) 4), choose ["Old Marrow", "the Pale Warden", "Hollow Bess", "Sir Aldous the Unquiet", "the Gravewright", "Mother Tallow", "the Lame Reeve"] 5)
       1 -> (Fetch, choose ["the Widow's Cup", "the Saltmarsh Chalice", "the Bellfounder's Goblet", "the Bishop's Cup", "the Wedding Cup of Harrow"] 6)
       _ -> let who = pick 6 7 in (Rescue (LVillager who), choose (if odd who then ["Maud", "Elsbeth", "Rowena"] else ["Osric", "Wat", "Piers"]) 8)
 
@@ -530,7 +546,7 @@ jobPitch j = "\"" ++ story ++ " It's " ++ stWhere site ++ ". Pays " ++ show (jbP
     site = siteAt (jbSite j)
     place = lowerThe (stName site)
     story = case jbGoal j of
-      Slay l -> "Something has moved into " ++ place ++ ". They call it " ++ jbTarget j ++ ", a " ++ kindOf l ++ " and stronger than most. Put it down."
+      Slay l -> "Something has moved into " ++ place ++ ". They call it " ++ jbTarget j ++ ", a " ++ kindOf l ++ " and stronger than most. " ++ (if l == LWraith then "Bring silver or fire." else "Put it down.")
       Rescue _ -> jbTarget j ++ " went into " ++ place ++ " on a dare and hasn't come out. Find them, and clear the way home."
       _ -> capital (jbTarget j) ++ " lies in the deepest room of " ++ place ++ ", and the family wants it back."
     kindOf l = if l == LLich then "dead sorcerer" else nameOf l
@@ -659,20 +675,24 @@ fight world dt inp g = case gSwing g of
             (r1, h1) = roll h; (r2, h2) = roll h1
             (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, 1)
             chance = (plBlade p + 35 + accuracy - armourOf (mbLook m)) / 100
-            dmg = (4 + 7 * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150)
+            bite = bladeBites (plWeapon p) (mbLook m)
+            dmg = (4 + 7 * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150) * bite
+            warn = if bite < 1 then say "Your blade passes through it like smoke." else id
         in if r1 < chance
-             then practise plBlade (\v q -> q { plBlade = v }) 0.9 (damageMob i dmg h2)
+             then practise plBlade (\v q -> q { plBlade = v }) 0.9 (damageMob i dmg (warn h2))
              else say "You miss." (practise plBlade (\v q -> q { plBlade = v }) 0.2 (rouse i h2))
     inReach (_, m) = mbState m /= Dead && hostile (mbLook m) && distTo p (mbX m) (mbZ m) < 2.7
       && angleOff p (mbX m) (mbZ m) < 0.65 && sightline world g (plX p, plZ p) (mbX m, mbZ m)
     rouse i h = setMobs [ if j == i && mbState m == Calm then m { mbState = Hunting } else m | (j, m) <- zip [0 ..] (mobsHere h) ] h
 
 damageMob :: Int -> Float -> Game -> Game
-damageMob i dmg g = foldr say (setMobs (map snd results) g) [ "You have slain " ++ victim j (mbLook m) ++ "." | (j, (True, m)) <- zip [0 :: Int ..] results ]
+damageMob i dmg g = foldr say (spill (setMobs (map snd results) g)) [ "You have slain " ++ victim j (mbLook m) ++ "." | (j, (True, m)) <- zip [0 :: Int ..] results ]
   where
     results = [ if j == i && mbState m /= Dead then hit m else (False, m) | (j, m) <- zip [0 ..] (mobsHere g) ]
     hit m | mbHealth m <= dmg = (True, m { mbHealth = 0, mbState = Dead })
           | otherwise = (False, m { mbHealth = mbHealth m - dmg, mbState = case mbState m of Winding t -> Winding (t + 0.15); Calm -> Hunting; s -> s })
+    -- A mimic's gold is real enough.
+    spill h = h { gItems = M.insertWith (flip (++)) (gArea h) [ Item (LootGold (20 + 5 * csTier (cryptSpec g))) (mbX m) (mbZ m) | (True, m) <- results, mbLook m == LMimic ] (gItems h) }
     victim j l = case gJob g of
       Just job | gArea g == Crypt, j == 0, Slay _ <- jbGoal job -> jbTarget job
                | l == LLich -> "a dead sorcerer"
@@ -683,15 +703,44 @@ hurtPlayer :: Float -> Game -> Game
 hurtPlayer raw g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }
   where dmg = raw * armourLets (plArmour (gPlayer g))
 
+-- | Wolves hunt outdoors at night, and keep away from the village.
+wolvesBold :: Game -> Bool
+wolvesBold g = isNight g && gArea g == Wilds && not (nearVillage (plX p) (plZ p)) where p = gPlayer g
+
+nearVillage :: Float -> Float -> Bool
+nearVillage x z = (x - 256) ^ (2 :: Int) + (z - 256) ^ (2 :: Int) < 75 * 75
+
+-- | Now and then a wolf pack picks up the player's trail, given the time
+-- before this step. A pack left far behind is forgotten.
+prowl :: World -> Float -> Game -> Game
+prowl world before g
+  | gArea g /= Wilds = g
+  | not (null wolves) = if all far wolves then setMobs others g else g
+  | not (wolvesBold g) || beat before == beat (gClock g) = g
+  | r1 < 0.25 && length lairs >= 2 = setMobs (others ++ take (if r3 < 0.5 then 2 else 3) lairs) g3
+  | otherwise = g1
+  where
+    p = gPlayer g
+    (wolves, others) = partition ((== LWolf) . mbLook) (mobsHere g)
+    far m = distTo p (mbX m) (mbZ m) > 60
+    beat t = ffloor (t / 5)  -- every 25 seconds of play
+    (r1, g1) = roll g; (r2, g2) = roll g1; (r3, g3) = roll g2
+    -- They come from behind, a few metres apart.
+    lairs = [ Mob LWolf x z (maxHealthOf LWolf) 0 0 Hunting | k <- [0 .. 7]
+            , let a = plYaw p + pi + (r2 - 0.5) * 1.5 + (k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a
+            , not (nearVillage x z), not (blockedAt world g x z), null (lvObstacles (wWilds world) x z) ]
+
 moveMobs :: World -> Float -> Game -> Game
 moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
   where
     act g (i, m0)
       | mbState m0 == Dead || d > 60 = g
+      | l == LWolf && not (wolvesBold g) = put (flee m { mbState = Calm }) g
       | hostile l = hunt
       | otherwise = wander
       where
-        -- An earlier mob's turn never changes this one, so m0 is current.
+        -- An earlier mob's turn never changes this one, so m0 is current. The
+        -- exception is being raised from the dead, and then this turn is lost.
         l = mbLook m0
         m = m0 { mbAnim = mbAnim m0 + dt }
         p = gPlayer g
@@ -706,26 +755,53 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
                                   | (j, o) <- zip [0 ..] (mobsHere g), j /= i ]
               (x', z') = if crowded to && not (crowded (mbX q, mbZ q)) then (mbX q, mbZ q) else to
           in q { mbX = x', mbZ = z', mbYaw = yaw }
+        -- Straight away from the player, or aside if something is in the way.
+        flee q = case [ q' | a <- [0, 0.8, -0.8, 1.6, -1.6], let q' = walk (toPlayer + pi + a) (speedOf l) q
+                      , abs (mbX q' - mbX q) + abs (mbZ q' - mbZ q) > 0.3 * speedOf l * dt ] of
+          (q' : _) -> q'
+          [] -> q
         toPlayer = atan2 (plX p - mbX m) (plZ p - mbZ m)
         hunt = case mbState m of
-          Calm | sees && d < 12 -> put m { mbState = Hunting } g
+          Calm | l == LMimic -> put (if d < 1.8 && levelWith && sees then m { mbState = Winding 0.35 } else m) g
+               | sees && d < 12 -> put m { mbState = Hunting } g
                | otherwise -> put m { mbAnim = mbAnim m0 } g
           Hunting
+            | l == LWolf && d <= 40 && not myTurn -> put (walk circling (speedOf l) m) g
+            | l == LCaller && fracOf (mbAnim m / 6) < dt / 6 && not (null bodies) -> put m { mbState = Winding 0.9 } g
             | d < 1.9 && levelWith && sees -> put m { mbState = Winding 0.45 } g
             | l == LLich && sees && d > 4 && d < 14 && fracOf (mbAnim m / 2.6) < dt / 2.6 -> put m g { gShots = hex : gShots g }
-            | d > 26 -> put m { mbState = Calm } g
+            | d > (if l == LWolf then 40 else 26) -> put m { mbState = Calm } g
+            | l == LCaller && sees && d < 9 -> put (if d < 5 then flee m else m) g
             | d < 1.3 -> put m g
             | otherwise -> put (walk toPlayer (speedOf l) m) g
           Winding t
             | t > dt -> put m { mbState = Winding (t - dt) } g
+            | l == LCaller, (j, _) : _ <- bodies -> raise j (put m { mbState = Striking 0.5 } g)
             | d < 2.4 && levelWith ->
-                let (r1, g1) = roll (put m { mbState = Striking 0.5 } g); (r2, g2) = roll g1
-                in if r1 < 0.78 - plAthletics p / 300 then hurtPlayer (damageOf l * menace g * (0.5 + r2)) g2 else say "You dodge the blow." g2
+                let (r1, g1) = roll (put m { mbState = Striking (if l == LWolf then 0.4 + wolfRetreat else 0.5) } g); (r2, g2) = roll g1
+                in if r1 < 0.78 - plAthletics p / 300 then sap (hurtPlayer (damageOf l * menace g * (0.5 + r2)) g2) else say "You dodge the blow." g2
             | otherwise -> put m { mbState = Striking 0.4 } g
           Striking t
+            | l == LWolf && t > dt && t < wolfRetreat -> put (flee m { mbState = Striking (t - dt) }) g
             | t > dt -> put m { mbState = Striking (t - dt) } g
             | otherwise -> put m { mbState = Hunting } g
           Dead -> g
+        -- A wraith's touch drains magicka.
+        sap | l == LWraith = say "The wraith's touch drains your magicka." . onPlayer (\q -> q { plMagicka = max 0 (plMagicka q - 12) })
+            | otherwise = id
+        -- The pack takes turns to lunge, with a pause after everyone has had
+        -- one. The rest circle leftwards, the way their sprites face.
+        pack = [ j | (j, o) <- zip [0 ..] (mobsHere g), mbLook o == LWolf, mbState o `notElem` [Calm, Dead] ]
+        myTurn = take 1 (drop (ffloor (gClock g / 0.4) `mod` (length pack + 1)) pack) == [i]
+        circling = toPlayer + pi / 2 + max (-1.5) (min 1.5 ((5 - d) * 0.6))
+        -- Fallen servants a gravecaller can reach, nearest first. The first
+        -- creature in a crypt is a job's quarry, and stays dead.
+        bodies = sortOn (\(_, o) -> apart o)
+          [ (j, o) | (j, o) <- zip [0 :: Int ..] (mobsHere g), j > 0, mbState o == Dead, mbLook o `elem` [LSkeleton, LGhoul]
+          , apart o < 12, sightline world g (mbX m, mbZ m) (mbX o, mbZ o) ]
+        apart o = sqrt ((mbX o - mbX m) ^ (2 :: Int) + (mbZ o - mbZ m) ^ (2 :: Int))
+        raise j h = say "The gravecaller raises the dead!"
+          (setMobs [ if k == j then o { mbState = Hunting, mbHealth = 0.5 * maxHealthOf (mbLook o) } else o | (k, o) <- zip [0 ..] (mobsHere h) ] h)
         hex = let k = 8 / max 0.1 d; y = lvFloor lv (mbX m) (mbZ m) + 1.5
               in Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife False
         wander
@@ -737,6 +813,10 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
                   home = atan2 (256 - mbX m) (256 - mbZ m)
                   far = abs (mbX m - 256) > 50 || abs (mbZ m - 256) > 60
               in if hash 882 beat i < 0.33 then put m g else put (walk (if far then home else yaw) (speedOf l) m) g
+
+-- | Seconds a wolf spends darting away after a bite.
+wolfRetreat :: Float
+wolfRetreat = 1
 
 fracOf :: Float -> Float
 fracOf x = x - fromIntegral (ffloor x)
@@ -761,7 +841,7 @@ struckAt :: Level -> Game -> Float -> Float -> Float -> [Int]
 struckAt lv g x y z =
   [ i | (i, m) <- zip [0 ..] (mobsHere g), hostile (mbLook m), mbState m /= Dead
   , (mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int) < 0.45
-  , let h = y - lvFloor lv (mbX m) (mbZ m), h > -0.1, h < (if mbLook m == LRat then 1.1 else 2.1) ]
+  , let h = y - lvFloor lv (mbX m) (mbZ m), h > -0.1, h < bodyHeight m ]
 
 pickUp :: Game -> Game
 pickUp g = foldl collect g { gItems = M.insert (gArea g) rest (gItems g) } taken

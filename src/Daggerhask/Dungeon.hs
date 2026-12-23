@@ -4,6 +4,7 @@ module Daggerhask.Dungeon
   ( CryptSpec (..), Goal (..), Cell (..), Plan (..), plan, buildCrypt, cellSize, maxStep, reachable
   ) where
 
+import Data.List (nub, sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Vector as V
@@ -196,10 +197,20 @@ buildCrypt (CryptSpec seed tier goal) = Level
              , Just c <- [look cx cz], cRoom c == i, (cx, cz) /= (bossX, bossZ) ]
     -- The goal's creature is always first in the list.
     keeper = case goal of Story -> LLich; Slay l -> l; Fetch -> LGhoul; Rescue l -> l
-    spawns = (keeper, mid bossX, mid bossZ) : concat
-      [ zipWith (\j (x, z) -> (kind (hash (seed + 15) i j), x, z)) [0 ..] (spots r 20 (1 + hashI (3 + tier `div` 4) (seed + 16) i 0))
+    spawns = (keeper, mid bossX, mid bossZ) : residents ++ extras
+    residents = concat
+      [ zipWith (\j (x, z) -> (haunt i j (kind (hash (seed + 15) i j)), x, z)) [0 ..] (spots r 20 (1 + hashI (3 + tier `div` 4) (seed + 16) i 0))
       | r@(i, _) <- otherRooms ]
     kind h | h < 0.4 - harder = LRat | h < 0.75 - harder = LSkeleton | h < 1.28 - harder = LGhoul | otherwise = LLich
+    -- From the second tier, wraiths take the place of some of the others.
+    haunt i j l = if tier >= 2 && hash (seed + 21) i j < 0.08 + 0.012 * fromIntegral tier then LWraith else l
+    -- Mimics wait in some rooms; from the fourth tier, one room (later two)
+    -- holds a gravecaller with servants to raise.
+    extras = mimics ++ callers
+    callers = [ (l, x, z) | (n, r) <- zip [0 ..] callerRooms, (l, (x, z)) <- zip [LCaller, LSkeleton, if n == (0 :: Int) then LGhoul else LSkeleton] (vacant residents r 50) ]
+    mimics = [ (LMimic, x, z) | r@(i, _) <- otherRooms, hash (seed + 23) i 0 < 0.15, (x, z) <- take 1 (vacant (residents ++ callers) r 60) ]
+    callerRooms = take (if tier >= 8 then 2 else if tier >= 4 then 1 else 0) (sortOn (\(i, _) -> hash (seed + 22) i 0) otherRooms)
+    vacant taken r k = nub [ s | s <- spots r k 41, s `notElem` [ (x, z) | (_, x, z) <- taken ] ]
     harder = 0.035 * fromIntegral tier
     loot = [ (LootRelic, mid bossX + 0.9, mid bossZ + 0.9) | goal `elem` [Story, Fetch] ] ++ concat
       [ [ (if hash (seed + 17) i j < 0.3 then LootPotion else LootGold ((5 + hashI 40 (seed + 18) i j) * (4 + tier) `div` 4), x + 0.6, z - 0.6)

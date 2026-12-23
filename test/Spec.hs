@@ -15,7 +15,7 @@ import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Sound
-import Daggerhask.Sprites (Look (..), Sprite (..), SwingDir (..), Weapon (..))
+import Daggerhask.Sprites (Look (..), Sprite (..), SwingDir (..), Weapon (..), monsters)
 import Daggerhask.World
 
 main :: IO ()
@@ -33,6 +33,14 @@ main = do
     , ("combat: a swung sword kills a rat", swordKills)
     , ("combat: monsters can kill the player", monstersKill)
     , ("combat: a firebolt hurts what it hits", boltHurts)
+    , ("wolves: a pack comes at night, away from the village", wolvesCome)
+    , ("wolves: they lunge one at a time, and do bite", wolvesTakeTurns)
+    , ("wolves: they leave at dawn and near the village", wolvesLeave)
+    , ("wraith: only silver and fire hurt it properly, and it drains magicka", wraithWorks)
+    , ("mimic: waits as gold, springs when approached, and drops real gold", mimicWorks)
+    , ("gravecaller: raises the dead while it lives, but never a job's quarry", callerWorks)
+    , ("monsters: tougher crypts hold wraiths and gravecallers, on free ground", monstersPlaced)
+    , ("jobs: a bot can hunt down every kind of quarry", quarriesFall)
     , ("casting: bolts land under the crosshair at any range", boltAims)
     , ("casting: a bolt cannot pass a closed door", doorStopsBolt)
     , ("magicka: refills quickly in safety, slowly when hunted", magickaWorks)
@@ -150,6 +158,76 @@ swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, cast
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
+-- | A stretch of road north of the village, at some hour, with some creatures
+-- at offsets from the player.
+onRoad :: Float -> [(Look, Float, Float, MobState)] -> Game
+onRoad hour ms = start { gClock = hour * 60, gMobs = M.fromList [(Wilds, [ Mob l (256 + x) (345 + z) 30 0 0 st | (l, x, z, st) <- ms ])]
+                       , gPlayer = (gPlayer start) { plX = 256, plZ = 345, plY = lvFloor (wWilds world) 256 345, plYaw = 0 } }
+
+-- | Successive states with the player standing still, or swinging, unharmed.
+waiting, swinging :: Int -> Game -> [Game]
+waiting n = take n . iterate (immortal . step world 0.05 noInput)
+swinging n = take n . iterate (immortal . step world 0.05 noInput { inSwing = Just SwingUp })
+
+mobsOf :: Look -> Game -> [Mob]
+mobsOf l g = [ m | m <- M.findWithDefault [] (gArea g) (gMobs g), mbLook m == l ]
+
+wolvesCome, wolvesTakeTurns, wolvesLeave, wraithWorks, mimicWorks, callerWorks, monstersPlaced, quarriesFall :: Bool
+wolvesCome = any came (waiting 12000 (onRoad 21 [])) && not (any came (waiting 12000 (onRoad 9 []))) && not (any came (waiting 12000 village))
+  where
+    came g = length (mobsOf LWolf g) `elem` [2, 3]
+    village = let g = onRoad 21 [] in g { gPlayer = (gPlayer start) { plX = 256, plZ = 256, plY = lvFloor (wWilds world) 256 256 } }
+wolvesTakeTurns = all ((<= 1) . length . filter winding . mobsOf LWolf) night && any ((> 0) . gHurt) night
+    && and [ any (winding . (!! i) . mobsOf LWolf) night | i <- [0 .. 2] ]
+  where
+    night = waiting 1200 (onRoad 22 [(LWolf, -6, 3, Hunting), (LWolf, 6, 3, Hunting), (LWolf, 0, -7, Hunting)])
+    winding m = case mbState m of Winding _ -> True; _ -> False
+wolvesLeave = gone (onRoad 9 pack) && gone (at (onRoad 22 []) { gMobs = M.fromList [(Wilds, [Mob LWolf 262 300 16 0 0 Hunting])] })
+  where
+    pack = [(LWolf, 3, 3, Hunting), (LWolf, -3, 3, Hunting)]
+    gone g = let gs = waiting 600 g in null (mobsOf LWolf (last gs)) && all ((== 0) . gHurt) gs
+    at g = g { gPlayer = (gPlayer g) { plZ = 300, plY = lvFloor (wWilds world) 256 300 } }
+wraithWorks = dealt IronSword * 3 < dealt SilverSword && dealt IronSword > 0 && any ((< 9) . mbHealth) (concatMap cryptMobs burnt)
+    && minimum (map (plMagicka . gPlayer) (waiting 400 (facing LWraith 1.5))) < 30
+  where
+    dealt w = let g = facing LWraith 1.5
+                  g' = g { gPlayer = (gPlayer g) { plWeapon = w }, gMobs = M.map (map (\m -> m { mbHealth = 500, mbState = Striking 999 })) (gMobs g) }
+              in sum [ 500 - mbHealth m | m <- cryptMobs (last (swinging 200 g')) ]
+    burnt = waiting 40 (step world 0.05 noInput { inCast = True } (facing LWraith 3))
+mimicWorks = all ((== [Calm]) . map mbState . cryptMobs) (waiting 100 (facing LMimic 2.4)) && not (inDanger world (facing LMimic 2.4))
+    && any ((> 0) . gHurt) (waiting 200 (facing LMimic 1.4))
+    && plGold (gPlayer slain) == plGold (gPlayer start) + 20
+  where
+    dead = last (swinging 800 (facing LMimic 1.4))
+    slain = case cryptMobs dead of
+      (m : _) | mbState m == Dead -> step world 0.05 noInput dead { gPlayer = (gPlayer dead) { plX = mbX m, plZ = mbZ m } }
+      _ -> dead
+callerWorks = raised [spare, caller Hunting, fallen] && raised [spare, fallen, caller Hunting]
+    && not (raised [spare, caller Dead, fallen]) && not (raised [fallen, caller Hunting])
+  where
+    g0 = facing LCaller 3
+    p = gPlayer g0
+    mob l x z st = Mob l (plX p + x) (plZ p + z) 30 0 0 st
+    caller = mob LCaller 0 2.5
+    fallen = mob LSkeleton 0.8 1.2 Dead
+    spare = mob LRat 0 0.5 Dead
+    raised ms = any (any (\m -> mbLook m == LSkeleton && mbState m /= Dead) . cryptMobs) (waiting 300 g0 { gMobs = M.insert Crypt ms (gMobs g0) })
+monstersPlaced = all (\n -> none LWraith n && none LCaller n) [0, 1] && any (not . none LWraith) [2 .. 10]
+    && and [ count LCaller s n == (if n >= 8 then 2 else 1) | n <- [4 .. 10], s <- seeds ]
+    && any (\n -> not (none LMimic n)) [0 .. 3] && and [ null (misplaced (at s n)) | n <- [2, 5, 9], s <- seeds ]
+    && and [ (x, z) `notElem` rest | n <- [2, 9], s <- seeds, let ps = [ (l, (x', z')) | (l, x', z') <- lvSpawns (wCrypt (at s n)) ]
+           , (i, (l, (x, z))) <- zip [0 :: Int ..] ps, l `elem` [LMimic, LCaller], let rest = [ q | (j, (_, q)) <- zip [0 ..] ps, j /= i ] ]
+  where
+    seeds = [1 .. 12]
+    at s n = let j = (jobOnOffer afterStory) { jbSeed = s, jbTier = n, jbGoal = Fetch } in worldFor world afterStory { gJob = Just j }
+    count l s n = length [ () | (l', _, _) <- lvSpawns (wCrypt (at s n)), l' == l ]
+    none l n = all (\s -> count l s n == 0) seeds
+quarriesFall = and [ fmap jbState (gJob (delve w (inCrypt w g))) == Just Fulfilled
+                   | l <- [LSkeleton, LGhoul, LWraith, LLich, LCaller], s <- [5, 6]
+                   , let j = (jobOnOffer afterStory) { jbSeed = s, jbTier = 4, jbGoal = Slay l }, let w = worldFor world afterStory { gJob = Just j }
+                   , let g = newGame w seed `withJob` j ]
+  where withJob g j = g { gJob = Just j, gScreen = Playing, gQuest = Rewarded }
+
 -- | On open ground: casting at a still ghoul hits, looking just wide misses.
 -- (Up close, a ghoul left of the crosshair is in the way of the left hand.)
 boltAims = null aimErrors
@@ -237,6 +315,7 @@ heard inp n g = concat [ cuesBetween world a (step world 0.05 inp a) | a <- take
 missingCues :: [(String, Sound)]
 missingCues =
   [ (name, s) | (name, cues, expected) <- cases, s <- expected, s `notElem` map cuSound cues ]
+  ++ [ ("a waiting mimic", s) | s <- map cuSound (heard noInput 200 (facing LMimic 2.4)), s == MimicSnarl ]
   ++ [ ("standing still", s) | s <- map cuSound (heard noInput 40 start) ]
   where
     cases =
@@ -246,6 +325,10 @@ missingCues =
       , ("fighting bones", heard noInput { inSwing = Just SwingUp } 600 (facing LSkeleton 1.5), [HitBone, BoneRattle])
       , ("a ghoul", heard noInput 200 (facing LGhoul 3), [GhoulMoan])
       , ("the lich", heard noInput 200 (place 256 256 0) { gMobs = M.fromList [(Wilds, [Mob LLich 256 267 80 0 0 Hunting])] }, [LichWhisper, CastFire, FireBurst])
+      , ("a wolf pack", heard noInput 12000 (onRoad 21 []), [WolfHowl, WolfGrowl])
+      , ("a wraith", heard noInput 200 (facing LWraith 2), [WraithSigh])
+      , ("a mimic", heard noInput 60 (facing LMimic 1.4), [MimicSnarl])
+      , ("a gravecaller", heard noInput 200 (facing LCaller 3), [CallerChant])
       , ("a firebolt", heard noInput { inCast = True } 1 empty ++ heard noInput 40 (step world 0.05 noInput { inCast = True } empty), [CastFire, FireBurst])
       , ("drinking", heard noInput { inDrink = True } 1 start, [Drink])
       , ("talking", heard noInput { inUse = True } 1 (place 259 250.4 0), [Page])
@@ -364,6 +447,9 @@ delve w g0 = leave (follow (cellOf (inCrypt w g0)) ((< 2) . near exitGate) (foll
                | otherwise = go (n - 1) (act w (decide g) g)
         decide g
           | (m : _) <- foes g = noInput { inTurn = bearing (mbX m, mbZ m) g, inSwing = Just SwingUp }
+          -- A quarry may keep its distance, so go after it.
+          | Just (Slay _) <- fmap jbGoal (gJob g), not (finished g), m : _ <- cryptMobs g, near (mbX m, mbZ m) g < 9
+          , sightline w g (plX (gPlayer g), plZ (gPlayer g)) (mbX m, mbZ m) = toward (mbX m, mbZ m) g
           | c == goal, Just (Rescue _) <- fmap jbGoal (gJob g), near (centre goal) g < 1 = noInput { inTurn = bearing (centre goal) g, inUse = True }
           | c == goal = let (x, z) = centre goal in toward (if goal == plBoss pl && (near (x, z) g < 0.3 || finished g) then (x + 0.9, z + 0.9) else (x, z)) g
           | shut = noInput { inTurn = bearing (centre next) g, inUse = not opening }
@@ -376,7 +462,7 @@ delve w g0 = leave (follow (cellOf (inCrypt w g0)) ((< 2) . near exitGate) (foll
             shut = not (null doorsNear)
             opening = or [ True | i <- doorsNear, Just (DoorState _ True) <- [M.lookup i (gDoors g)] ]
     foes g = [ m | m <- cryptMobs g, mbState m `notElem` [Dead, Calm], hunted (mbLook m), near (mbX m, mbZ m) g < 2.3 ]
-    hunted l = l `elem` [LRat, LSkeleton, LGhoul, LLich]
+    hunted l = l `elem` monsters
 
 -- | Stand in each open doorway that adjoins another door, and open that one.
 doorsInARow :: Bool

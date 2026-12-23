@@ -147,21 +147,29 @@ renderView assets world fr time g = do
           (ux, uz) = if dSpansX d then (cos a, sin a) else (sin a, cos a)
       in quadAt (V.unsafeIndex textures (fromEnum TDoor)) (hx, hz) (hx + ux * len, hz + uz * len) (dY d) (dY d + dHeight d) 0.75
 
-    drawMob m = billboard (SMob (mbLook m) frame) (mbX m) (lvFloor lv (mbX m) (mbZ m)) (mbZ m) w h 0.85
+    drawMob m
+      -- A waiting mimic looks like any other gold, but for the odd blink.
+      | l == LMimic && mbState m == Calm = billboard (SLure (if fracOf (time / 4 + mbX m) < 0.09 then 1 else 0)) (mbX m) ground (mbZ m) 0.7 0.7 0.9
+      | otherwise = billboard (SMob l frame) (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.3; _ -> 0.85)
       where
-        rat = mbLook m == LRat
+        l = mbLook m
+        ground = lvFloor lv (mbX m) (mbZ m)
+        hover = if l == LWraith && mbState m /= Dead then 0.12 + 0.08 * sin (mbAnim m * 2) else 0
+        rat = l `elem` [LRat, LMimic]
         (w, h) | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)
                | rat = (1.1, 1.1)
+               | l == LWolf = (2, 1)
                | otherwise = (1, 2)
         walking = [FWalkA, FIdle, FWalkB, FIdle] !! (ffloor (mbAnim m * 5) `mod` 4)
         frame = case mbState m of
           Dead -> FCorpse
           Winding _ -> FWindup
-          Striking t | t > 0.2 -> FStrike
+          Striking t | l == LWolf && t < wolfRetreat -> walking
+                     | t > 0.2 -> FStrike
                      | otherwise -> FIdle
           Hunting -> walking
           Calm | mbAnim m == 0 -> FIdle
-               | rat || mbLook m `elem` [LSkeleton, LGhoul, LLich] -> FIdle
+               | l /= LWolf && l `elem` monsters -> FIdle
                | otherwise -> walking
 
     -- Fill every pixel the world left empty by looking up its view direction.

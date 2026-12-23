@@ -23,7 +23,7 @@ bedLevel g s = case s of
 cuesBetween :: World -> Game -> Game -> [Cue]
 cuesBetween world old new
   | gArea old /= gArea new = [Cue Gate 0.8 0 1]
-  | otherwise = concat [body, menus, purse, doors, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
+  | otherwise = concat [body, menus, purse, doors, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
   where
     p = gPlayer old; q = gPlayer new
     lv = level world (gArea new)
@@ -68,12 +68,20 @@ cuesBetween world old new
       , let was = M.findWithDefault (DoorState 0 False) i (gDoors old), let DoorState o opening = was
       , (s, loud) <- [ (DoorCreak, 0.7) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
 
+    -- A pack announces itself from far off.
+    pack = take 1 [ c | m <- drop (length (mobs old)) (mobs new), mbLook m == LWolf, c <- at (mbX m) (mbZ m) WolfHowl 14 (vary 3) ]
+
     mobCues i a b
-      | not (voiced (mbLook b)) = []
+      | not (hostile (mbLook b)) = []
       | mbState b == Dead = if mbState a == Dead then [] else sound (hitOf l) 0.8 1 ++ sound (voiceOf l) 0.8 0.72
       | otherwise = concat
-          [ if mbHealth b < mbHealth a then sound (hitOf l) 0.8 1 else []
+          [ if mbState a /= Dead && mbHealth b < mbHealth a then sound (hitOf l) 0.8 1 else []
           , case (mbState a, mbState b) of
+              (Dead, _) -> sound (voiceOf l) 0.9 0.85
+              (Calm, Winding _) -> sound (voiceOf l) 0.9 1  -- a mimic, sprung
+              -- Wraiths are silent until they strike, and mimics while they wait.
+              (_, Hunting) | l == LWraith -> []
+              (Calm, _) | l `elem` [LWraith, LMimic] -> []
               (Calm, Hunting) -> sound (voiceOf l) 0.9 1
               (Hunting, Winding _) -> sound (voiceOf l) 0.6 1.25
               (Winding _, Striking _) -> sound Swing 0.4 0.85
@@ -91,9 +99,8 @@ cuesBetween world old new
       ++ concat [ at (shX s) (shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
     sameShot a b = shMine a == shMine b && (shDX a, shDY a, shDZ a) == (shDX b, shDY b, shDZ b)
 
-voiced :: Look -> Bool
-voiced l = l `elem` [LRat, LSkeleton, LGhoul, LLich]
-
 voiceOf, hitOf :: Look -> Sound
-voiceOf l = case l of LRat -> RatSqueak; LSkeleton -> BoneRattle; LGhoul -> GhoulMoan; _ -> LichWhisper
-hitOf l = if l `elem` [LSkeleton, LLich] then HitBone else HitFlesh
+voiceOf l = case l of LRat -> RatSqueak; LSkeleton -> BoneRattle; LGhoul -> GhoulMoan; LWolf -> WolfGrowl; LWraith -> WraithSigh; LMimic -> MimicSnarl; LCaller -> CallerChant; _ -> LichWhisper
+hitOf l | l `elem` [LSkeleton, LLich, LCaller] = HitBone
+        | l == LWraith = WraithSigh
+        | otherwise = HitFlesh

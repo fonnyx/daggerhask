@@ -50,6 +50,17 @@ has a newly generated crypt at one of three sites in the hills. They grow more
 dangerous, and pay better, as you level and finish more of them. The flame
 mark on the compass and map shows where to go.
 
+## Monsters
+
+| Monster | Where | Beware |
+| --- | --- | --- |
+| Giant rat, skeleton, ghoul | Crypts, and the road north | |
+| Wolf pack | The hills at night, away from the village | Listen for the howl. They circle and lunge in turn |
+| Mimic | Any crypt | Looks like gold, but blinks |
+| Wraith | Jobs of danger 2 and up | Drains magicka. Only silver and fire hurt it much |
+| Gravecaller | Jobs of danger 4 and up | Raises fallen skeletons and ghouls until it dies |
+| Dead sorcerer | The story's crypt, and dangerous jobs | Throws fire |
+
 ## Layout
 
 | Module | Role |
