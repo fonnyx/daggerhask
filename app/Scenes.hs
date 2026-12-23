@@ -55,7 +55,7 @@ scenes world seed =
     playing = start { gScreen = Playing }
     tavern = step world 0.01 noInput { inUse = True } (at Wilds (tx + 1.5) tz (-1.57) playing { gQuest = Rewarded })
     choose n = step world 0.01 noInput { inChoice = Just n }
-    offered = choose 2 tavern
+    offered = choose 3 tavern
     working = choose 1 offered
     jobCrypt = let w = worldFor world working; (x, z, yaw) = lvStart (wCrypt w)
                in working { gArea = Crypt, gLog = [], gPlayer = (gPlayer working) { plX = x, plZ = z + 0.6, plY = lvFloor (wCrypt w) x z, plYaw = yaw } }

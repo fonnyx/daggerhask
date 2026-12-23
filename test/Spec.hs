@@ -48,6 +48,7 @@ main = do
     , ("saves: games saved by older versions still load", oldSaveLoads)
     , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) (start : questDone : map snd (take 2 jobRun)))
     , ("services: resting takes gold, heals and advances to morning", restWorks)
+    , ("services: resting until night wakes you at the next nightfall", nightRestWorks)
     , ("shop: gear can be bought once, and only with enough gold", shopWorks)
     , ("shop: every option fits its panel and has a number key", optionsFit)
     , ("gear: better swords hit harder and better armour blocks more", gearHelps)
@@ -154,7 +155,7 @@ facing :: Look -> Float -> Game
 facing l d = g { gMobs = M.insert Crypt [Mob l (plX p) (plZ p + d) 9 0 0 Calm] (gMobs g) }
   where g = inCrypt world start; p = gPlayer g
 
-swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, shopWorks, optionsFit, gearHelps, restWorks :: Bool
+swordKills, monstersKill, boltHurts, boltAims, doorStopsBolt, magickaWorks, castShows, oldSaveLoads, shopWorks, optionsFit, gearHelps, restWorks, nightRestWorks :: Bool
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
@@ -298,6 +299,9 @@ restWorks = plGold p == 12 && plHealth p == plMaxHealth p && gClock g == 1440 + 
     g = step world 0.01 noInput { inChoice = Just 1 } hurt { gScreen = Talk "" "" (Just Tavern) }
     hurt = start { gPlayer = (gPlayer start) { plHealth = 5 } }
     p = gPlayer g
+nightRestWorks = and [ gClock g == wake && isNight g && plGold p == 12 && plHealth p == plMaxHealth p
+                     | (now, wake) <- [(9, 21 * 60), (23, 1440 + 21 * 60), (26, 1440 + 21 * 60)], let g = restAt now, let p = gPlayer g ]
+  where restAt hour = step world 0.01 noInput { inChoice = Just 2 } start { gClock = hour * 60, gPlayer = (gPlayer start) { plHealth = 5 }, gScreen = Talk "" "" (Just Tavern) }
 
 cryptMobs :: Game -> [Mob]
 cryptMobs = M.findWithDefault [] Crypt . gMobs

@@ -452,7 +452,9 @@ greeting s = case s of
 -- | Numbered options offered by a service.
 choices :: Service -> Game -> [(String, World -> Game -> Game)]
 choices s g = case s of
-  Tavern -> [("Rest until morning (8 gold)", \_ -> pay 8 sleep), work, leave]
+  Tavern -> [ ("Rest until morning (8 gold)", \_ -> pay 8 (sleepTill 7 "You wake at first light, rested."))
+            , ("Rest until night (8 gold)", \_ -> pay 8 (sleepTill 21 "You wake after dark, rested."))
+            , work, leave ]
   JobOffer -> [("Take the job", const takeJob), ("Hear about another", const (showOffer . passOver)), ("Not today", const id)]
   JobTerms -> [("Get back to it", const id), ("Give up the job", const (say "You give up the job." . closeJob))]
   Store -> [("Healing potion (15 gold)", \_ -> pay 15 (say "You pocket the potion." . onPlayer (\p -> p { plPotions = plPotions p + 1 })))]
@@ -478,9 +480,9 @@ choices s g = case s of
     pay n act h
       | plGold (gPlayer h) >= n = act (onPlayer (\p -> p { plGold = plGold p - n }) h)
       | otherwise = say "You cannot afford that." h
-    sleep h = say "You wake at first light, rested." (onPlayer refresh h { gClock = nextMorning (gClock h) })
+    sleepTill hour s h = say s (onPlayer refresh h { gClock = nextTime (hour * 60) (gClock h) })
     refresh p = p { plHealth = plMaxHealth p, plFatigue = plMaxFatigue p, plMagicka = plMaxMagicka p }
-    nextMorning t = fromIntegral (ffloor ((t - 420) / 1440) + 1) * 1440 + 420
+    nextTime m t = fromIntegral (ffloor ((t - m) / 1440) + 1) * 1440 + m
 
 talkTo :: Look -> Game -> Game
 talkTo LElder g = case gQuest g of
