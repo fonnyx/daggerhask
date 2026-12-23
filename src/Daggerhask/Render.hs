@@ -167,7 +167,8 @@ renderView assets world fr time g = do
     -- Fill every pixel the world left empty by looking up its view direction.
     drawSky = do
       let sky = asSkies assets V.! fromEnum skyKind
-          turns = 2048 / (2 * pi)
+          turns = fromIntegral skyWidth / (2 * pi)
+          rise = fromIntegral skyHorizon * 2 / pi
       forM_ [0 .. screenH - 1] $ \y -> do
         let !vy = (fromIntegral (screenH `div` 2) - fromIntegral y - 0.5) / focalY
             !fwd = cCosP cam - vy * cSinP cam
@@ -180,8 +181,8 @@ renderView assets world fr time g = do
                   when (d == 0) $ do
                     let !vx = (fromIntegral x + 0.5 - fromIntegral (screenW `div` 2)) / focalX
                         !flat = sqrt (vx * vx + fwd * fwd)
-                        !u = ffloor ((plYaw p + atan2 vx fwd) * turns) .&. 2047
-                        !v = max 0 (min 255 (249 - ffloor (upw / flat * 215)))
-                    SM.unsafeWrite (fColor fr) i (U.unsafeIndex (tPix sky) (v * 2048 + u))
+                        !u = ffloor ((plYaw p + atan2 vx fwd) * turns) .&. (skyWidth - 1)
+                        !v = max 0 (min (skyHorizon + 6) (skyHorizon - ffloor (atan2 upw flat * rise)))
+                    SM.unsafeWrite (fColor fr) i (U.unsafeIndex (tPix sky) (v * skyWidth + u))
                   row (x + 1)
         row 0

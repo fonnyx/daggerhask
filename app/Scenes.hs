@@ -16,6 +16,10 @@ scenes world seed =
   , ("crossroads", settled (at Wilds 251 247 0.75 playing))
   , ("dusk", (at Wilds 256 236 (-1.57) playing) { gClock = 19 * 60 })
   , ("night", (at Wilds 262 330 0 playing) { gClock = 23 * 60 })
+  , ("zenith", lookUp 1.2 playing)
+  , ("zenith-dusk", lookUp 1.2 playing { gClock = 19 * 60 })
+  , ("zenith-night", lookUp 1.2 playing { gClock = 23 * 60 })
+  , ("sky", lookUp 0.55 playing)
   , ("crypt-gate", at Wilds 257 366 0 playing)
   , ("hills", at Wilds 180 330 2.4 playing)
   , ("talk", settled (step world 0.01 noInput { inUse = True } (at Wilds 259 250.4 0 playing)))
@@ -37,6 +41,7 @@ scenes world seed =
     start = newGame world seed
     playing = start { gScreen = Playing }
     settled g = iterate (step world 0.05 noInput) g !! 4
+    lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
     (tx, tz) = portal Tavern
     (sx, sz) = portal Store

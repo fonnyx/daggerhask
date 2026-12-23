@@ -1,6 +1,6 @@
 -- | Procedural 64x64 wall, floor and terrain textures, and the sky panoramas.
 module Daggerhask.Texture
-  ( Texture (..), mkTexture, Tex (..), textures, SkyKind (..), skyTexture, hazeOf
+  ( Texture (..), mkTexture, Tex (..), textures, SkyKind (..), skyTexture, skyWidth, skyHorizon, hazeOf
   ) where
 
 import qualified Data.Vector as V
@@ -154,9 +154,15 @@ hazeOf SkyDay = (170, 188, 202)
 hazeOf SkyDusk = (176, 116, 82)
 hazeOf SkyNight = (12, 14, 30)
 
--- | 2048x256 panorama. Rows run from high in the sky (0) to the horizon (255).
+-- | Panorama of the whole dome: columns are compass directions and rows run
+-- evenly from straight up (0) down to the horizon ('skyHorizon').
+skyWidth, skyHeight, skyHorizon :: Int
+skyWidth = 2048
+skyHeight = 512
+skyHorizon = 505
+
 skyTexture :: SkyKind -> Texture
-skyTexture kind = mkTexture 2048 256 pixel
+skyTexture kind = mkTexture skyWidth skyHeight pixel
   where
     (hr, hg, hb) = let (r, g, b) = hazeOf kind in (fromIntegral r, fromIntegral g, fromIntegral b) :: (Float, Float, Float)
     (zr, zg, zb) = case kind of
@@ -173,22 +179,34 @@ skyTexture kind = mkTexture 2048 256 pixel
       where q v = max 0 (min 31 (truncate v `quot` 8)) :: Int
     ridge = U.generate 2048 (\x ->
       let a = fromIntegral x / 2048 in 208 + 44 * (1 - fbm 5 91 6 (a * 6) 0.5) - 14 :: Float)
+    around = U.generate skyWidth (\x -> let a = 2 * pi * fromIntegral x / fromIntegral skyWidth in (sin a, cos a) :: (Float, Float))
+    elevation y = max 0 (fromIntegral (skyHorizon - y)) * pi / 2 / fromIntegral skyHorizon :: Float
+    -- Per row: sine and cosine of the elevation, and height on the flat
+    -- backdrop (255 horizon, 0 high) that the gradient and hills are drawn on.
+    rowInfo = U.generate skyHeight (\y -> let e = elevation y in (sin e, cos e, max 0 (249 - 215 * tan (min 1.5 e)) + max 0 (fromIntegral (y - skyHorizon))))
+    sunUp = if kind == SkyDusk then 0.24 else 0.69 :: Float
+    sunAround = 2 * pi * 1420 / 2048 :: Float
     pixel x y
       | fy > ridge U.! x = if fy > 250 then haze
           else let k = 0.35 + 0.65 * max 0 ((fy - 214) / 40) in look (lerp mr hr k) (lerp mg hg k) (lerp mb hb k)
       | disc < 1 = case kind of
-          SkyNight -> col Bone (13 - 3 * noise 97 64 (fx / 5) (fy / 5))
+          SkyNight -> col Bone (13 - 3 * noise 97 64 (fromIntegral x / 5) (fromIntegral y / 5))
           _ -> col Fire (15 - disc * 1.5)
-      | kind == SkyNight && cloud < 0.25 && hash 95 x y > 0.9965 = col Grey (7 + 8 * hash 96 x y)
+      | kind == SkyNight && cloud < 0.25 && hash 95 gx gy > 0.9965 = col Grey (7 + 8 * hash 96 gx gy)
       | otherwise = look (mixc zr hr cr) (mixc zg hg cg) (mixc zb hb cb)
       where
-        fx = fromIntegral x; fy = fromIntegral y :: Float
+        (sa, ca) = around U.! x
+        (se, ce, fy) = rowInfo U.! y
         t = (fy / 255) ** 1.6
-        n = fbm 5 93 16 (fx / 128) (fy / 40)
-        cloud = max 0 (min 1 ((n - 0.5) * 4.5)) * min 1 (fy / 60 + 0.4)
-        dither = (hash 94 x y - 0.5) * 9
+        -- Clouds lie on a flat layer overhead, so they do not converge.
+        layer = 2.6 * ce / (se + 0.35)
+        n = fbm 5 93 64 (layer * sa + 20) (layer * ca + 20)
+        cloud = max 0 (min 1 ((n - 0.5) * 4.5)) * 0.9
+        -- Grain and stars sit on an equal-area grid, even right overhead.
+        spread = 460 * sqrt (max 0 (1 - se))
+        gx = ffloor (spread * sa); gy = ffloor (spread * ca)
+        dither = (hash 94 gx gy - 0.5) * 9
         glow = max 0 (1 - disc / 9) * (if kind == SkyNight then 14 else 50)
         mixc z h c = lerp (lerp z h t) c (cloud * 0.8) + dither + glow
-        disc = sqrt ((fx - 1420) ^ (2 :: Int) + (fy - sunY) ^ (2 :: Int)) / 13
-        sunY = if kind == SkyDusk then 196 else 70
+        disc = acos (max (-1) (min 1 (se * sin sunUp + ce * cos sunUp * (sa * sin sunAround + ca * cos sunAround)))) / 0.042
     lerp a b k = a + (b - a) * k
