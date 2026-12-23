@@ -34,7 +34,7 @@ sees files that have been `git add`ed.
 | Left click | Swing |
 | Hold right button and drag | Swing in that direction: down hits hardest, up is most accurate |
 | E | Talk, open, enter |
-| Q, H | Firebolt, healing potion |
+| Q, H | Firebolt, healing potion (magicka refills quickly when nothing is hunting you) |
 | Tab, M | Character sheet, map |
 | F5, F9 | Quicksave, quickload |
 | Esc | Close menu, or quit |

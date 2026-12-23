@@ -24,6 +24,7 @@ main = do
     , ("combat: a swung sword kills a rat", swordKills)
     , ("combat: monsters can kill the player", monstersKill)
     , ("combat: a firebolt hurts what it hits", boltHurts)
+    , ("magicka: refills quickly in safety, slowly when hunted", magickaWorks)
     , ("saves: reading a shown game gives it back", all (\g -> read (show g) == g) [start, questDone])
     , ("services: resting takes gold, heals and advances to morning", restWorks)
     , ("quest: a bot can finish it (crypt seeds " ++ show questSeeds ++ ")", all (\s -> gQuest (playQuest s) == Rewarded) questSeeds)
@@ -78,10 +79,18 @@ facing :: Look -> Float -> Game
 facing l d = g { gMobs = M.insert Crypt [Mob l (plX p) (plZ p + d) 9 0 0 Calm] (gMobs g) }
   where g = inCrypt world start; p = gPlayer g
 
-swordKills, monstersKill, boltHurts, restWorks :: Bool
+swordKills, monstersKill, boltHurts, magickaWorks, restWorks :: Bool
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
+magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
+  where
+    -- Magicka regained from empty in ten seconds beside a ghoul in some state.
+    refill states =
+      let g = facing LGhoul 4
+          mobs = [ m { mbState = st } | st <- states, m <- cryptMobs g ]
+          drained = g { gMobs = M.insert Crypt mobs (gMobs g), gPlayer = (gPlayer g) { plMagicka = 0 } }
+      in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 restWorks = plGold p == 12 && plHealth p == plMaxHealth p && gClock g == 1440 + 420
   where
     g = step world 0.01 noInput { inChoice = Just 1 } hurt { gScreen = Talk "" "" (Just Tavern) }

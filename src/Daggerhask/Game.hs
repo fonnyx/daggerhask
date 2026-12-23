@@ -4,7 +4,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, level
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), DoorState (..)
   , Input (..), noInput, newGame, step
-  , doorOpenness, eyeHeight, charLevel, isNight, blockedAt, choices, focusName, questLine
+  , doorOpenness, eyeHeight, charLevel, isNight, inDanger, blockedAt, choices, focusName, questLine
   ) where
 
 import Data.List (minimumBy, partition)
@@ -217,14 +217,28 @@ step world dt inp g = case gScreen g of
     | inSheet inp -> g { gScreen = Sheet }
     | inMap inp -> g { gScreen = Automap }
     | otherwise -> checkDeath . pickUp . explore . moveShots world dt . moveMobs world dt . fight world dt inp
-                     . magic inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick dt $ g
+                     . magic inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt $ g
 
-tick :: Float -> Game -> Game
-tick dt g = onPlayer rest g
+tick :: World -> Float -> Game -> Game
+tick world dt g = onPlayer rest g
   { gClock = gClock g + dt * 0.2
   , gHurt = max 0 (gHurt g - dt * 2)
   , gLog = [ (t - dt, s) | (t, s) <- gLog g, t > dt ] }
-  where rest p = p { plMagicka = min (plMaxMagicka p) (plMagicka p + dt * 0.5) }
+  where
+    rest p = p { plMagicka = min (plMaxMagicka p) (plMagicka p + dt * magickaRate p) }
+    -- A trickle in a fight; from empty to full in ten seconds otherwise.
+    magickaRate p = if inDanger world g then 0.5 else plMaxMagicka p / 10
+
+-- | Is anything after the player? Monsters that have not noticed them do not
+-- count, nor do distant pursuers that have lost sight of them.
+inDanger :: World -> Game -> Bool
+inDanger world g = any (not . shMine) (gShots g) || any threat (mobsHere g)
+  where
+    p = gPlayer g
+    threat m = hostile (mbLook m) && mbState m `notElem` [Calm, Dead] && (d < 12 || d < 26 && seen)
+      where
+        d = distTo p (mbX m) (mbZ m)
+        seen = sightline world g (mbX m, mbZ m) (plX p, plZ p)
 
 movePlayer :: World -> Float -> Input -> Game -> Game
 movePlayer world dt inp g = (if running then practise plAthletics (\v q -> q { plAthletics = v }) (dt * 0.05) else id) g { gPlayer = p' }
