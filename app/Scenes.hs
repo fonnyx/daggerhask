@@ -75,6 +75,7 @@ scenes world seed =
   , ("ironbound-open", withMobs [(LIronbound, -0.7, 2.4, Reeling 1), (LIronbound, 0.7, 2.4, Frozen 2)] crypt)
   , ("frostbolt", iterate (step world 0.05 noInput) (step world 0.01 noInput { inSpell = True, inCast = True } crypt) !! 3)
   , ("blink", let g = withMobs [(LGhoul, 0, 1.6, Winding 0.2)] crypt in step world 0.03 noInput { inBlink = True, inForward = -1 } g)
+  , ("recall", let g = step world 0.01 noInput { inCast = True } crypt { gPlayer = (gPlayer crypt) { plSpell = Recall } } in step world 0.01 noInput { inCast = True } g { gCast = Nothing })
   , ("frozen", withMobs [(LSkeleton, -0.9, 2.6, Frozen 2), (LGhoul, 0.2, 2.9, Frozen 2), (LWraith, 1.3, 2.8, Frozen 2)] crypt)
   , ("frozen-more", withMobs [(LCaller, -1.1, 2.8, Frozen 2), (LLich, 1.2, 2.8, Frozen 2), (LMimic, 0.4, 2.2, Frozen 2), (LRat, -0.4, 2.2, Frozen 2)] crypt)
   , ("frozen-wolf", lookUp (-0.35) $ pack [(-0.5, 2.8, Frozen 2, 0.2), (1.2, 3.6, Hunting, 0.6)])

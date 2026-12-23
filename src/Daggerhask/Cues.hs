@@ -32,9 +32,11 @@ roomUse g | gArea g == Indoors = rmUse <$> roomAt (plX (gPlayer g)) (plZ (gPlaye
 
 cuesBetween :: World -> Game -> Game -> [Cue]
 cuesBetween world old new
+  | recalled = [Cue CastRecall 0.6 0 1]
   | gArea old /= gArea new = [if Indoors `elem` [gArea old, gArea new] then Cue DoorCreak 0.7 0 1 else Cue Gate 0.8 0 1]
   | otherwise = concat [body, menus, purse, doors, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
   where
+    recalled = gCast new == Just 0 && plSpell q == Recall && gMark new == gMark old
     p = gPlayer old; q = gPlayer new
     lv = level world (gArea new)
     mobs g = M.findWithDefault [] (gArea g) (gMobs g)
@@ -65,7 +67,8 @@ cuesBetween world old new
       ++ when' (gScreen new == Slain && gScreen old /= Slain) (Cue Groan 0.9 0 1)
       ++ when' (gCast new == Just 0) (case plSpell q of
         Firebolt -> here' CastFire 0.55; Frostbind -> here' CastFrost 0.55
-        TrueSight -> Cue CastSight 0.5 (-0.25) (if plSight q then 1 else 0.75))
+        TrueSight -> Cue CastSight 0.5 (-0.25) (if plSight q then 1 else 0.75)
+        Recall -> Cue CastRecall 0.45 (-0.25) 1.5)
       ++ when' (gBlink new > gBlink old) (here CastBlink 0.55)
       ++ when' (charLevel q > charLevel p) (Cue LevelUp 0.6 0 1)
     here' s g = Cue s g (-0.25) (vary 1)

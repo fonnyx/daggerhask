@@ -63,6 +63,8 @@ tests =
     , ("blink: has its own cooldown, and leaves the readied spell alone", blinkApart)
     , ("true sight: shows nearby living creatures, while it lasts", sightShows)
     , ("true sight: holds back magicka until cast again", sightHolds)
+    , ("recall: goes back to a mark, whatever kind of place it is in", recallReturns)
+    , ("recall: not with enemies about, nor to a crypt that is gone, nor into a door", recallLimits)
     , ("casting: spells take turns in the hand, each at its own cost", spellsSwitch)
     , ("blocking: a timed block costs nothing and staggers the attacker", timedBlockWorks)
     , ("blocking: a held block softens blows but tires, until it gives way", heldBlockWorks)
@@ -283,6 +285,47 @@ blinkApart = moved (cast road) && length (gShots (cast (blink 1 0 road))) == 1 &
     rest n g = iterate (step world 0.05 noInput) g !! n
     moved g = near (plX (gPlayer g), plZ (gPlayer g)) (blink 1 0 g) > 5
 
+-- | Cast Recall with plenty of magicka, which sets a mark or opens its menu.
+marking :: Game -> Game
+marking g = step world 0.01 noInput { inCast = True } g { gCast = Nothing, gPlayer = (gPlayer g) { plSpell = Recall, plMagicka = 40 } }
+
+recallReturns, recallLimits :: Bool
+recallReturns = and
+  [ gArea back == gArea g && near (plX p, plZ p) back < 0.01 && abs (plY (gPlayer back) - plY p) < 0.01 && plYaw (gPlayer back) == plYaw p
+    && plMagicka (gPlayer back) < 21 && gScreen back == Playing && gMark back == gMark marked && readSave (show back) == Just back
+    -- A tavern's people are there to meet, and the game goes on.
+    && (gArea g /= Indoors || length (mobsOf LInnkeeper back) == 1)
+    && near (plX p, plZ p) (iterate (step world 0.05 noInput) back !! 20) < 0.1
+  | g <- places, let p = gPlayer g, let marked = marking g
+  , from <- places, let back = choose "Return to" (marking (from { gMark = gMark marked })) ]
+    && length [ () | g <- places, Just _ <- [gMark (marking g)] ] == length places
+    -- The first cast only marks; the menu can move it.
+    && gScreen (marking (places !! 0)) == Playing && fmap mkArea (gMark moved) == Just Crypt && plMagicka (gPlayer moved) < 21
+    && and [ textWidth ("1. " ++ fst opt) <= 232 | n <- names, opt <- choices MarkMenu start { gMark = Just (Mark Wilds 0 0 0 0 n) } ]
+  where
+    places = [ start { gMobs = M.empty }, enterRoom (tavernIn (townAt 3)) start { gMobs = M.empty }, (inCrypt world start) { gMobs = M.empty } ]
+    moved = choose "Move your mark" (marking (places !! 2) { gMark = gMark (marking (places !! 0)), gScreen = Playing })
+    names = concat [ [tnName t, "The wilds near " ++ tnName t, tnTavern t, tnStore t, tnTemple t] | t <- towns ] ++ map stName sites
+recallLimits = stays hunted && plMagicka (gPlayer (tried hunted)) == 40 && plMagicka (gPlayer (step world 0.01 noInput { inCast = True } poor)) < 20 && gMark poor == Nothing
+    && gMark (step world 0.01 noInput { inCast = True } poor) == Nothing
+    -- Taking a job closes the old crypt, but no other mark is lost.
+    && gMark (takeWork (marking crypt)) == Nothing && gMark (takeWork (marking calm)) == gMark (marking calm)
+    && doorway
+  where
+    calm = start { gMobs = M.empty }
+    crypt = (inCrypt world start) { gMobs = M.empty }
+    hunted = let g = facing LGhoul 5 in g { gMark = gMark (marking calm), gMobs = M.map (map (\m -> m { mbState = Hunting })) (gMobs g) }
+    tried g = choose "Return to" (marking g)
+    stays g = gArea (tried g) == gArea g
+    poor = hunted { gMark = Nothing, gPlayer = (gPlayer hunted) { plSpell = Recall, plMagicka = 19 } }
+    takeWork g = choose "Take the job" (choose "Ask about work" (enterRoom (tavernIn home) g { gQuest = Rewarded }) { gScreen = Talk "" "" (Just Tavern) })
+    -- Marked in an open doorway, which is shut by the time of the recall.
+    doorway = case foldr (:) [] (lvDoors (wCrypt world)) of
+      (d : _) -> let at = crypt { gDoors = M.fromList [(0, DoorState 1 True)], gPlayer = (gPlayer crypt) { plX = dX d, plZ = dZ d, plY = dY d } }
+                     back = tried crypt { gMark = gMark (marking at), gDoors = M.fromList [(0, DoorState 0 False)] }
+                 in near (dX d, dZ d) back < 0.01 && not (blockedAt world back (dX d) (dZ d)) && near (dX d, dZ d) (last (walk 20 back)) > 1
+      [] -> False
+
 -- | Cast True Sight, or end it, and wait out the cooldown.
 sight :: Game -> Game
 sight g = iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } g { gPlayer = (gPlayer g) { plSpell = TrueSight } }) !! 30
@@ -340,7 +383,7 @@ frostBrittle = and [ near' 1.5 (dealt w True / dealt w False) | w <- [IronMace, 
     dealt w cold = let g = armed w (facing LSkeleton 1.5)
                        g' = g { gMobs = M.map (map (\m -> m { mbHealth = 5000, mbState = if cold then Frozen 999 else Striking 999 })) (gMobs g) }
                    in sum [ 5000 - mbHealth m | m <- cryptMobs (last (swinging 200 g')) ]
-spellsSwitch = map (plSpell . gPlayer) (take 4 (iterate turn start)) == [Firebolt, Frostbind, TrueSight, Firebolt]
+spellsSwitch = map (plSpell . gPlayer) (take 5 (iterate turn start)) == [Firebolt, Frostbind, TrueSight, Recall, Firebolt]
     && spent start == 8 && spent once == 12 && map shSpell (gShots (cast once)) == [Frostbind]
     && null (gShots (cast (poor once))) && length (gShots (cast (poor start))) == 1
   where
@@ -566,7 +609,7 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip eyes (show start), strip eyes (strip flash (show start)), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell]
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip mark (show start), strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell]
     -- Saved with creatures about, before any could be charged.
     && all (\g -> let old = stripAll "mbCharged = False, " (show g) in old /= show g && readSave old == Just g) [start, iced]
     && readSave (strip shot (strip shot (strip spell (strip eyes (show flying))))) == Just flying
@@ -583,7 +626,8 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip ey
     -- Saved with several bolts in the air.
     flying = start { gShots = [ Shot 1 2 3 4 5 6 shotLife Firebolt mine | mine <- [True, False] ] }
     eyes = "plSight = False, "
-    noSpell = strip spell (strip eyes (strip flash (show start)))
+    mark = "gMark = Nothing, "
+    noSpell = strip spell (strip eyes (strip flash (strip mark (show start))))
     noTown = strip "gTown = 0, " noSpell
     noPack = strip "plPack = [IronSword], " noTown
     noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
@@ -706,6 +750,7 @@ missingCues =
       , ("frostbind", heard noInput { inCast = True } 1 (frosty empty) ++ heard noInput 40 (step world 0.05 noInput { inCast = True } (frosty empty)), [CastFrost, FrostBurst])
       , ("blinking", heard noInput { inBlink = True } 1 (onRoad 9 []), [CastBlink])
       , ("true sight", heard noInput { inCast = True } 1 start { gPlayer = (gPlayer start) { plSpell = TrueSight } }, [CastSight])
+      , ("recalling", let g = marking start { gMobs = M.empty } in heard noInput { inChoice = Just 1 } 1 (marking (inCrypt world start) { gMobs = M.empty, gMark = gMark g }), [CastRecall])
       , ("a creature breaking free", heard noInput 2 (facing LRat 5) { gMobs = M.map (map (\m -> m { mbState = Frozen 0.05 })) (gMobs (facing LRat 5)) }, [FrostBurst])
       , ("a held block", heard noInput { inGuard = True } 60 (facing LRat 1.5), [Clang])
       , ("a timed block", heard noInput { inGuard = True } 4 (struckIn 0.1 False start), [Parry])

@@ -21,6 +21,7 @@ data Service = Tavern | Store | Temple | House | LeaveHouse | EnterCrypt !Int | 
   | JobOffer | JobTerms  -- ^ conversations with the innkeeper
   | Signpost !Int        -- ^ at a road out of a settlement
   | WeaponRack           -- ^ the weapons page of the store's menu
+  | MarkMenu             -- ^ what to do with a mark that Recall has set
   deriving (Eq, Show, Read)
 
 -- | A static billboard standing at a position, with its world size.

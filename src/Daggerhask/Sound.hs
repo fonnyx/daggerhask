@@ -15,7 +15,7 @@ data Sound
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
   | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant | IronGroan
   | DoorCreak | DoorThud | Gate
-  | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink | CastSight | SpellDrunk
+  | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink | CastSight | CastRecall | SpellDrunk
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
   | BedDay | BedNight | BedCrypt | BedHearth   -- ^ looping ambience
   deriving (Eq, Ord, Show, Enum, Bounded)
@@ -153,6 +153,8 @@ synth s = case s of
   CastSight -> finish 0.6 (shape (swell 0.25 1.1) (tone 1.1 (\t -> sum [ a * (1 + 0.4 * sin (2 * pi * 6 * t + f)) * sin (2 * pi * f * t) | (f, a) <- [(587.3, 1), (880, 0.7), (1318.5, 0.5), (2217, 0.2)] ])))
   -- A burst swallowed: a hum that sinks as it swells, and stops short.
   SpellDrunk -> finish 0.8 (mix [tone 0.55 (\t -> swell 0.4 0.55 t * (sin (2 * pi * (420 * t - 270 * t * t)) + 0.5 * sin (2 * pi * (634 * t - 410 * t * t)))), gain 0.5 (shape (swell 0.3 0.5) (lowpass 500 (white 52 0.5))), after 0.42 (gain 0.4 (bell 215 0.6))])
+  -- A great bell heard backwards, then struck.
+  CastRecall -> finish 0.75 (mix [tone 0.6 (\t -> (t / 0.6) ^ (3 :: Int) * sum [ a * sin (2 * pi * 220 * m * t) | (m, a) <- [(1, 1), (2.01, 0.5), (3.02, 0.3)] ]), after 0.6 (bell 220 1.3)])
   Coins -> finish 0.55 (mix [ after d (gain g (bell f 0.3)) | (d, f, g) <- [(0, 3100, 1), (0.05, 3900, 0.8), (0.085, 3450, 0.7), (0.15, 4300, 0.5), (0.2, 3250, 0.4)] ])
   Glass -> finish 0.5 (mix [bell 2100 0.35, after 0.06 (gain 0.5 (bell 2780 0.3))])
   Drink -> finish 0.7 (mix [ after (0.17 * i) (tone 0.13 (\t -> swell 0.03 0.12 t * sin (2 * pi * ((230 + 40 * i) * t + 1100 * t * t)))) | i <- [0 .. 3] ])

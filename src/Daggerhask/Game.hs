@@ -4,7 +4,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
@@ -51,8 +51,9 @@ data Armour = Clothes | Leather | Chain | Plate
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
 -- | What the casting hand can do. The bolts are thrown, and True Sight lasts
--- until it is cast again. Blinking needs no hand; see 'blink'.
-data Spell = Firebolt | Frostbind | TrueSight
+-- until it is cast again. Recall sets a mark, and then goes back to it.
+-- Blinking needs no hand; see 'blink'.
+data Spell = Firebolt | Frostbind | TrueSight | Recall
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
 data Player = Player
@@ -97,6 +98,10 @@ data DoorState = DoorState !Float !Bool deriving (Eq, Show, Read)
 data Screen = Title | Playing | Sheet | Inventory | Automap | Travel !Int | Talk String String (Maybe Service) | Slain | Victory
   deriving (Eq, Show, Read)
 
+-- | Where Recall goes back to, and what the place is called.
+data Mark = Mark { mkArea :: !Area, mkX, mkY, mkZ, mkYaw :: !Float, mkName :: String }
+  deriving (Eq, Show, Read)
+
 data Quest = Unasked | Seeking | Recovered | Rewarded deriving (Eq, Ord, Show, Read)
 
 -- | Paid and abandoned jobs stay on record, as closed, until the next begins.
@@ -126,6 +131,7 @@ data Game = Game
   , gClock :: !Float                   -- ^ minutes since midnight on day one
   , gHurt :: !Float                    -- ^ red flash, fading
   , gBlink :: !Float                   -- ^ seconds until the player can blink again
+  , gMark :: Maybe Mark
   , gQuest :: Quest
   , gSeen :: S.Set (Int, Int)          -- ^ explored crypt cells
   , gJob :: Maybe Job
@@ -194,7 +200,7 @@ newGame world seed = Game
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
-  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gQuest = Unasked, gSeen = S.empty
+  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gRolls = 0
   }
   where
@@ -224,6 +230,7 @@ readSave s0 = readMaybe (foldl upgrade (unready s0)
   , ("plSight = ", "False, ", "plBlade = ")
   , ("shSpell = ", "Firebolt, ", "shMine = ")
   , ("gBlink = ", "0.0, ", "gQuest = ")
+  , ("gMark = ", "Nothing, ", "gQuest = ")
   , ("mbCharged = ", "False, ", "mbState = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
@@ -658,6 +665,7 @@ choices s g = case s of
          , \_ -> pay (armourPrice a) (say ("You put on the " ++ map toLower (armourName a) ++ ".") . onPlayer (\p -> p { plArmour = a })))
        | a <- [minBound .. maxBound], a > plArmour p0 ]
     ++ [leave]
+  MarkMenu -> [ ("Return to " ++ lowerThe (mkName k), \w -> recall w k) | Just k <- [gMark g] ] ++ [("Move your mark here", const (setMark . spend Recall)), ("Let it be", const id)]
   -- The player always has a weapon, so this never outgrows the number keys.
   WeaponRack -> [ (weaponName w ++ ", " ++ weaponStats w ++ " (" ++ show (weaponPrice w) ++ " gold)"
                   , \_ -> pay (weaponPrice w) (say ("You buckle on the " ++ map toLower (weaponName w) ++ ".") . wield w))
@@ -729,6 +737,13 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
       , "\"Steel goes through a wraith like smoke. Fire doesn't, nor silver.\""
       , "\"There's armour walks some crypts with nobody in it. It drinks spells. Turn its blow aside and the visor drops, and then you can burn it.\""
       , "\"If a heap of gold winks at you, hit it.\"" ]
+
+-- | What to call the place the player is in.
+placeName :: Game -> String
+placeName g = case gArea g of
+  Crypt -> cryptName g
+  Indoors -> maybe (whereabouts g) rmName (roomAt (plX (gPlayer g)) (plZ (gPlayer g)))
+  Wilds -> whereabouts g
 
 -- | What to call the part of the surface the player is in.
 whereabouts :: Game -> String
@@ -878,12 +893,14 @@ capital s = case s of (c : cs) -> toUpper c : cs; [] -> []
 passOver :: Game -> Game
 passOver g = g { gJobsOffered = gJobsOffered g + 1 }
 
--- | Accept the job on offer: its crypt replaces the last one.
+-- | Accept the job on offer: its crypt replaces the last one, along with any
+-- mark set in there.
 takeJob :: Game -> Game
-takeJob g = say ("Your compass points to " ++ target ++ ".") g'
+takeJob g = (if lost then say "You feel your mark fade away." else id) $ say ("Your compass points to " ++ target ++ ".") g'
     { gMobs = M.insert Crypt (mobsIn spec crypt) (gMobs g), gItems = M.insert Crypt (itemsIn crypt) (gItems g) }
   where
-    g' = passOver g { gJob = Just (jobOnOffer g), gDoors = M.empty, gSeen = S.empty }
+    lost = fmap mkArea (gMark g) == Just Crypt
+    g' = passOver g { gJob = Just (jobOnOffer g), gDoors = M.empty, gSeen = S.empty, gMark = if lost then Nothing else gMark g }
     target = case jbGoal (jobOnOffer g) of Deliver i -> tnName (townAt i); _ -> lowerThe (cryptName g')
     spec = cryptSpec g'
     crypt = buildCrypt spec
@@ -953,7 +970,7 @@ spellName s = case s of TrueSight -> "True Sight"; _ -> show s
 
 -- | Magicka used by a casting.
 spellCost :: Spell -> Float
-spellCost s = case s of Firebolt -> 8; Frostbind -> 12; TrueSight -> 15
+spellCost s = case s of Firebolt -> 8; Frostbind -> 12; TrueSight -> 15; Recall -> 20
 
 -- | The most magicka the player can have now. True Sight keeps hold of what it
 -- cost for as long as it lasts, or the quick refill would make it free.
@@ -1019,6 +1036,28 @@ blink world inp g
     p = gPlayer g
     (x, y, z) = blinkTo world inp g
 
+-- | Pay for a spell and learn from it.
+spend :: Spell -> Game -> Game
+spend s g = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+  (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost s }) g { gCast = Just 0 })
+
+setMark :: Game -> Game
+setMark g = say ("You set your mark: " ++ placeName g ++ ".") g { gMark = Just (Mark (gArea g) (plX p) (plY p) (plZ p) (plYaw p) (placeName g)) }
+  where p = gPlayer g
+
+-- | Go back to a mark. Like setting out on a journey, it cannot be done with
+-- enemies about.
+recall :: World -> Mark -> Game -> Game
+recall world k g
+  | inDanger world g = say "You cannot recall with enemies about." g
+  | otherwise = say ("You are back at your mark: " ++ mkName k ++ ".") $ peopled $ spend Recall $
+      onPlayer (\p -> p { plX = mkX k, plY = mkY k, plZ = mkZ k, plYaw = mkYaw k, plPitch = 0, plVelY = 0 })
+        g { gArea = mkArea k, gShots = [], gSwing = Nothing, gBlink = blinkCooldown, gDoors = foldr open (gDoors g) (zip [0 ..] (V.toList (lvDoors (level world (mkArea k))))) }
+  where
+    -- A door shut since on the very spot would hold the player fast.
+    open (i, d) | abs (mkX k - dX d) < 0.9 && abs (mkZ k - dZ d) < 0.9 = M.insert i (DoorState 1 True)
+                | otherwise = id
+
 magic :: World -> Input -> Game -> Game
 magic world inp g0 = drink (cast g)
   where
@@ -1030,10 +1069,11 @@ magic world inp g0 = drink (cast g)
     cast h | not (inCast inp) || gCast h /= Nothing = h
            | spell == TrueSight, plSight p = say "Your sight returns to normal." (onPlayer (\q -> q { plSight = False }) h { gCast = Just 0 })
            | plMagicka p < spellCost spell = say "You do not have enough magicka." h
-           | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
-               (work (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost spell }) h { gCast = Just 0 }))
+           | spell == Recall, Just k <- gMark h = h { gScreen = Talk "Recall" ("You feel the pull of your mark: " ++ mkName k ++ ".") (Just MarkMenu) }
+           | otherwise = work (spend spell h)
     work h = case spell of
       TrueSight -> say "Nothing can hide from you." (onPlayer (\q -> q { plSight = True }) h)
+      Recall -> setMark h
       _ -> h { gShots = bolt : gShots h }
     bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
       where k = 13 / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))

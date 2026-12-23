@@ -11,7 +11,6 @@ import qualified Data.Vector.Unboxed as U
 import Daggerhask.Atlas
 import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
-import Daggerhask.Interior (Room (..), roomAt)
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Palette
 import Daggerhask.Province (Kind (..), Town (..), bearingName, towns)
@@ -47,7 +46,7 @@ drawHud world fr g = case gScreen g of
         y = 96 - h `div` 2
     panel fr 34 y 252 h
     drawTextShadow fr 42 (y + 7) gold who
-    when (not (null opts)) $ let purse = show (plGold p) ++ " gold" in drawTextShadow fr (278 - textWidth purse) (y + 7) dimText purse
+    when (not (null opts)) $ let purse = if svc == Just MarkMenu then show (floor (plMagicka p) :: Int) ++ " magicka" else show (plGold p) ++ " gold" in drawTextShadow fr (278 - textWidth purse) (y + 7) dimText purse
     forM_ (zip [0 ..] body) $ \(i, l) -> drawTextShadow fr 42 (y + 19 + i * 10) parchment l
     let y' = y + 23 + 10 * length body
     if null opts then drawTextShadow fr 42 y' dimText (if who == "Signpost" then "[E] Close" else "[E] Farewell")
@@ -101,6 +100,7 @@ drawHud world fr g = case gScreen g of
       Firebolt -> (Fire, ["    1    ", "   12    ", "   121   ", "  1232 1 ", " 1233211 ", " 1234321 ", " 1234321 ", "  12321  ", "   111   "])
       Frostbind -> (Sky, ["    3    ", " 2  4  2 ", "  2 4 2  ", "   242   ", "344444443", "   242   ", "  2 4 2  ", " 2  4  2 ", "    3    "])
       TrueSight -> (Teal, ["         ", "  12221  ", " 2     2 ", "2  343  2", "2  444  2", "2  343  2", " 2     2 ", "  12221  ", "         "])
+      Recall -> (Gold, ["   343   ", "   3 3   ", "   343   ", "  33433  ", "    4    ", "2   4   2", "33  4  33", " 33 4 33 ", "  33433  "])
     spellMark x y faint (ramp, rows) = do
       bevel fr x y 13 13
       fillRect fr (x + 1) (y + 1) 11 11 1
@@ -268,7 +268,7 @@ travelMap world fr g sel = do
 automap :: World -> Frame -> Game -> IO ()
 automap world fr g = do
   dimRect fr 0 0 screenW screenH 6
-  drawCentered fr 5 gold (case gArea g of Crypt -> cryptName g; Indoors -> maybe (whereabouts g) rmName (roomAt (plX p) (plZ p)); Wilds -> whereabouts g)
+  drawCentered fr 5 gold (placeName g)
   forM_ [-(halfH `div` px) .. halfH `div` px] $ \j -> forM_ [-(150 `div` px) .. 150 `div` px] $ \i -> do
     let c = lvMapCell lv (cx + i) (cz + j)
     when (c /= 0 && (gArea g /= Crypt || S.member (cx + i, cz + j) (gSeen g))) $
