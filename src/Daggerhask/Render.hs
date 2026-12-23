@@ -17,6 +17,7 @@ import Daggerhask.Noise (ffloor)
 import Daggerhask.Palette
 import Daggerhask.Raster
 import Daggerhask.Sprites
+import Daggerhask.Dungeon (CryptSpec (..))
 import Daggerhask.Texture
 import Daggerhask.World
 
@@ -26,6 +27,7 @@ data Assets = Assets
   , asSkies :: V.Vector Texture
   , asFogs :: V.Vector (U.Vector Word8)
   , asDark :: U.Vector Word8
+  , asGlooms :: V.Vector (U.Vector Word8)  -- ^ by a crypt's theme
   }
 
 loadAssets :: Assets
@@ -34,6 +36,7 @@ loadAssets = Assets
   , asSkies = V.fromList (map skyTexture kinds)
   , asFogs = V.fromList (map (fogTable . hazeOf) kinds)
   , asDark = fogTable (0, 0, 0)
+  , asGlooms = V.fromList (map (fogTable . gloomOf) [minBound .. maxBound])
   }
   where kinds = [minBound .. maxBound]
 
@@ -41,7 +44,7 @@ loadAssets = Assets
 preload :: Assets -> [IO ()]
 preload a =
   [ force t | t <- V.toList (asSkies a) ]
-  ++ [ V.mapM_ (`seq` pure ()) (asFogs a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
+  ++ [ V.mapM_ (`seq` pure ()) (asFogs a V.++ asGlooms a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
   ++ [ mapM_ force ts | ts <- splitEvery 12 (ML.elems (asSprites a)) ]
   ++ [mapM_ (force . castFrame) [0 .. castFrames - 1]]
   ++ [ mapM_ (\i -> force (weaponFrame w (Swung d i))) [0 .. weaponFrames - 1] | w <- [minBound .. maxBound], d <- [minBound .. maxBound] ]
@@ -78,7 +81,8 @@ toCam (Cam ex ey ez sy cy sp cp) x y z u v l =
 
 renderView :: Assets -> World -> Frame -> Float -> Game -> IO ()
 renderView assets world fr time g = do
-  clearFrame fr
+  -- What is too far off to draw is lost in the gloom.
+  clearFrame fr (if gArea g == Crypt then U.last (shFog shade) else 1)
   forM_ visible $ \c -> drawChunk (chTex c) (chData c)
   V.imapM_ drawDoor (lvDoors lv)
   mapM_ drawLever (lvLevers lv)
@@ -90,6 +94,7 @@ renderView assets world fr time g = do
     SCandle _ -> billboard (SCandle (flicker (x + 3 * z))) x y z w h 1.3
     SCandles _ -> billboard (SCandles (flicker (x + 3 * z))) x y z w h 1.3
     SLamp _ -> billboard (SLamp (flicker (x + 3 * z))) x y z w h 1.3
+    SCrystal -> billboard s x y z w h 1
     _ -> billboard s x y z w h (case gArea g of Wilds -> 0.95; Crypt -> 0.6; Indoors -> 0.85)
   forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x y z) -> case l of
     LootGold _ -> billboard SGold x (afloat (x, y, z)) z 0.7 0.7 0.9
@@ -108,7 +113,7 @@ renderView assets world fr time g = do
     (ambient, skyKind) = daylight g
     shade | outdoors = Shade ambient (asFogs assets V.! fromEnum skyKind) 45 viewDist
           | gArea g == Indoors = Shade (0.8 + 0.25 * ambient) (asDark assets) 6 40  -- a little daylight gets in
-          | otherwise = Shade 1.1 (asDark assets) 3 viewDist
+          | otherwise = Shade 1.1 (asGlooms assets V.! fromEnum (csTheme (wSpec world))) 3 viewDist
     viewDist = if outdoors then 170 else 30
     eyeAt = min (lvCeil lv (plX p) (plY p) (plZ p) - 0.15) (plY p + eyeHeight + 0.05 * sin (plBob p))
     cam = Cam (plX p) eyeAt (plZ p) (sin (plYaw p)) (cos (plYaw p)) (sin (plPitch p)) (cos (plPitch p))

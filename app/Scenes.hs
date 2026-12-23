@@ -1,17 +1,20 @@
 -- | Fixed situations for headless screenshots.
 module Scenes (scenes) where
 
+import Data.Char (toLower)
+import Data.List (sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Vector as V
 
-import Daggerhask.Dungeon (Cell (..), Goal (..), Plan (..), cellSize, cryptPlan)
+import Daggerhask.Dungeon (Cell (..), Chamber (..), Goal (..), Plan (..), cellSize, cryptPlan)
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomAt, roomBehind)
 import Daggerhask.Overworld (arrival)
 import Daggerhask.Province hiding (centre)
 import Daggerhask.Noise (hash)
 import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
+import Daggerhask.Texture (Theme (..))
 import Daggerhask.World
 
 scenes :: World -> Int -> [(String, Game)]
@@ -96,7 +99,8 @@ scenes world seed =
   , ("crypt-map-traps", let g = trapped' Spikes M.empty in g { gScreen = Automap 0, gSeen = S.fromList [ (x, z, k) | x <- [0 .. 40], z <- [0 .. 40], k <- [0 .. 3] ], gTraps = M.fromList (zip [0 .. 9] (repeat rearm)) })
   , ("pool", pooled), ("flood", flooded 0), ("flood-draining", flooded 0.5), ("flood-drained", flooded 1)
   , ("crypt-map-water", (flooded 0) { gScreen = Automap 0, gSeen = S.fromList [ (x, z, k) | x <- [0 .. 40], z <- [0 .. 40], k <- [0 .. 3] ], gDoors = M.empty })
-  , ("crypt-map-found", crypt { gScreen = Automap 0, gSeen = gSeen explored, gDoors = allAt 1 })
+  ] ++ [ ("crypt-" ++ map toLower (show t) ++ (if i == 0 then "" else "-other"), themed t i) | t <- [Ossuary ..], i <- [0, 1 :: Int] ] ++
+  [ ("crypt-map-found", crypt { gScreen = Automap 0, gSeen = gSeen explored, gDoors = allAt 1 })
   , ("crypt-map-below", crypt { gScreen = Automap (-1), gSeen = gSeen explored })
   , ("crypt-map", crypt { gScreen = Automap 0, gSeen = gSeen explored })
   , ("sight-map", (sighted crypt) { gScreen = Automap 0, gSeen = gSeen explored })
@@ -195,6 +199,15 @@ scenes world seed =
       | (w, g) <- jobCrypts, (py, ns) <- plPools (cryptPlan (wSpec w)), length ns > 20, (x, z, _) <- ns
       , let (px, pz) = ((fromIntegral x + 0.5) * cellSize, (fromIntegral z + 0.5) * cellSize)
       , and [ not (lvSolid (wCrypt w) (px + i) (py + 0.5) pz) | i <- [-4.5, -3 .. 6] ] ]
+    -- Across a room from one of its corners, where the most is lying about.
+    themed t i = head' crypt (drop i (map snd (sortOn (negate . fst)
+      [ (length near', job { gArea = Crypt, gMobs = M.empty, gPlayer = (gPlayer job) { plX = px, plY = cFloor c, plZ = pz, plYaw = atan2 (qx - px) (qz - pz), plPitch = -0.08 } })
+      | n <- take 1 [ k | (k, _) <- zip [0 ..] sites, themeAt k == t ]
+      , let job = playing { gQuest = Rewarded, gJob = Just (jobOnOffer playing { gQuest = Rewarded }) { jbSite = n, jbTier = 5, jbGoal = Fetch } }, let w = worldFor world job
+      , let cs = plCells (cryptPlan (wSpec w)), (_, Chamber x z k wide deep) <- drop 1 (plRooms (cryptPlan (wSpec w)))
+      , Just c <- [M.lookup (x, z, k) cs], and [ M.member (x + a, z + b, k) cs | (a, b) <- [(1, 0), (0, 1), (1, 1), (2, 2), (1, 2), (2, 1)] ]
+      , let (px, pz) = ((fromIntegral x + 0.5) * cellSize, (fromIntegral z + 0.5) * cellSize); (qx, qz) = (px + fromIntegral (wide - 1) * cellSize, pz + fromIntegral (deep - 1) * cellSize)
+      , let near' = [ () | Prop _ a b d _ _ <- lvPropsNear (wCrypt w) 0 0 99, a > px, a < qx + 1.2, d > pz, d < qz + 1.2, abs (b - cFloor c) < 3 ] ])))
     allAt' w o = M.fromList [ (i, DoorState o True) | i <- [0 .. V.length (lvDoors (wCrypt w)) - 1] ]
     -- Places above a hall with a drop into it.
     tall c = cRoom c >= 0 && cCeil c - cFloor c > 5.5

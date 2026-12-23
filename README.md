@@ -94,6 +94,17 @@ and dark squares are a drop into a hall below. Once you have what you came for,
 the compass leads you to the stairs and then to the way out. Loading a game saved
 by an earlier version lays its crypt out afresh, but keeps your progress.
 
+No two lands bury their dead alike. The story's crypt is like no other, and the rest
+follow the land they are dug into:
+
+| Land | Crypts there | More of |
+| --- | --- | --- |
+| Vale | Ossuaries, with walls of skulls | Skeletons |
+| Woods | Roots break in, and the floor is earth | Rats, in nests |
+| Heath | Dry barrows of carved stone and sand | Skeletons, ironbound |
+| Fen | Slimy and half drowned, with pools full of reeds | Ghouls, wraiths, water |
+| Highland | Mines in bare rock, veined with crystal | Mimics, ironbound |
+
 Most crypts have a portcullis or deep water across the way, and those of three or four
 levels often have two such barriers. Nobody can lift a portcullis or blink past it, but
 you can see, shoot and be shot at through the bars. Somewhere on your side of it is a lever that

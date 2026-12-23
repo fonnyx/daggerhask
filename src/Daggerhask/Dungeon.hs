@@ -20,7 +20,7 @@ import qualified Data.Vector as V
 import Daggerhask.Noise
 import Daggerhask.Palette
 import Daggerhask.Sprites
-import Daggerhask.Texture (Tex (..))
+import Daggerhask.Texture (Tex (..), Theme (..), Dressing (..), dressing)
 import Daggerhask.World
 
 -- | What waits in the deepest room.
@@ -29,7 +29,7 @@ data Goal = Story | Slay !Look | Fetch | Rescue !Look
   deriving (Eq, Show, Read)
 
 -- | Everything a crypt is generated from. Tier 0 is the story's crypt.
-data CryptSpec = CryptSpec { csSeed, csTier :: !Int, csGoal :: !Goal } deriving (Eq, Show, Read)
+data CryptSpec = CryptSpec { csSeed, csTier :: !Int, csGoal :: !Goal, csTheme :: !Theme } deriving (Eq, Show, Read)
 
 -- | A cell's place in a plan: x, z and storey. Storeys only tell apart the
 -- cells of one column, and are numbered upwards.
@@ -145,14 +145,21 @@ storeysFor :: Int -> Int
 storeysFor tier | tier >= 8 = 4 | tier >= 4 = 3 | otherwise = 2
 
 cryptPlan :: CryptSpec -> Plan
-cryptPlan (CryptSpec seed tier _) = plan seed (storeysFor tier)
+cryptPlan (CryptSpec seed tier _ theme) = layOut (if theme == Drowned then 0.7 else poolOdds) seed (storeysFor tier)
 
 -- | Lay out a crypt with some number of storeys, from two up to 'maxStoreys'.
 -- Now and then there is no room for the stairs, or something is in the way of
 -- the entrance, and then it is laid out afresh.
 plan :: Int -> Int -> Plan
-plan seed storeys = go 0
-  where go n = fromMaybe (go (n + 1)) (attempt (seed + 1000003 * n) storeys)
+plan = layOut poolOdds
+
+-- | How likely a room is to have a pool in it, if one would fit.
+poolOdds :: Float
+poolOdds = 0.28
+
+layOut :: Float -> Int -> Int -> Plan
+layOut wetness seed storeys = go 0
+  where go n = fromMaybe (go (n + 1)) (attempt wetness (seed + 1000003 * n) storeys)
 
 -- | A run of stairs: the cell at its foot, which is the first with steps in it,
 -- and the way they climb.
@@ -165,8 +172,8 @@ runCells (Run (x, z, k) (dx, dz)) = [ (x + i * dx, z + i * dz, k) | i <- [0 .. f
 landings :: Run -> (Node, Node)
 landings (Run (x, z, k) (dx, dz)) = ((x - dx, z - dz, k), (x + flights * dx, z + flights * dz, k + 1))
 
-attempt :: Int -> Int -> Maybe Plan
-attempt seed storeys
+attempt :: Float -> Int -> Int -> Maybe Plan
+attempt wetness seed storeys
   | M.size dist == M.size cells && gateShut && M.findWithDefault 0 boss dist >= 20 = Just (Plan dipped start boss (M.toList rooms) barriers vaults pools traps)
   | otherwise = Nothing
   where
@@ -325,7 +332,7 @@ attempt seed storeys
       (concat [ (baNode b, floodDepth) : [ (m, floodDepth / 2) | m <- touching M.! baNode b ] | b <- barriers, baFlooded b ])
 
     -- Some rooms stand a little under water, up to where the floor rises.
-    pools = take storeys [ pool | (i, ns) <- sortOn (hash (seed * 31 + 26) 0 . fst) (M.toList cellsOf), i > 0, i /= cRoom (cells M.! boss), hash (seed * 31 + 27) i 0 < 0.28
+    pools = take storeys [ pool | (i, ns) <- sortOn (hash (seed * 31 + 26) 0 . fst) (M.toList cellsOf), i > 0, i /= cRoom (cells M.! boss), hash (seed * 31 + 27) i 0 < wetness
                                 , let low = minimum (map (cFloor . (cells M.!)) ns), Just pool <- [filled (low + 0.42) (take 1 [ n | n <- ns, cFloor (cells M.! n) == low ])] ]
     filled level ns = let wide = spill (S.fromList ns) ns in if S.size wide >= 6 && S.notMember start wide && and [ fine n (cells M.! n) && held wide n | n <- S.toList wide ] then Just (level, S.toList wide) else Nothing
       where
@@ -361,7 +368,7 @@ buildCrypt spec = buildPlan spec (cryptPlan spec)
 
 -- | Build and fill a crypt laid out by some plan.
 buildPlan :: CryptSpec -> Plan -> Level
-buildPlan (CryptSpec seed tier goal) pl = Level
+buildPlan (CryptSpec seed tier goal theme) pl = Level
   { lvArea = Crypt
   , lvChunksNear = \_ _ _ -> chunks
   , lvFloor = \x y z -> maybe 0 (\c -> floorIn c x z) (standing x y z)
@@ -399,7 +406,27 @@ buildPlan (CryptSpec seed tier goal) pl = Level
   where
     cells = plCells pl
     chunks = V.toList (mkChunks (4 * cellSize) (concatMap cellTris (M.toList cells) ++ gate ++ concat [ surface top [n] | (top, ns) <- plPools pl, n <- ns ]))
-    props = [ Prop (STorch 0) x (y - 0.5) z 0.5 1 | (x, y, z) <- torches ]
+    props = [ Prop (STorch 0) x (y - 0.5) z 0.5 1 | (x, y, z) <- torches ] ++ litter
+    Dressing usual other paving vault = dressing theme
+    -- What lies about by the walls of rooms, or hangs over them. Nobody bumps
+    -- into any of it.
+    litter =
+      [ Prop s x (if s == SRoots then cCeil c - h else cFloor c) z w h
+      | (n@(cx, cz, k), c) <- M.toList cells, cRoom c >= 0, cStairs c == Nothing, S.notMember n secluded, S.notMember n busy
+      , let wetHere = M.member n water
+      , (s, w, h, odds) <- case theme of
+          Veldrane -> []
+          Ossuary -> [(SBones, 1.2, 0.6, 0.16)]
+          Rootbound -> [(SRoots, 1.5, 1.5, 0.22)]
+          Barrow -> [(SUrn, 0.62, 0.62, 0.14)]
+          Drowned -> [(SReeds, 1.1, 1.3, 0.4)]
+          Mine -> [(SCrystal, 0.8, 0.8, 0.14)]
+      , wetHere == (s == SReeds) || s == SRoots, hash (seed + 28 + 1000 * k) cx cz < odds
+      , (ox, oz) <- take 1 ([ o | o@(dx, dz) <- around (0, 0), solidBy c (cx + dx, cz + dz) ] ++ [ (0, 0) | wetHere ])
+      , let along = 1.4 * (hash (seed + 29 + 1000 * k) cx cz - 0.5)
+      , let x = mid cx + 0.9 * fromIntegral ox + along * fromIntegral (abs oz); z = mid cz + 0.9 * fromIntegral oz + along * fromIntegral (abs ox) ]
+    -- Kept clear, for what is on the wall there.
+    busy = S.fromList (gateNode : plBoss pl : map baLever (plBarriers pl) ++ faces ++ [ (x - dx, z - dz, k) | Vault (x, z, k) (dx, dz) _ <- plVaults pl ])
     -- Stairs are paler the higher they are.
     flight c k = col Bone (6 + 3 * (cFloor c - M.findWithDefault 0 k highest + 1.5) / flightRise)
     highest = M.fromListWith max [ (k, cFloor c) | ((_, _, k), c) <- M.toList cells, cStairs c == Nothing ]
@@ -486,11 +513,14 @@ buildPlan (CryptSpec seed tier goal) pl = Level
       [] -> False
       cs@(lowest : _) -> y > floorIn lowest x z - 1 && y < cCeil (last cs) + 1 && and [ y <= cCeil a || y >= floorIn b x z | (a, b) <- zip cs (drop 1 cs) ]
 
-    wallOf (cx, cz) c = if hash (seed + 12) (cRoom c + 1) 0 > 0.55 || cRoom c < 0 && hash (seed + 13) cx cz > 0.7 then TBrickMoss else TBrick
+    wallOf (cx, cz) c = if hash (seed + 12) (cRoom c + 1) 0 > 0.55 || cRoom c < 0 && hash (seed + 13) cx cz > 0.7 then other else usual
 
-    cellTris (n@(cx, cz, _), c) = map paved flats ++ concat [ side (stack (cx + dx) (cz + dz)) o | o@(dx, dz) <- around (0, 0) ]
+    cellTris (n@(cx, cz, _), c) = flats ++ maybe [] plate (M.lookup n plates) ++ concat [ side (stack (cx + dx) (cz + dz)) o | o@(dx, dz) <- around (0, 0) ]
       where (flats, side) = partsOf (cx, cz) c
-            paved (Tri t u v w) = Tri (if t == TFlagstone then M.findWithDefault t n plates else t) u v w
+            -- Set into the floor, whatever that is made of.
+            plate t = quad t (at 15 15) (at 49 15) (at 49 49) (at 15 49)
+            at u v = let x = (fromIntegral cx + u / 64) * cellSize; z = (fromIntegral cz + v / 64) * cellSize
+                     in Vtx x (cFloor c + 0.006) z u v (0.95 * lightAt x (cFloor c) z)
     -- The floor and ceiling of a cell, and the wall on each side of it, given
     -- the cells beyond.
     partsOf (cx, cz) c = (ground ++ ceilQ, side)
@@ -500,13 +530,13 @@ buildPlan (CryptSpec seed tier goal) pl = Level
         inset x z = (x + (mid cx - x) * 0.08, z + (mid cz - z) * 0.08)
         vtx x y z u v dim = let (lx, lz) = inset x z in Vtx x y z u v (dim * lightAt lx y lz)
         flat t y dim = quad t (vtx x0 y z0 0 0 dim) (vtx x1 y z0 64 0 dim) (vtx x1 y z1 64 64 dim) (vtx x0 y z1 0 64 dim)
-        ground = maybe (flat TFlagstone (cFloor c) 0.95) steps (cStairs c)
-        ceilQ = flat TVault (cCeil c) 0.8
+        ground = maybe (flat paving (cFloor c) 0.95) steps (cStairs c)
+        ceilQ = flat vault (cCeil c) 0.8
         wallTex = wallOf (cx, cz) c
         -- Each step's top, and the front of the next. The front of the first
         -- belongs to the cell below, as any other rise in the floor does.
         steps (dx, dz) = concat
-          [ quad TFlagstone (at 0 i y 0.95) (at 1 i y 0.95) (at 1 (i + 1) y 0.95) (at 0 (i + 1) y 0.95)
+          [ quad paving (at 0 i y 0.95) (at 1 i y 0.95) (at 1 (i + 1) y 0.95) (at 0 (i + 1) y 0.95)
             ++ (if i + 1 < treads then quad wallTex (front 0 y) (front 1 y) (front 1 (treadTop (i + 1))) (front 0 (treadTop (i + 1))) else [])
           | i <- [0 .. treads - 1], let y = treadTop i, let front a h = let Vtx x h' z u _ l = at a (i + 1) h 0.75 in Vtx x h' z u (64 - (h - y) * 25.6) l ]
           where
@@ -596,22 +626,31 @@ buildPlan (CryptSpec seed tier goal) pl = Level
              , let cx = x + hashI w (seed + k) i j, let cz = z + hashI d (seed + k + 1) i j
              , Just c <- [M.lookup (cx, cz, k0) cells], cRoom c == i, (cx, cz, k0) /= plBoss pl ]
     -- The goal's creature is always first in the list.
+    -- Some of the residents give way to others that suit the place, and those of
+    -- a nest of rats come in twos.
+    suited h l = case (theme, l) of
+      (Ossuary, LGhoul) | h < 0.55 -> LSkeleton
+      (Rootbound, LSkeleton) | h < 0.6 -> LRat
+      (Barrow, LRat) | h < 0.5 -> LSkeleton
+      (Drowned, LSkeleton) | h < 0.5 -> LGhoul
+      _ -> l
+    litters = [ (LRat, q) | theme == Rootbound, r@(i, _) <- otherRooms, hash (seed + 31) i 0 < 0.5, q <- take 1 (vacant residents r 70) ]
     keeper = case goal of Story -> LLich; Slay l -> l; Fetch -> LGhoul; Rescue l -> l; Deliver _ -> LGhoul
     spawns = (keeper, centreOf (plBoss pl)) : residents ++ extras
     residents = concat
-      [ zipWith (\j q -> (haunt i j (kind (hash (seed + 15) i j)), q)) [0 ..] (spots r 20 (1 + hashI (3 + tier `div` 4) (seed + 16) i 0))
+      [ zipWith (\j q -> (haunt i j (suited (hash (seed + 30) i j) (kind (hash (seed + 15) i j))), q)) [0 ..] (spots r 20 (1 + hashI (3 + tier `div` 4) (seed + 16) i 0))
       | r@(i, _) <- otherRooms ]
     kind h | h < 0.4 - harder = LRat | h < 0.75 - harder = LSkeleton | h < 1.28 - harder = LGhoul | otherwise = LLich
     -- From the second tier, wraiths take the place of some of the others, and
     -- from the third, ironbound do too.
-    haunt i j l | tier >= 2 && hash (seed + 21) i j < 0.08 + 0.012 * fromIntegral tier = LWraith
-                | tier >= 3 && hash (seed + 24) i j < 0.05 + 0.01 * fromIntegral tier = LIronbound
+    haunt i j l | tier >= 2 && hash (seed + 21) i j < 0.08 + 0.012 * fromIntegral tier + (if theme == Drowned then 0.08 else 0) = LWraith
+                | tier >= 3 && hash (seed + 24) i j < 0.05 + 0.01 * fromIntegral tier + (if theme `elem` [Barrow, Mine] then 0.07 else 0) = LIronbound
                 | otherwise = l
     -- Mimics wait in some rooms; from the fourth tier, one room (later two)
     -- holds a gravecaller with servants to raise.
-    extras = mimics ++ callers
-    callers = [ s | (n, r) <- zip [0 ..] callerRooms, s <- zip [LCaller, LSkeleton, if n == (0 :: Int) then LGhoul else LSkeleton] (vacant residents r 50) ]
-    mimics = [ (LMimic, q) | r@(i, _) <- otherRooms, hash (seed + 23) i 0 < 0.15, q <- take 1 (vacant (residents ++ callers) r 60) ]
+    extras = mimics ++ callers ++ litters
+    callers = [ s | (n, r) <- zip [0 ..] callerRooms, s <- zip [LCaller, LSkeleton, if n == (0 :: Int) then LGhoul else LSkeleton] (vacant (residents ++ litters) r 50) ]
+    mimics = [ (LMimic, q) | r@(i, _) <- otherRooms, hash (seed + 23) i 0 < (if theme == Mine then 0.35 else 0.15), q <- take 1 (vacant (residents ++ litters ++ callers) r 60) ]
     callerRooms = take (if tier >= 8 then 2 else if tier >= 4 then 1 else 0) (sortOn (\(i, _) -> hash (seed + 22) i 0) otherRooms)
     vacant taken r k = nub [ s | s <- spots r k 41, s `notElem` map snd taken ]
     harder = 0.035 * fromIntegral tier

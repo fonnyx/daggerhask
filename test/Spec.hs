@@ -25,7 +25,7 @@ import Daggerhask.Province hiding (centre)
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
 import Daggerhask.Palette (paletteRGB)
-import Daggerhask.Texture (Texture (..), ripAt, textures)
+import Daggerhask.Texture (Texture (..), Theme (..), Dressing (..), dressing, gloomOf, ripAt, textures)
 import Daggerhask.World
 import Trial (trial)
 
@@ -47,7 +47,7 @@ tests =
     , ("crypts: the lich is far from the entrance, on the lowest storey", null [ s | s <- [1 .. 60], n <- [2 .. 4], let p = plan s n, let (_, _, k) = plBoss p, bossDistance p < 20 || k /= 0 ])
     , ("crypts: storeys lie one over another without touching", cryptsStack)
     , ("crypts: there are halls, bridges over them and passages that cross", cryptsVary)
-    , ("crypts: no door opens onto a drop or a wall", null [ (s, t) | s <- [1 .. 40], t <- [0, 5, 9], let c = CryptSpec s t Fetch, let cs = plCells (cryptPlan c)
+    , ("crypts: no door opens onto a drop or a wall", null [ (s, t) | s <- [1 .. 40], t <- [0, 5, 9], let c = CryptSpec s t Fetch (toEnum (s `mod` 6)), let cs = plCells (cryptPlan c)
                                                                    , d <- foldr (:) [] (lvDoors (buildCrypt c)), let (x, z, k) = nodeAt cs (dX d, dY d, dZ d), let (i, j) = if dSpansX d then (0, 1) else (1, 0)
                                                                    , or [ null [ () | q <- nextTo cs (x, z, k), let (x', z', _) = q, (x', z') == (x + e * i, z + e * j) ] | e <- [-1, 1] ] ])
     , ("crypts: every portcullis is on the near side of a way, with its lever before it", gatesOpenInOrder)
@@ -66,11 +66,15 @@ tests =
     , ("traps: are on the map once set off, or with True Sight", trapsMapped)
     , ("falls: hurt from a storey up, less the better the athlete, whatever is worn", fallsHurt)
     , ("falls: a blink breaks one", blinkCatches)
-    , ("crypts: more dangerous ones have more storeys", map (lvStoreys . buildCrypt . (\t -> CryptSpec 5 t Fetch)) [0, 3, 4, 7, 8, 10] == [2, 2, 3, 3, 4, 4])
+    , ("themes: follow the land, except for Veldrane's crypt, and greet whoever comes in", themesByLand)
+    , ("themes: each has its own walls and floor, and nothing of another's", themesDressed)
+    , ("themes: what lies about is by the walls, in the open and out of the way", themesLittered)
+    , ("themes: each suits some monsters, and none is much more dangerous", themesPeopled)
+    , ("crypts: more dangerous ones have more storeys", map (lvStoreys . buildCrypt . (\t -> CryptSpec 5 t Fetch Barrow)) [0, 3, 4, 7, 8, 10] == [2, 2, 3, 3, 4, 4])
     , ("crypts: the deepest can be cleared and left again", deepestCleared)
     , ("crypts: the compass leads out from anywhere", compassLeadsOut)
     , ("maps: every storey has its own, and shows only what was seen of it", mapsByStorey)
-    , ("levels: starts, spawns and loot are in the open", null (concatMap (misplaced . buildWorld) [seed, 1, 2, 3]))
+    , ("levels: starts, spawns and loot are in the open", null (concatMap (misplaced . buildWorld) [seed, 1, 2, 3] ++ concatMap (\c -> misplaced world { wCrypt = buildCrypt c, wSpec = c }) (themed 3 [2, 9])))
     , ("fuzz: random play never enters a wall or falls through", all fuzz [1 .. 8])
     , ("obstacles: trees, rocks, barrels and torches stop walkers from every side", obstaclesBlock)
     , ("obstacles: walkers slide around instead of sticking", obstaclesSlide)
@@ -229,7 +233,7 @@ deepestCleared = and [ fmap jbState (gJob g) == Just Fulfilled && gArea g == Wil
                      | s <- [11, 12, 13], let j = (jobOnOffer afterStory) { jbSeed = s, jbTier = 9, jbGoal = Fetch }, let g0 = afterStory { gJob = Just j }, let w = worldFor world g0
                      , let g = delve w (inCrypt w g0 { gMobs = M.insert Crypt [] (gMobs g0), gItems = M.insert Crypt [ Item l x y z | (l, (x, y, z)) <- lvLoot (wCrypt w) ] (gItems g0) }) ]
 compassLeadsOut = and
-  [ out (20 :: Int) (a, cFloor c + (if cStairs c == Nothing then 0 else 0.6 * flightRise), b) | s <- [1 .. 10], tier <- [0, 5, 9], let spec = CryptSpec s tier Fetch, let lv = buildCrypt spec
+  [ out (20 :: Int) (a, cFloor c + (if cStairs c == Nothing then 0 else 0.6 * flightRise), b) | s <- [1 .. 10], tier <- [0, 5, 9], let spec = CryptSpec s tier Fetch (toEnum (s `mod` 6)), let lv = buildCrypt spec
   , let (gx, gz) = portalAt LeaveCrypt lv, let gate = (gx, lvFloor lv gx 1000 gz, gz), ((x, z, _), c) <- M.toList (plCells (cryptPlan spec)), let (a, b) = middle (x, z)
   -- Whoever follows it comes to stand where it pointed.
   , let out n q | lvLead lv q == gate = lvStorey lv q == lvStoreys lv - 1
@@ -887,7 +891,7 @@ vaultsHidden = length [ () | (p, _) <- crypts, not (null (plVaults p)) ] * 2 > l
     && length [ () | (l, (x, y, z)) <- lvLoot lv, l /= LootRelic, nodeAt (plCells p) (x, y, z) `elem` vaCells v ] >= 3
   | (p, lv) <- crypts, v <- plVaults p, let open = reachedWithout p [vaDoor v] ]
   where
-    crypts = [ (cryptPlan c, buildCrypt c) | s <- [1 .. 12], t <- [0, 5, 9], let c = CryptSpec s t Fetch ]
+    crypts = [ (cryptPlan c, buildCrypt c) | s <- [1 .. 12], t <- [0, 5, 9], let c = CryptSpec s t Fetch (toEnum (s `mod` 6)) ]
     secretOf d = case dMake d of Secret into _ -> Just into; _ -> Nothing
 
 -- | Crypts with nobody in them, with each door of some kind in them, its number
@@ -957,6 +961,51 @@ secretsKept = length secretDoors > 5 && and
       g : _ -> g
       [] -> facingDoor 4.2 d o g0
 
+-- | Some crypts of every theme.
+themed :: Int -> [Int] -> [CryptSpec]
+themed n tiers = [ CryptSpec s t Fetch th | th <- [minBound .. maxBound], s <- [1 .. n], t <- tiers ]
+
+themesByLand, themesDressed, themesLittered, themesPeopled :: Bool
+themesByLand = themeAt 0 == Veldrane && csTheme (wSpec world) == Veldrane
+    && and [ (themeAt i == themeAt j) == (land i == land j) | i <- [1 .. n], j <- [1 .. n] ] && all (/= Veldrane) (map themeAt [1 .. n])
+    && S.size (S.fromList (map themeAt [0 .. n])) == 6
+    -- One of each, gone into by its door, and as it was after saving.
+    && and [ any ((== airOf t) . snd) (gLog h) && gArea h == Crypt && csTheme (wSpec w) == t && fmap (csTheme . wSpec . worldFor world) (readSave (show h)) == Just t
+           | t <- [Ossuary ..], i <- take 1 [ i | i <- [1 .. n], themeAt i == t ]
+           , let g = afterStory { gJob = Just (jobOnOffer afterStory) { jbSite = i, jbGoal = Fetch } }, let w = worldFor world g
+           , let h = useAt w (portalAt (EnterCrypt i) (wWilds w)) (0, -1.5) g ]
+  where
+    n = length sites - 1
+    land i = let s = siteAt i in landAt (stX s) (stZ s)
+
+themesDressed = and [ S.isSubsetOf (S.fromList [floorOf d, drWall d, drCeiling d]) used && S.null (S.intersection used (others d)) | c <- themed 3 [5], let d = dressing (csTheme c), let used = texturesOf (buildCrypt c) ]
+    && S.size (S.fromList (map gloomOf [minBound .. maxBound])) == 6
+  where
+    floorOf = drFloor
+    texturesOf lv = S.fromList [ toEnum i | c <- lvChunksNear lv 0 0 99, i <- U.toList (chTex c) ]
+    parts d = S.fromList [drWall d, drOther d, drFloor d, drCeiling d]
+    others d = S.difference (S.unions (map (parts . dressing) [minBound .. maxBound])) (parts d)
+
+themesLittered = and
+  [ (null litter == (csTheme c == Veldrane)) && and
+      [ not (lvSolid lv x (y + 0.01) z) && not (lvSolid lv x (y + h - 0.01) z)
+        && (if s == SRoots then abs (y + h - lvCeil lv x (y + 0.01) z) < 0.01 else y == lvFloor lv x y z)
+        && (s == SRoots || isJust' (lvWater lv (x, y, z)) == (s == SReeds))
+        && and [ abs (x - leX l) + abs (z - leZ l) > 0.8 || abs (y - leY l) > 2 | l <- lvLevers lv ]
+      | Prop s x y z _ h <- litter ]
+  | c <- themed 5 [2, 9], let lv = buildCrypt c, let litter = [ p | p <- lvPropsNear lv 0 0 99, not (torch (pSprite p)) ] ]
+  where
+    torch s = case s of STorch _ -> True; _ -> False
+    isJust' = maybe False (const True)
+
+themesPeopled = and
+  [ more LSkeleton Ossuary && more LRat Rootbound && more LIronbound Barrow && more LWraith Drowned && more LGhoul Drowned && more LMimic Mine && more LIronbound Mine
+    && and [ abs (health th / health Veldrane - 1) < 0.25 | th <- [minBound .. maxBound] ]
+  | t <- [5, 9], let count = M.fromListWith (+) [ ((th, mbLook m), 1 :: Int) | (th, _, ms) <- crowds t, m <- ms ]
+  , let of' th l = M.findWithDefault 0 (th, l) count, let more l th = fromIntegral (of' th l) > (1.2 :: Float) * fromIntegral (of' Veldrane l)
+  , let health th = sum [ mbHealth m | (th', _, ms) <- crowds t, th' == th, m <- ms ] ]
+  where crowds t = [ (csTheme c, csSeed c, mobsIn c (buildCrypt c)) | c <- themed 12 [t] ]
+
 waterHeld, waterSlows, deepStops, deepDrains :: Bool
 waterHeld = and
   [ and [ q `elem` ns || cFloor c >= top - 0.001 || cCeil c <= cFloor (cs M.! n) | (top, ns) <- wet, n@(x, z, _) <- ns, (i, j) <- [(1, 0), (-1, 0), (0, 1), (0, -1)], k <- [0 .. 3], let q = (x + i, z + j, k), Just c <- [M.lookup q cs] ]
@@ -965,7 +1014,7 @@ waterHeld = and
     && and [ top - cFloor (cs M.! n) < 0.5 | (top, ns) <- plPools p, n <- ns ]
   | (p, _) <- waters, let cs = plCells p, let wet = plPools p ++ [ (cFloor (cs M.! baNode b) + 0.92, baNode b : nextTo cs (baNode b)) | b <- plBarriers p, baFlooded b ] ]
     && length [ () | (p, _) <- waters, not (null (plPools p)) ] * 2 > length waters && length [ () | (p, _) <- waters, any baFlooded (plBarriers p) ] * 6 > length waters
-  where waters = [ (plan s n, n) | s <- [1 .. 30], n <- [2 .. 4] ]
+  where waters = [ (plan s n, n) | s <- [1 .. 30], n <- [2 .. 4] ] ++ [ (cryptPlan (CryptSpec s t Fetch Drowned), storeysFor t) | s <- [31 .. 45], t <- [0, 5, 9] ]
 
 waterSlows = length pools > 3 && and
   [ waterOver w g at' > 0.3 && gone (walks w 10 ahead (stand at')) < 0.65 * gone (walks w 10 ahead (stand dryPlace)) && gone (walks w 10 ahead (stand dryPlace)) > 1.4
@@ -1023,7 +1072,7 @@ trapsPlaced = and
   | (tier, cs, dist, lv, ts) <- crypts ]
     && length [ () | (tier, _, _, _, ts) <- crypts, length ts == 2 + tier `div` 2 ] * 10 > 7 * length crypts
   where
-    crypts = [ (tier, cs, reachable cs (plStart p), lv, V.toList (lvTraps lv)) | s <- [1 .. 15], tier <- [0, 5, 9], let c = CryptSpec s tier Fetch, let p = cryptPlan c, let cs = plCells p, let lv = buildCrypt c ]
+    crypts = [ (tier, cs, reachable cs (plStart p), lv, V.toList (lvTraps lv)) | s <- [1 .. 15], tier <- [0, 5, 9], let c = CryptSpec s tier Fetch (toEnum (s `mod` 6)), let p = cryptPlan c, let cs = plCells p, let lv = buildCrypt c ]
 
 -- | Crypts with nobody in them, and the traps in them with the way through.
 traps :: [(World, Game, Int, Trap, (Float, Float))]
@@ -1133,7 +1182,7 @@ detoursTaken = length results > 30 && and results && or [ True | (_, True) <- ca
   where
     results = map fst cases
     cases = [ (if else' then through (follows shutOne) && i `notElem` follows' shutOne else near2' (last' (follows shutOne)) d < 8, else')
-            | s <- [1 .. 12], let c = CryptSpec s 5 Fetch, let lv = buildCrypt c, let cs = plCells (cryptPlan c), (i, d) <- take 4 (zip [0 ..] (foldr (:) [] (lvDoors lv)))
+            | s <- [1 .. 12], let c = CryptSpec s 5 Fetch (toEnum (s `mod` 6)), let lv = buildCrypt c, let cs = plCells (cryptPlan c), (i, d) <- take 4 (zip [0 ..] (foldr (:) [] (lvDoors lv)))
             , let n = nodeAt cs (dX d, dY d, dZ d), [a, b] <- [nextTo cs n], let shutOne = (== i)
             , let else' = M.member b (reachable (M.delete n cs) a)
             , let at q@(x, z, _) = let (u, v) = middle (x, z) in (u, maybe 0 cFloor (M.lookup q cs), v)
@@ -1148,7 +1197,7 @@ storeysCrossed = length arrived > 20 && and [ came || wentOff | (came, wentOff) 
   where
     arrived = [ (or [ distance (mobAt m) g < 2 | g <- run, m <- cryptMobs g ], or [ distance (mobAt m) g > 25.9 | g <- run, m <- cryptMobs g ])
               | (w, g0) <- cases, let run = take 1200 (iterate (immortal . step w 0.05 noInput) g0) ]
-    cases = [ (w, g) | s <- [21 .. 28], t <- [1, 5, 9], let c = CryptSpec s t Fetch, let w = world { wCrypt = buildCrypt c, wSpec = c }, let pl = cryptPlan c, let cs = plCells pl
+    cases = [ (w, g) | s <- [21 .. 28], t <- [1, 5, 9], let c = CryptSpec s t Fetch (toEnum (s `mod` 6)), let w = world { wCrypt = buildCrypt c, wSpec = c }, let pl = cryptPlan c, let cs = plCells pl
             , (a, b) <- take 2 [ (p, q) | (_, Chamber x z k _ _) <- plRooms pl, (_, Chamber x' z' j _ _) <- plRooms pl, abs (k - j) == 1, abs (x - x') + abs (z - z') < 9
                                         , let p = (x, z, k), let q = (x', z', j), M.member p cs, M.member q cs, M.findWithDefault 999 q (reachable cs p) < 22 ]
             , let at n@(x, z, _) = let (i, l) = middle (x, z) in (i, maybe 0 cFloor (M.lookup n cs), l), let (x, y, z) = at a, let (x', y', z') = at b

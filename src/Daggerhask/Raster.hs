@@ -37,8 +37,8 @@ data Frame = Frame
 newFrame :: IO Frame
 newFrame = Frame <$> SM.replicate (screenW * screenH) 1 <*> UM.replicate (screenW * screenH) 0
 
-clearFrame :: Frame -> IO ()
-clearFrame (Frame c d) = SM.set c 1 >> UM.set d 0
+clearFrame :: Frame -> Word8 -> IO ()
+clearFrame (Frame c d) colour = SM.set c colour >> UM.set d 0
 
 -- | Per-scene shading: ambient multiplier, fog table, and fog range.
 data Shade = Shade

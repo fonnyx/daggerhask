@@ -6,7 +6,7 @@ module Daggerhask.Game
   , Dest (..), destinations, journey, afterDark
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
-  , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, readSave, step, castTime, castCooldown, shotLife
+  , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, themeAt, airOf, mobsIn, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
 
@@ -23,6 +23,7 @@ import Daggerhask.Interior (Room (..), buildIndoors, roomAt, roomBehind)
 import Daggerhask.Noise (ffloor, hash, hashI)
 import Daggerhask.Overworld (arrival, buildWilds, folkOf)
 import Daggerhask.Province
+import Daggerhask.Texture (Theme (..))
 import Daggerhask.Route (Spot (..), route)
 import Daggerhask.Sprites (Look (..), Material (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
 import Daggerhask.World
@@ -31,7 +32,7 @@ import Daggerhask.World
 data World = World { wWilds, wCrypt, wIndoors :: Level, wSpec :: CryptSpec }
 
 buildWorld :: Int -> World
-buildWorld seed = worldWith (CryptSpec seed 0 Story)
+buildWorld seed = worldWith (CryptSpec seed 0 Story Veldrane)
 
 worldWith :: CryptSpec -> World
 worldWith spec = World buildWilds (buildCrypt spec) buildIndoors spec
@@ -217,7 +218,7 @@ newGame world seed = Game
 
 -- | A level's creatures and loot as they are before anyone disturbs them.
 mobsIn :: CryptSpec -> Level -> [Mob]
-mobsIn (CryptSpec _ tier goal) lv =
+mobsIn (CryptSpec _ tier goal _) lv =
   [ Mob l x y z (health i l) (hash 3 i 0) 0 False [] Calm | (i, (l, (x, y, z))) <- zip [0 ..] (lvSpawns lv) ]
   where
     health i l | Slay _ <- goal, i == 0 = 40 + 14 * fromIntegral tier
@@ -230,7 +231,7 @@ itemsIn lv = [ Item l x y z | (l, (x, y, z)) <- lvLoot lv ]
 -- | Changes whenever the same seed starts to give a different crypt, which is
 -- when what a saved game says about its crypt no longer fits.
 cryptLayout :: Int
-cryptLayout = 3
+cryptLayout = 4
 
 -- | Put the crypt of a game saved with another layout back as it was before
 -- anyone went in, except that whatever the player went there for stays done.
@@ -822,7 +823,7 @@ useThing world inp g
       where p = gPlayer g
     occupied i = any (inDoorway (doors V.! i)) (playerAt (gPlayer g) : [ mobAt m | m <- mobsHere g, mbState m /= Dead ])
     enter q = case ptService q of
-      EnterCrypt i | i == openSite g -> say "The air turns cold and stale." (travel Crypt (lvStart (wCrypt world)))
+      EnterCrypt i | i == openSite g -> say (airOf (csTheme (wSpec world))) (travel Crypt (lvStart (wCrypt world)))
                    | otherwise -> say "The way is barred. You have no business here." g
       LeaveCrypt -> say "You step out into the open air." (travel Wilds (outside (wWilds world)))
       LeaveHouse | Just r <- roomAt (plX (gPlayer g)) (plZ (gPlayer g)) -> travel Wilds (onto (wWilds world) (rmOutside r))
@@ -1036,8 +1037,18 @@ setOut world q g
 -- | The crypt the game is currently set in.
 cryptSpec :: Game -> CryptSpec
 cryptSpec g = case gJob g of
-  Just j -> CryptSpec (jbSeed j) (jbTier j) (jbGoal j)
-  Nothing -> CryptSpec (gSeed g) 0 Story
+  Just j -> CryptSpec (jbSeed j) (jbTier j) (jbGoal j) (themeAt (jbSite j))
+  Nothing -> CryptSpec (gSeed g) 0 Story Veldrane
+
+-- | What the crypt at a site is like, which goes by the land there.
+themeAt :: Int -> Theme
+themeAt i = if i <= 0 then Veldrane else siteThemes V.! min i (V.length siteThemes - 1)
+
+siteThemes :: V.Vector Theme
+siteThemes = V.fromList [ themeIn (landAt (stX s) (stZ s)) | s <- sites ]
+
+themeIn :: Land -> Theme
+themeIn l = case l of Vale -> Ossuary; Woods -> Rootbound; Heath -> Barrow; Fen -> Drowned; Highland -> Mine
 
 -- | The only crypt entrance that opens, as an index into 'sites', or -1.
 openSite :: Game -> Int
@@ -1073,6 +1084,16 @@ jobOnOffer g = Job
       1 -> (Fetch, choose ["the Widow's Cup", "the Saltmarsh Chalice", "the Bellfounder's Goblet", "the Bishop's Cup", "the Wedding Cup of Harrow"] 6)
       2 -> (Deliver (tnId (choose (take 8 (drop 1 (sortOn (\o -> distance (tnX o) (tnZ o)) towns))) 10)), choose ["a sealed letter", "a locked casket", "a crate of medicines", "a bundle of deeds", "a wrapped blade", "a purse of rents"] 11)
       _ -> let who = pick 6 7 in (Rescue (LVillager who), choose (if odd who then ["Maud", "Elsbeth", "Rowena"] else ["Osric", "Wat", "Piers"]) 8)
+
+-- | What strikes whoever goes into a crypt.
+airOf :: Theme -> String
+airOf t = case t of
+  Veldrane -> "The air turns cold and stale."
+  Ossuary -> "Bones are stacked to the ceiling. The air is dry and old."
+  Rootbound -> "Roots have broken in. It smells of earth and rot."
+  Barrow -> "Dust hangs over the old kings' stones."
+  Drowned -> "Water drips in the dark, and slime coats the walls."
+  Mine -> "Cold comes off the bare rock. Something glitters in it."
 
 innkeeper :: String -> Maybe Service -> Game -> Game
 innkeeper s svc g = g { gScreen = Talk (tnTavern (here g)) s svc }
