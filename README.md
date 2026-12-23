@@ -33,7 +33,7 @@ sees files that have been `git add`ed.
 | --- | --- |
 | W A S D, mouse or arrows | Move, look |
 | Shift, F | Run, jump |
-| Space | Blink the way you are moving, or forwards |
+| Space | Blink the way you are moving, or forwards. Hold it to keep blinking |
 | Left click | Swing, when you let go |
 | Hold left button and drag | Swing in that direction: down hits hardest, up is most accurate |
 | Hold right button | Block with your weapon |
@@ -102,7 +102,7 @@ all when something is.
 | --- | --- | --- |
 | Firebolt | 8 | Burns whatever it hits, harder with skill |
 | Frostbind | 12 | Does no harm, but freezes a creature for 3 to 5 seconds, longer with skill. It stops a blow or a gravecaller's rite. Maces do half as much again to anything frozen |
-| Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors or deep water |
+| Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors or deep water. It improves your skill only while something is hunting you |
 | True Sight | 15 | Marks every living creature within 30 m on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow. It lasts until you cast it again, and keeps hold of its magicka until then |
 | Recall | 20 | Sets a mark where you stand. Cast it again to go back there from anywhere, at once, or to move the mark. You cannot go back with enemies about, and a mark in a crypt fades when you take another job |
 

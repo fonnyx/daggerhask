@@ -61,6 +61,8 @@ tests =
     , ("blink: gets clear of a blow and past monsters", blinkDodges)
     , ("blink: stops at walls and closed doors, and costs nothing without room", blinkStops)
     , ("blink: has its own cooldown, and leaves the readied spell alone", blinkApart)
+    , ("blink: holding the key repeats it, and waits quietly when it cannot", blinkRepeats)
+    , ("blink: teaches only while something is hunting the player", blinkTeaches)
     , ("true sight: shows nearby living creatures, while it lasts", sightShows)
     , ("true sight: holds back magicka until cast again", sightHolds)
     , ("recall: goes back to a mark, whatever kind of place it is in", recallReturns)
@@ -257,7 +259,7 @@ frozen m = case mbState m of Frozen _ -> True; _ -> False
 blink :: Float -> Float -> Game -> Game
 blink f s = step world 0.01 noInput { inBlink = True, inForward = f, inStrafe = s }
 
-blinkAims, blinkDodges, blinkStops, blinkApart :: Bool
+blinkAims, blinkDodges, blinkStops, blinkApart, blinkRepeats, blinkTeaches :: Bool
 blinkAims = and
   [ abs (plX p - plX p0 - 6 * sin a) < 0.15 && abs (plZ p - plZ p0 - 6 * cos a) < 0.15 && plYaw p == plYaw p0 && abs (plY p - lvFloor (wWilds world) (plX p) (plZ p)) < 0.1
   | yaw <- [0, 1.2, -2.5], (f, s, turn) <- [(0, 0, 0), (1, 0, 0), (-1, 0, pi), (0, 1, pi / 2), (0, -1, -(pi / 2)), (1, 1, pi / 4), (-1, -1, -(3 * pi / 4))]
@@ -289,6 +291,26 @@ blinkApart = moved (cast road) && length (gShots (cast (blink 1 0 road))) == 1 &
     cast = step world 0.01 noInput { inCast = True }
     rest n g = iterate (step world 0.05 noInput) g !! n
     moved g = near (plX (gPlayer g), plZ (gPlayer g)) (blink 1 0 g) > 5
+
+blinkRepeats = blinks road == 4 && far (last road) > 24
+    -- Nothing in reserve: silent while held, but a press is answered.
+    && blinks dry == 0 && all (null . gLog) dry && length (gLog (step world 0.01 pressing (poor calm))) == 1
+    -- It starts again by itself once there is enough.
+    && blinks (hold 40 (calm { gPlayer = (gPlayer calm) { plMagicka = 6 } })) >= 1
+  where
+    calm = (onRoad 9 []) { gLog = [] }
+    down = noInput { inBlinkHeld = True, inForward = 1 }
+    pressing = down { inBlink = True }
+    hold n = take (n + 1) . iterate (step world 0.05 down)
+    -- Just over three seconds, from the first blink to the fourth.
+    road = hold 64 calm
+    dry = hold 40 (poor calm)
+    poor g = g { gPlayer = (gPlayer g) { plMagicka = 0 }, gMobs = M.fromList [(Wilds, [Mob LGhoul (plX (gPlayer g)) (plZ (gPlayer g) - 9) 20 0 0 False [] (Frozen 99)])] }
+    blinks gs = length [ () | (a, b) <- zip gs (drop 1 gs), gBlink b > gBlink a ]
+    far = near (plX (gPlayer calm), plZ (gPlayer calm))
+
+blinkTeaches = learnt [] == 0 && learnt [(LGhoul, 0, -9, Dead)] == 0 && learnt [(LGhoul, 0, -9, Hunting)] > 0
+  where learnt ms = let g = onRoad 9 ms; g' = blink 1 0 g in if gBlink g' > 0 then plDestruction (gPlayer g') - plDestruction (gPlayer g) else -1
 
 -- | Cast Recall with plenty of magicka, which sets a mark or opens its menu.
 marking :: Game -> Game

@@ -147,7 +147,7 @@ data Input = Input
   , inTurn, inLook :: !Float           -- ^ radians this step
   , inRun, inJump, inUse, inCast, inDrink :: !Bool
   , inSpell :: !Bool                   -- ^ change to the next spell
-  , inBlink :: !Bool
+  , inBlink, inBlinkHeld :: !Bool      -- ^ just pressed, and still down
   , inSwing :: Maybe SwingDir
   , inGuard :: !Bool                   -- ^ held, not just pressed
   , inSheet, inInventory, inMap, inBack :: !Bool
@@ -157,7 +157,7 @@ data Input = Input
   }
 
 noInput :: Input
-noInput = Input 0 0 0 0 False False False False False False False Nothing False False False False False Nothing False Nothing
+noInput = Input 0 0 0 0 False False False False False False False False Nothing False False False False False Nothing False Nothing
 
 -- | What the button for swinging has done since it was pressed.
 data Drag = Drag
@@ -1035,16 +1035,22 @@ blinkTo world inp g = iterate stride (plX p, plY p, plZ p) !! strides
           ground = footing world g y x' z'
       in (x', if y - ground < 0.7 then ground else y, z')
 
--- | Jump out of harm's way.
+-- | Jump out of harm's way. Holding the key blinks again whenever that is
+-- possible, but only pressing it says why it is not.
 blink :: World -> Input -> Game -> Game
 blink world inp g
-  | not (inBlink inp) || gBlink g > 0 = g
-  | plMagicka p < blinkCost = say "You do not have enough magicka." g
-  | distTo p x z < 1 = say "There is no room to blink." g
-  | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+  | not (inBlink inp || inBlinkHeld inp) || gBlink g > 0 = g
+  | plMagicka p < blinkCost = refuse "You do not have enough magicka."
+  | distTo p x z < 1 = refuse "There is no room to blink."
+  | otherwise = learn
       g { gBlink = blinkCooldown, gPlayer = p { plX = x, plY = y, plZ = z, plMagicka = plMagicka p - blinkCost } }
   where
     p = gPlayer g
+    refuse s = if inBlink inp then say s g else g
+    -- Dodging teaches something. Hurrying along an empty road does not, or it
+    -- would be the quickest way to gain levels.
+    learn | inDanger world g = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+          | otherwise = id
     (x, y, z) = blinkTo world inp g
 
 -- | Pay for a spell and learn from it.
