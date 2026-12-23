@@ -60,10 +60,11 @@ data Tex
   | TShingle | TSlate | TDoor | TPortal
   | THeath | TMarsh | TSnow | TWater | TThatch
   | TBoards | TCarpet | TLinen | TGoods | TBottles | TRack | TGlass  -- ^ indoors
+  | TBars  -- ^ a portcullis, with holes
   deriving (Eq, Show, Enum, Bounded)
 
 textures :: V.Vector Texture
-textures = V.fromList [ withRip (mkTexture 64 64 (paint t)) | t <- [minBound .. maxBound] ]
+textures = V.fromList [ (if t == TBars then id else withRip) (mkTexture 64 64 (paint t)) | t <- [minBound .. maxBound] ]
 
 grain :: Int -> Int -> Int -> Float
 grain s x y = hash s x y - 0.5
@@ -99,6 +100,7 @@ paint t x y = case t of
   TShingle      -> shingle Red 4.6 x y
   TSlate        -> shingle Sky 3.6 x y
   TDoor         -> planks x y
+  TBars         -> bars x y
   TPortal       -> portal x y
   THeath
     | tile 57 8 x y > 0.53 -> col Violet (3.4 + 6 * tile 58 16 x y + 2.4 * grain 17 x y)
@@ -256,6 +258,15 @@ window wall x y
   | x < 22 || x > 41 || y < 19 || y > 41 = wood Brown (if y < 19 then 7 else 5) x y
   | (x - 22) `mod` 7 == 0 || (y - 19) `mod` 8 == 0 = col Grey 3
   | otherwise = col Sky (3 + fromIntegral (64 - x - y `div` 2) * 0.14 + 2 * hash 73 (x `div` 7) (y `div` 8))
+
+-- | Iron bars, flat ones across them, and points at the bottom.
+bars :: Int -> Int -> Word8
+bars x y
+  | y > 57 = if abs (bx - 1.5) < fromIntegral (64 - y) / 3 then col Grey (7 - bx) else 0
+  | y `mod` 16 < 3 = if bx < 4 && y `mod` 16 == 1 && bx >= 1 && bx < 3 then col Grey 12 else col Grey (6.5 + grain 83 x y - 1.5 * fromIntegral (y `mod` 16))
+  | bx < 4 = col Grey (8 - 1.6 * bx + 1.2 * grain 84 x y)
+  | otherwise = 0
+  where bx = fromIntegral ((x - 2) `mod` 10) :: Float
 
 doorway :: Word8 -> Int -> Int -> Word8
 doorway wall x y

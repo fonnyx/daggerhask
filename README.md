@@ -37,7 +37,7 @@ sees files that have been `git add`ed.
 | Left click | Swing, when you let go |
 | Hold left button and drag | Swing in that direction: down hits hardest, up is most accurate |
 | Hold right button | Block with your weapon |
-| E | Talk, open, enter |
+| E | Talk, open, enter, pull a lever |
 | 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
 | Q, R | Cast the readied spell, change to the next one |
 | H | Drink a healing potion |
@@ -90,7 +90,18 @@ jump down from those, but monsters will not.
 The map shows one level at a time. Stairs on it are paler the higher they climb,
 and dark squares are a drop into a hall below. Once you have what you came for,
 the compass leads you to the stairs and then to the way out. Loading a game saved
-before crypts had levels lays its crypt out afresh, but keeps your progress.
+by an earlier version lays its crypt out afresh, but keeps your progress.
+
+Most crypts have a portcullis across the way, and those of three or four levels
+often have two. Nobody can lift one or blink past it, but you can see, shoot
+and be shot at through the bars. Somewhere on your side of it is a lever that
+raises it for good, and tells you which way it lies. On the map shut bars are blue,
+and a lever is pale blue until it is pulled.
+
+Many crypts also hide small vaults with gold and a potion, behind doors that look just
+like the wall. You never need to find one to finish a job. You feel a draught as you
+come near, and True Sight shows the door itself. Face the wall and press E to open it;
+from then on the vault is on your map.
 
 ## Weapons
 
@@ -117,8 +128,8 @@ when nothing is hunting you, and barely at all when something is.
 | --- | --- | --- |
 | Firebolt | 8 | Burns whatever it hits, harder with skill |
 | Frostbind | 12 | Does no harm, but freezes a creature for 3 to 5 seconds, longer with skill. It stops a blow or a gravecaller's rite. Maces do half as much again to anything frozen |
-| Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors or deep water. It improves your skill only while something is hunting you |
-| True Sight | 15 | Marks every living creature within 30 m on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow. It lasts until you cast it again, and keeps hold of its magicka until then |
+| Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors, bars or deep water. It improves your skill only while something is hunting you |
+| True Sight | 15 | Marks every living creature within 30 m on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow, and lights up secret doors. It lasts until you cast it again, and keeps hold of its magicka until then |
 | Recall | 20 | Sets a mark where you stand. Cast it again to go back there from anywhere, at once, or to move the mark. You cannot go back with enemies about, and a mark in a crypt fades when you take another job |
 
 ## Blocking
@@ -152,7 +163,7 @@ and ghouls slow.
 Whatever hunts you finds its way round corners, trees and other creatures, frozen
 ones included, so a single one in ice will not hold up the rest. It will follow you up and down
 stairs, too, until you are 26 m away. Two abreast fill a corridor, and no monster
-opens doors, though it will go round by another way if there is one.
+opens doors or pulls levers, though it will go round by another way if there is one.
 
 ## Layout
 

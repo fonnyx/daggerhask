@@ -1,6 +1,6 @@
 -- | Static level data shared by the overworld and the dungeon.
 module Daggerhask.World
-  ( Area (..), Place, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), Loot (..)
+  ( Area (..), Place, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), DoorMake (..), Lever (..), Loot (..)
   , Vtx (..), Tri (..), Chunk (..), quad, mkChunk, mkChunks
   ) where
 
@@ -45,8 +45,16 @@ data Obstacle = Obstacle { obX, obZ, obRadius, obTop :: !Float }
 
 data Portal = Portal { ptX :: !Float, ptY :: Float, ptZ :: !Float, ptService :: !Service, ptName :: String }
 
--- | A hinged door filling one corridor cell. 'dSpansX' doors run along x.
-data Door = Door { dX, dY, dZ, dHalf, dHeight :: !Float, dSpansX :: !Bool }
+-- | Something filling a passage until it is opened. 'dSpansX' ones run along x.
+data Door = Door { dX, dY, dZ, dHalf, dHeight :: !Float, dSpansX :: !Bool, dMake :: !DoorMake }
+
+data DoorMake
+  = Hinged
+  | Portcullis  -- ^ can be seen and shot through, and opens only to its lever
+  | Secret !Int [Tri]  -- ^ made of the wall it is part of, and opens towards higher coordinates (1) or lower ones (-1)
+
+-- | On a wall, over a place on the floor. It opens one door, for good.
+data Lever = Lever { leX, leY, leZ :: !Float, leSpansX :: !Bool, leDoor :: !Int }
 
 data Loot = LootGold !Int | LootPotion | LootRelic deriving (Eq, Show, Read)
 
@@ -65,6 +73,8 @@ data Level = Level
   , lvPortals :: [Portal]               -- ^ every one, nearest the start first
   , lvPortalsNear :: Float -> Float -> [Portal]  -- ^ those within a few metres of a point, and perhaps others
   , lvDoors :: V.Vector Door
+  , lvLevers :: [Lever]
+  , lvHidden :: (Int, Int, Int) -> Maybe Int   -- ^ the secret door that a cell is behind: x, z and storey
   , lvSpawns :: [(Look, Place)]         -- ^ creatures there at the start of the game
   , lvLoot :: [(Loot, Place)]
   , lvStart :: (Place, Float)           -- ^ with yaw

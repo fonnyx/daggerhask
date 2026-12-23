@@ -14,7 +14,7 @@ data Sound
   = StepStone | StepDirt | StepWood | Swing | Clang | Parry | HitFlesh | HitBone | HitIron | Grunt | Groan
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
   | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant | IronGroan
-  | DoorCreak | DoorThud | Gate
+  | DoorCreak | DoorThud | BarsRise | StoneGrind | LeverClunk | Gate
   | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink | CastSight | CastRecall | SpellDrunk
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
   | BedDay | BedNight | BedCrypt | BedHearth   -- ^ looping ambience
@@ -139,6 +139,12 @@ synth s = case s of
   IronGroan -> finish 0.75 (mix [gain 0.8 creak, gain 0.12 (shape (swell 0.2 0.8) (throat 51 0.8 (const 46) 0.9 [(210, 60, 1), (640, 90, 0.6)])), after 0.5 (gain 0.35 (bell 310 0.6)), after 0.58 (gain 0.2 (bell 505 0.4))])
   DoorCreak -> finish 0.7 (mix [gain 0.9 creak, gain 0.25 (knock 120 0.08)])
   DoorThud -> finish 0.9 (mix [gain 0.7 (knock 115 0.3), gain 1.6 (shape (decay 0.1) (lowpass 900 (white 15 0.15))), after 0.05 (gain 0.12 (resonate 1400 70 (shape (decay 0.02) (white 16 0.2))))])
+  -- A chain taken up link by link as the bars scrape, then the catch.
+  BarsRise -> finish 0.85 (echo 0.17 0.35 4 (mix ([gain 0.5 (shape (swell 0.1 0.6) (resonate 900 260 (white 53 0.65))), after 0.6 (gain 0.6 (knock 105 0.3)), after 0.6 (gain 0.3 (bell 390 0.5))]
+    ++ [ after (0.075 * i) (gain 0.22 (bell (760 + 160 * hash 54 k 0) 0.12)) | k <- [0 .. 7], let i = fromIntegral k ])))
+  -- Stone dragged over stone.
+  StoneGrind -> finish 0.85 (mix [gain 2 (shape (\t -> swell 0.12 0.8 t * (0.6 + 0.4 * hash 55 (ffloor (t * 45)) 0)) (lowpass 420 (white 56 0.8))), gain 0.4 (shape (swell 0.1 0.7) (resonate 640 200 (white 57 0.75))), after 0.7 (gain 0.5 (knock 80 0.25))])
+  LeverClunk -> finish 0.8 (mix [gain 0.3 (bell 720 0.15), after 0.12 (gain 0.7 (knock 160 0.12)), after 0.12 (gain 0.3 (bell 470 0.25))])
   Gate -> finish 0.95 (echo 0.19 0.45 5 (mix [gain 0.35 creak, after 0.55 (gain 0.8 (knock 88 0.6)), after 0.55 (gain 2 $ shape (decay 0.25) (lowpass 600 (white 17 0.4)))]))
   CastFire -> finish 0.8 (mix [shape (swell 0.07 0.55) (sweep 18 0.55 350 1500), gain 0.35 (shape (swell 0.05 0.5) (lowpass 260 (white 19 0.5))), gain 0.05 (tone 0.4 (\t -> swell 0.05 0.4 t * sin (2 * pi * (700 * t + 900 * t * t))))])
   FireBurst -> finish 0.95 (mix [gain 0.4 (knock 95 0.4), gain 2 $ shape (decay 0.5) (lowpass 750 (white 20 0.7)), gain 0.25 (shape (\t -> decay 0.6 t * (if hash 24 (ffloor (t * 400)) 0 > 0.8 then 1 else 0.1)) (highpass 1800 (white 25 0.7)))])

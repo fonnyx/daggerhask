@@ -88,6 +88,9 @@ scenes world seed =
   , ("job-crypt", jobCrypt)
   , ("job-sheet", working { gScreen = Sheet })
   , ("stairs-down", stairsDown), ("stairs-up", stairsUp), ("gallery", gallery), ("bridge", bridge)
+  , ("portcullis", barred 0), ("portcullis-rising", barred 0.5), ("lever", levered M.empty), ("lever-down", levered (M.fromList [ (leDoor l, DoorState 1 True) | l <- lvLevers (wCrypt world) ]))
+  , ("secret-shut", walled (const M.empty)), ("secret-sight", (walled (const M.empty)) { gPlayer = (gPlayer (walled (const M.empty))) { plSight = True } }), ("secret-opening", walled ($ 0.4)), ("secret-open", walled ($ 1))
+  , ("crypt-map-found", crypt { gScreen = Automap 0, gSeen = gSeen explored, gDoors = allAt 1 })
   , ("crypt-map-below", crypt { gScreen = Automap (-1), gSeen = gSeen explored })
   , ("crypt-map", crypt { gScreen = Automap 0, gSeen = gSeen explored })
   , ("sight-map", (sighted crypt) { gScreen = Automap 0, gSeen = gSeen explored })
@@ -155,6 +158,18 @@ scenes world seed =
            , Just p <- [M.lookup a cells], cStairs p == Nothing, Just q <- [M.lookup b cells] ]
     stairsUp = head' crypt [ settled (standing a (way d) playing) | (a, _, d) <- runs ]
     stairsDown = lookUp (-0.45) (head' crypt [ settled (standing b (way d + pi) playing) | (_, b, d) <- runs ])
+    -- Two cells back from a portcullis, before a lever, and before a secret door.
+    allAt o = M.fromList [ (i, DoorState o True) | i <- [0 .. V.length (lvDoors (wCrypt world)) - 1] ]
+    barred o = head' crypt [ settled (standing (dX d - 4 * ox, dY d, dZ d - 4 * oz) (atan2 ox oz) playing { gDoors = if o > 0 then allAt o else M.empty })
+                           | d <- V.toList (lvDoors (wCrypt world)), Portcullis <- [dMake d], let (ox, oz) = if dSpansX d then (0, 1) else (1, 0) ]
+    levered ds = head' crypt [ settled (standing (x, leY l, z) (atan2 (leX l - x) (leZ l - z) + 0.2) playing { gDoors = ds })
+                             | l <- lvLevers (wCrypt world), let mid v = (fromIntegral (floor (v / cellSize) :: Int) + 0.5) * cellSize, let (x, z) = (2 * mid (leX l) - leX l, 2 * mid (leZ l) - leZ l) ]
+    -- In the first job's crypt that has a secret door.
+    walled f = head' crypt [ iterate (step w 0.05 noInput) h { gDoors = f (allAt' w) } !! 4
+                            | n <- [0 .. 30], let job = playing { gQuest = Rewarded, gJobsOffered = n, gJob = Just (jobOnOffer playing { gQuest = Rewarded, gJobsOffered = n }) }, let w = worldFor world job
+                            , d <- V.toList (lvDoors (wCrypt w)), Secret into _ <- [dMake d], let i = fromIntegral into, let (ox, oz) = if dSpansX d then (0, i) else (i, 0)
+                            , let h = job { gArea = Crypt, gPlayer = (gPlayer job) { plX = dX d - 3 * ox + 0.5 * oz, plY = dY d, plZ = dZ d - 3 * oz + 0.5 * ox, plYaw = atan2 ox oz } } ]
+    allAt' w o = M.fromList [ (i, DoorState o True) | i <- [0 .. V.length (lvDoors (wCrypt w)) - 1] ]
     -- Places above a hall with a drop into it.
     tall c = cRoom c >= 0 && cCeil c - cFloor c > 5.5
     over (x, z, k) = maybe False tall (M.lookup (x, z, k - 1) cells) && M.notMember (x, z, k) cells

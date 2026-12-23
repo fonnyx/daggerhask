@@ -7,7 +7,7 @@ module Daggerhask.Game
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, readSave, step, castTime, castCooldown, shotLife
-  , doorOpenness, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
+  , doorOpenness, known, charted, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
 
 import Data.Char (toLower, toUpper)
@@ -229,7 +229,7 @@ itemsIn lv = [ Item l x y z | (l, (x, y, z)) <- lvLoot lv ]
 -- | Changes whenever the same seed starts to give a different crypt, which is
 -- when what a saved game says about its crypt no longer fits.
 cryptLayout :: Int
-cryptLayout = 1
+cryptLayout = 2
 
 -- | Put the crypt of a game saved with another layout back as it was before
 -- anyone went in, except that whatever the player went there for stays done.
@@ -316,13 +316,30 @@ eyeHeight = 1.65
 doorOpenness :: Game -> Int -> Float
 doorOpenness g i = case M.lookup i (gDoors g) of Just (DoorState o _) -> o; Nothing -> 0
 
+-- | Does the player know of this door? A secret one has to have been opened, or
+-- be seen with True Sight.
+known :: Game -> Int -> Door -> Bool
+known g i d = case dMake d of Secret _ _ -> M.member i (gDoors g) || plSight (gPlayer g); _ -> True
+
+-- | Is this cell on the player's map? What lies behind a secret door stays off
+-- it until the door is found.
+charted :: Level -> Game -> (Int, Int, Int) -> Bool
+charted lv g c = gArea g /= Crypt || S.member c (gSeen g) && maybe True (\i -> maybe True (known g i) (lvDoors lv V.!? i)) (lvHidden lv c)
+
 -- | Is a point inside a wall, building or closed door?
 blockedAt :: World -> Game -> Float -> Float -> Float -> Bool
-blockedAt world g x y z = lvSolid lv x y z || (gArea g == Crypt && V.any id (V.imap shut (lvDoors lv)))
+blockedAt = blockedBy (const True)
+
+-- | The same for sight and bolts, which go through bars.
+opaqueAt :: World -> Game -> Float -> Float -> Float -> Bool
+opaqueAt = blockedBy (\d -> case dMake d of Portcullis -> False; _ -> True)
+
+blockedBy :: (Door -> Bool) -> World -> Game -> Float -> Float -> Float -> Bool
+blockedBy counts world g x y z = lvSolid lv x y z || (gArea g == Crypt && V.any id (V.imap shut (lvDoors lv)))
   where
     lv = level world (gArea g)
     -- Someone about to step up into a doorway is still a little below it.
-    shut i d = y >= dY d - climb && y <= dY d + dHeight d && abs (across d) < 0.2 && abs (along d) <= dHalf d && doorOpenness g i < 0.6
+    shut i d = y >= dY d - climb && y <= dY d + dHeight d && abs (across d) < 0.2 && abs (along d) <= dHalf d && doorOpenness g i < 0.6 && counts d
     across d = if dSpansX d then z - dZ d else x - dX d
     along d = if dSpansX d then x - dX d else z - dZ d
 
@@ -378,7 +395,7 @@ freely = 1 / 0
 
 -- | Would a bolt stop at this point, leaving creatures aside?
 stopsBolt :: World -> Game -> Float -> Float -> Float -> Bool
-stopsBolt world g x y z = blockedAt world g x y z || y < lvFloor lv x (y - climb) z || y > lvCeil lv x (y - climb) z || or
+stopsBolt world g x y z = opaqueAt world g x y z || y < lvFloor lv x (y - climb) z || y > lvCeil lv x (y - climb) z || or
   [ y < obTop o && (x - obX o) ^ (2 :: Int) + (z - obZ o) ^ (2 :: Int) < obRadius o * obRadius o | o <- lvObstacles lv x z ]
   where lv = level world (gArea g)
 
@@ -388,7 +405,7 @@ sightline :: World -> Game -> Place -> Place -> Bool
 sightline world g (x0, y0, z0) (x1, y1, z1) = not (any blocked [1 .. n - 1])
   where
     n = max 1 (ceiling (sqrt ((x1 - x0) ^ (2 :: Int) + (y1 - y0) ^ (2 :: Int) + (z1 - z0) ^ (2 :: Int)) / 0.3)) :: Int
-    blocked i = let t = fromIntegral i / fromIntegral n in blockedAt world g (x0 + (x1 - x0) * t) (y0 + (y1 - y0) * t) (z0 + (z1 - z0) * t)
+    blocked i = let t = fromIntegral i / fromIntegral n in opaqueAt world g (x0 + (x1 - x0) * t) (y0 + (y1 - y0) * t) (z0 + (z1 - z0) * t)
 
 maxHealthOf, damageOf, speedOf, armourOf :: Look -> Float
 maxHealthOf l = case l of LRat -> 9; LSkeleton -> 24; LGhoul -> 34; LLich -> 80; LWolf -> 16; LWraith -> 26; LMimic -> 24; LCaller -> 30; LIronbound -> 45; _ -> 1000
@@ -597,7 +614,7 @@ step world dt inp g = case gScreen g of
     | otherwise -> live g
   where
     live = checkDeath . checkQuarry . pickUp . explore world . gather . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
-         . magic world inp . blink world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt
+         . magic world inp . blink world inp . useThing world inp . moveDoors dt . (\h -> draught world h (movePlayer world dt inp h)) . tick world dt
 
 tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
@@ -659,13 +676,25 @@ movePlayer world dt inp g = (if running then practise plAthletics (\v q -> q { p
            , plBob = if moving && not airborne then plBob p + dt * (if running then 11 else 7.5) else plBob p
            , plFatigue = max 0 (min (plMaxFatigue p) fatigue) }
 
+-- | A hint for someone who has just come near a secret door, on the side that
+-- it is hidden from.
+draught :: World -> Game -> Game -> Game
+draught world before after
+  | gArea after == Crypt, or [ near after i d && not (near before i d) | (i, d) <- zip [0 ..] (V.toList (lvDoors (wCrypt world))) ] = say "You feel a draught from the wall." after
+  | otherwise = after
+  where
+    near g i d = case dMake d of
+      Secret into _ | not (known g i d), let o = -0.5 * fromIntegral into, let at = if dSpansX d then (dX d, dY d, dZ d + o) else (dX d + o, dY d, dZ d) ->
+        distTo (gPlayer g) at < 3.5 && sightline world g (headAt (playerAt (gPlayer g))) (headAt at)
+      _ -> False
+
 moveDoors :: Float -> Game -> Game
 moveDoors dt g = g { gDoors = M.map go (gDoors g) }
   where go (DoorState o opening) = DoorState (max 0 (min 1 (o + (if opening then 2 else -2) * dt))) opening
 
 -- Interaction ----------------------------------------------------------------
 
-data Target = AtDoor Int | AtPortal Portal | AtMob Mob
+data Target = AtDoor Int | AtLever Lever | AtPortal Portal | AtMob Mob
 
 -- | The nearest usable thing in front of the player.
 focus :: World -> Game -> Maybe Target
@@ -677,9 +706,14 @@ focus world g
     lv = level world (gArea g)
     near = [ (d, t) | (at@(x, _, z), reach, t) <- things, let d = distTo p at, d < reach, angleOff p x z < 0.7 || d < 0.6 ]
     -- A door cannot shut on the player, so standing in one must not hide the next.
-    things = [ ((dX d, dY d, dZ d), 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)), not (inDoorway d (playerAt p)) ]
+    things = [ ((dX d, dY d, dZ d), 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)), not (inDoorway d (playerAt p)) || shutBars i d, not (raised i d) ]
+          -- Levers stay down.
+          ++ [ ((leX l, leY l, leZ l), 2.6, AtLever l) | l <- lvLevers lv, M.notMember (leDoor l) (gDoors g) ]
           ++ [ ((ptX q, ptY q, ptZ q), 3, AtPortal q) | q <- lvPortalsNear lv (plX p) (plZ p) ]
           ++ [ (mobAt m, 3, AtMob m) | m <- mobsHere g, not (hostile (mbLook m)) ]
+
+    shutBars i d = case dMake d of Portcullis -> M.notMember i (gDoors g); _ -> False
+    raised i d = case dMake d of Portcullis -> M.member i (gDoors g); _ -> False
 
 -- | Is someone standing in a doorway?
 inDoorway :: Door -> Place -> Bool
@@ -690,7 +724,9 @@ focusName world g = case focus world g of
   Just (AtPortal q) -> Just (ptName q)
   Just (AtMob m) | Just j <- gJob g, gArea g == Crypt -> Just (jbTarget j)
                  | otherwise -> Just (nameOf (mbLook m))
-  Just (AtDoor _) -> Just "Door"
+  Just (AtDoor i) | Just d <- lvDoors (level world (gArea g)) V.!? i, known g i d -> Just (case dMake d of Hinged -> "Door"; Portcullis -> "Portcullis"; Secret _ _ -> "Secret door")
+                  | otherwise -> Nothing
+  Just (AtLever _) -> Just "Lever"
   Nothing -> Nothing
 
 useThing :: World -> Input -> Game -> Game
@@ -698,16 +734,22 @@ useThing world inp g
   | not (inUse inp) = g
   | otherwise = case focus world g of
       Nothing -> g
+      Just (AtDoor i) | Portcullis <- dMake (doors V.! i) -> say "It is far too heavy to lift. Something else must raise it." g
       Just (AtDoor i) -> case M.lookup i (gDoors g) of
         Just (DoorState o True) | not (occupied i) -> g { gDoors = M.insert i (DoorState o False) (gDoors g) }
         Just (DoorState _ True) -> say "Something blocks the door." g
         Just (DoorState o False) -> g { gDoors = M.insert i (DoorState o True) (gDoors g) }
-        Nothing -> g { gDoors = M.insert i (DoorState 0 True) (gDoors g) }
+        Nothing -> (case dMake (doors V.! i) of Secret _ _ -> say "Part of the wall swings back!"; _ -> id) (open i)
+      Just (AtLever l) -> say ("Bars grind open " ++ bearing (doors V.! leDoor l) ++ ".") (open (leDoor l))
       Just (AtMob m) | Just j <- gJob g, gArea g == Crypt -> meetCaptive j g
                      | otherwise -> talkTo (mbLook m) g
       Just (AtPortal q) -> enter q
   where
-    occupied i = any (inDoorway (lvDoors (level world (gArea g)) V.! i)) (playerAt (gPlayer g) : [ mobAt m | m <- mobsHere g, mbState m /= Dead ])
+    doors = lvDoors (level world (gArea g))
+    open i = g { gDoors = M.insert i (DoorState 0 True) (gDoors g) }
+    bearing d = bearingName (dX d - plX p) (dZ d - plZ p) ++ (if not (storeysApart (dY d) (plY p)) then "" else if dY d < plY p then ", further down" else ", higher up")
+      where p = gPlayer g
+    occupied i = any (inDoorway (doors V.! i)) (playerAt (gPlayer g) : [ mobAt m | m <- mobsHere g, mbState m /= Dead ])
     enter q = case ptService q of
       EnterCrypt i | i == openSite g -> say "The air turns cold and stale." (travel Crypt (lvStart (wCrypt world)))
                    | otherwise -> say "The way is barred. You have no business here." g
@@ -1167,7 +1209,9 @@ recall world k g
         g { gArea = mkArea k, gShots = [], gSwing = Nothing, gBlink = blinkCooldown, gDoors = foldr open (gDoors g) (zip [0 ..] (V.toList (lvDoors (level world (mkArea k))))) }
   where
     -- A door shut since on the very spot would hold the player fast.
-    open (i, d) | inDoorway d (mkX k, mkY k, mkZ k) = M.insert i (DoorState 1 True)
+    -- Bars never come down again, and nobody can have been inside a secret door
+    -- that they had not found.
+    open (i, d) | inDoorway d (mkX k, mkY k, mkZ k), case dMake d of Hinged -> True; Portcullis -> False; Secret _ _ -> M.member i (gDoors g) = M.insert i (DoorState 1 True)
                 | otherwise = id
 
 magic :: World -> Input -> Game -> Game

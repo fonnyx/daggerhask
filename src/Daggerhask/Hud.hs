@@ -272,14 +272,18 @@ automap world fr g up = do
   drawCentered fr 5 gold (placeName g ++ (if lvStoreys lv > 1 then ", level " ++ show (lvStoreys lv - storey) ++ " of " ++ show (lvStoreys lv) else ""))
   forM_ [-(halfH `div` px) .. halfH `div` px] $ \j -> forM_ [-(150 `div` px) .. 150 `div` px] $ \i -> do
     let c = lvMapCell lv storey (cx + i) (cz + j)
-    when (c /= 0 && (gArea g /= Crypt || S.member (cx + i, cz + j, storey) (gSeen g))) $
+    when (c /= 0 && charted lv g (cx + i, cz + j, storey)) $
       fillRect fr (160 + i * px) (103 - j * px) (px - edge) (px - edge) c
   unless indoors $ drawCentered fr 191 dimText "[T] Travel map"
   when (lvStoreys lv > 1) $ drawCentered fr 191 dimText "[W S] Up or down a level"
   when (gArea g == Crypt) $ forM_ (zip [0 ..] (foldr (:) [] (lvDoors lv))) $ \(i, d) -> do
     let di = ffloor (dX d / lvCell lv); dj = ffloor (dZ d / lvCell lv)
-    when (S.member (di, dj, storey) (gSeen g) && on (dX d, dY d, dZ d)) $
-      fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else col Red 8)
+    when (S.member (di, dj, storey) (gSeen g) && on (dX d, dY d, dZ d) && known g i d) $
+      fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else case dMake d of Portcullis -> col Sky 9; _ -> col Red 8)
+  when (gArea g == Crypt) $ forM_ (lvLevers lv) $ \l -> do
+    let li = ffloor (leX l / lvCell lv); lj = ffloor (leZ l / lvCell lv)
+    when (S.member (li, lj, storey) (gSeen g) && on (leX l, leY l, leZ l)) $
+      fillRect fr (161 + (li - cx) * px) (104 - (lj - cz) * px) (px - 2) (px - 2) (if doorOpenness g (leDoor l) > 0.5 then col Brown 5 else col Sky 14)
   when (up == 0) $ forM_ (objective world g) $ \(x, z) -> mark x z (col Fire 11)
   -- Creatures that True Sight shows, wherever they are on this storey.
   forM_ [ (hostile (mbLook m), i, j) | m <- M.findWithDefault [] (gArea g) (gMobs g), revealed g m, on (mbX m, mbY m, mbZ m)

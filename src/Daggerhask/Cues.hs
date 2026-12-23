@@ -34,7 +34,7 @@ cuesBetween :: World -> Game -> Game -> [Cue]
 cuesBetween world old new
   | recalled = [Cue CastRecall 0.6 0 1]
   | gArea old /= gArea new = [if Indoors `elem` [gArea old, gArea new] then Cue DoorCreak 0.7 0 1 else Cue Gate 0.8 0 1]
-  | otherwise = concat [body, menus, purse, doors, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
+  | otherwise = concat [body, menus, purse, doors, levers, pack, concat (zipWith3 mobCues [0 ..] (mobs old) (mobs new)), spells]
   where
     recalled = gCast new == Just 0 && plSpell q == Recall && gMark new == gMark old
     p = gPlayer old; q = gPlayer new
@@ -88,7 +88,9 @@ cuesBetween world old new
       [ at (headAt (dX d, dY d, dZ d)) s loud (vary i)
       | (i, DoorState o' opening') <- M.toList (gDoors new), Just d <- [lvDoors lv V.!? i]
       , let was = M.findWithDefault (DoorState 0 False) i (gDoors old), let DoorState o opening = was
-      , (s, loud) <- [ (DoorCreak, 0.7) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
+      , (s, loud) <- [ case dMake d of Hinged -> (DoorCreak, 0.7); Portcullis -> (BarsRise, 2); Secret _ _ -> (StoneGrind, 0.8) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
+
+    levers = concat [ at (leX l, leY l + 1.2, leZ l) LeverClunk 0.7 1 | l <- lvLevers lv, M.member (leDoor l) (gDoors new), M.notMember (leDoor l) (gDoors old) ]
 
     -- A pack announces itself from far off.
     pack = take 1 [ c | m <- drop (length (mobs old)) (mobs new), mbLook m == LWolf, c <- at (headAt (mobAt m)) WolfHowl 14 (vary 3) ]

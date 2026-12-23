@@ -81,6 +81,7 @@ renderView assets world fr time g = do
   clearFrame fr
   forM_ visible $ \c -> drawChunk (chTex c) (chData c)
   V.imapM_ drawDoor (lvDoors lv)
+  mapM_ drawLever (lvLevers lv)
   forM_ (lvPropsNear lv (plX p) (plZ p) viewDist) $ \(Prop s x y z w h) -> case s of
     STorch _ -> billboard (STorch (flicker x)) x y z w h 1.6
     SHearth _ -> billboard (SHearth (flicker x)) x y z w h 2
@@ -134,10 +135,12 @@ renderView assets world fr time g = do
                   drawTri fr shade (V.unsafeIndex textures (U.unsafeIndex texs i)) (vert o) (vert (o + 6)) (vert (o + 12))
                   go (i + 1)
 
-    quadAt tex (x0, z0) (x1, z1) y0 y1 l = do
+    quadAt = panelAt 0
+    -- With the top so many texels down the picture.
+    panelAt top tex (x0, z0) (x1, z1) y0 y1 l = do
       let w = fromIntegral (tW tex) - 0.02; h = fromIntegral (tH tex) - 0.02
           a = toCam cam x0 y0 z0 0.01 h l; b = toCam cam x1 y0 z1 w h l
-          c = toCam cam x1 y1 z1 w 0.01 l; d = toCam cam x0 y1 z0 0.01 0.01 l
+          c = toCam cam x1 y1 z1 w (top + 0.01) l; d = toCam cam x0 y1 z0 0.01 (top + 0.01) l
       drawTri fr shade tex a b c
       drawTri fr shade tex a c d
 
@@ -145,13 +148,31 @@ renderView assets world fr time g = do
       let ox = cCosY cam * w / 2; oz = -(cSinY cam) * w / 2
       in quadAt (art assets s) (x - ox, z - oz) (x + ox, z + oz) y (y + h) l
 
-    -- Doors hinge on one jamb.
-    drawDoor i d = when (inView (dX d) (dZ d) (dHalf d)) $
-      let a = doorOpenness g i * 1.45
-          len = 2 * dHalf d
-          (hx, hz) = if dSpansX d then (dX d - dHalf d, dZ d) else (dX d, dZ d - dHalf d)
-          (ux, uz) = if dSpansX d then (cos a, sin a) else (sin a, cos a)
-      in quadAt (V.unsafeIndex textures (fromEnum TDoor)) (hx, hz) (hx + ux * len, hz + uz * len) (dY d) (dY d + dHeight d) 0.75
+    drawDoor i d = when (inView (dX d) (dZ d) (dHalf d)) $ case dMake d of
+      Hinged ->
+        let (ux, uz) = if dSpansX d then (cos a, sin a) else (sin a, cos a)
+        in quadAt (V.unsafeIndex textures (fromEnum TDoor)) (hx, hz) (hx + ux * len, hz + uz * len) (dY d) (dY d + dHeight d) 0.75
+      -- The bars go up into the ceiling, all but the points.
+      Portcullis ->
+        let up = 0.92 * doorOpenness g i
+            far = if dSpansX d then (hx + len, hz) else (hx, hz + len)
+        in panelAt (up * 64) (V.unsafeIndex textures (fromEnum TBars)) (hx, hz) far (dY d + up * dHeight d) (dY d + dHeight d) 0.85
+      -- True Sight picks out the ones still hidden.
+      Secret into ts -> forM_ ts $ \(Tri t v0 v1 v2) ->
+        let glow = if plSight p && M.notMember i (gDoors g) then 0.5 + 0.2 * sin (time * 4) else 0
+            turned (Vtx x y z u v l)
+              | dSpansX d = let s = x - hx in toCam cam (hx + s * cos a) y (z + fromIntegral into * s * sin a) u v (l + glow)
+              | otherwise = let s = z - hz in toCam cam (x + fromIntegral into * s * sin a) y (hz + s * cos a) u v (l + glow)
+        in drawTri fr shade (V.unsafeIndex textures (fromEnum t)) (turned v0) (turned v1) (turned v2)
+      where
+        -- Doors hinge on one jamb.
+        a = doorOpenness g i * 1.45
+        len = 2 * dHalf d
+        (hx, hz) = if dSpansX d then (dX d - dHalf d, dZ d) else (dX d, dZ d - dHalf d)
+
+    drawLever l = when (inView (leX l) (leZ l) 0.4) $
+      let (ox, oz) = if leSpansX l then (0.3, 0) else (0, 0.3)
+      in quadAt (art assets (SLever (M.member (leDoor l) (gDoors g)))) (leX l - ox, leZ l - oz) (leX l + ox, leZ l + oz) (leY l + 0.7) (leY l + 1.9) 1.1
 
     drawMob m
       -- A waiting mimic looks like any other gold, but for the odd blink.
