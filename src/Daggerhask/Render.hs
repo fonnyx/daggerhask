@@ -155,11 +155,14 @@ renderView assets world fr time g = do
 
     drawMob m
       -- A waiting mimic looks like any other gold, but for the odd blink.
-      | l == LMimic && mbState m == Calm = billboard (SLure (if fracOf (time / 4 + mbX m) < 0.09 then 1 else 0)) (mbX m) ground (mbZ m) 0.7 0.7 0.9
+      | l == LMimic && mbState m == Calm = billboard (SLure lure) (mbX m) ground (mbZ m) 0.7 0.7 (if lure == 2 then 1.4 else 0.9)
       | Frozen _ <- mbState m = billboard (SIce l frame) (mbX m) (ground + hover) (mbZ m) w h 1.2
       | otherwise = billboard (SMob l frame) (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.3; _ -> 0.85)
       where
         l = mbLook m
+        lure | revealed g m = 2
+             | fracOf (time / 4 + mbX m) < 0.09 = 1
+             | otherwise = 0
         ground = lvFloor lv (mbX m) (mbZ m)
         hover = if l == LWraith && mbState m /= Dead then 0.12 + 0.08 * sin (mbAnim m * 2) else 0
         rat = l `elem` [LRat, LMimic]

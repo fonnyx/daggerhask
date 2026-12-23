@@ -60,6 +60,8 @@ tests =
     , ("blink: goes the way the player is moving, or forwards", blinkAims)
     , ("blink: gets clear of a blow and past monsters", blinkDodges)
     , ("blink: stops at walls and closed doors, and costs nothing without room", blinkStops)
+    , ("true sight: shows nearby living creatures, while it lasts", sightShows)
+    , ("true sight: holds back magicka until cast again", sightHolds)
     , ("casting: spells take turns in the hand, each at its own cost", spellsSwitch)
     , ("blocking: a timed block costs nothing and staggers the attacker", timedBlockWorks)
     , ("blocking: a held block softens blows but tires, until it gives way", heldBlockWorks)
@@ -271,6 +273,32 @@ blinkStops = through 1 && not (through 0)
     through open = across (blink 1 0 (atDoor open 2)) > 0.5
     stuck = blink 1 0 (atDoor 0 0.7)
 
+-- | Cast True Sight, or end it, and wait out the cooldown.
+sight :: Game -> Game
+sight g = iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } g { gPlayer = (gPlayer g) { plSpell = TrueSight } }) !! 30
+
+sightShows, sightHolds :: Bool
+sightShows = seen g == [] && seen (sight g) == [LMimic, LGhoul] && seen (sight (sight g)) == []
+    -- Looking does not wake a mimic.
+    && map mbState (mobsOf LMimic (sight g)) == [Calm]
+  where
+    seen h = [ mbLook m | m <- cryptMobs h, revealed h m ]
+    g = let g0 = inCrypt world start; p = gPlayer g0
+            mob l d st = Mob l (plX p) (plZ p + d) 20 0 0 st
+        in g0 { gMobs = M.insert Crypt [mob LMimic 5 Calm, mob LGhoul 29 (Frozen 99), mob LRat 31 Calm, mob LSkeleton 3 Dead] (gMobs g0) }
+sightHolds = near' 25 (magicka on) && near' 25 (magicka (rested on)) && near' 40 (magicka (rested off)) && not (plSight (gPlayer off))
+    && not (plSight (gPlayer (sight (drained 5 start)))) && not (plSight (gPlayer (sight (drained 0 on))))
+    && fmap (plSight . gPlayer) (readSave (show on)) == Just True
+  where
+    near' a b = abs (a - b) < (0.01 :: Float)
+    calm = start { gMobs = M.empty }
+    on = sight calm
+    off = sight on
+    magicka = plMagicka . gPlayer
+    rested g = iterate (step world 0.05 noInput) g !! 300
+    -- Something hunting the player keeps the magicka from coming straight back.
+    drained x g = g { gPlayer = (gPlayer g) { plMagicka = x }, gMobs = M.fromList [(Wilds, [Mob LGhoul (plX (gPlayer g)) (plZ (gPlayer g) + 9) 20 0 0 (Frozen 99)])] }
+
 frostHolds, frostInterrupts, frostBrittle, spellsSwitch :: Bool
 -- A ghoul walks up, is caught, stands still unhurt, and then comes on.
 frostHolds = length held > 50 && length held < 90 && same (map (\m -> (mbX m, mbZ m, mbAnim m, mbHealth m)) held)
@@ -302,7 +330,7 @@ frostBrittle = and [ near' 1.5 (dealt w True / dealt w False) | w <- [IronMace, 
     dealt w cold = let g = armed w (facing LSkeleton 1.5)
                        g' = g { gMobs = M.map (map (\m -> m { mbHealth = 5000, mbState = if cold then Frozen 999 else Striking 999 })) (gMobs g) }
                    in sum [ 5000 - mbHealth m | m <- cryptMobs (last (swinging 200 g')) ]
-spellsSwitch = map (plSpell . gPlayer) [start, once, turn once, turn (turn once)] == [Firebolt, Frostbind, Blink, Firebolt]
+spellsSwitch = map (plSpell . gPlayer) (take 5 (iterate turn start)) == [Firebolt, Frostbind, Blink, TrueSight, Firebolt]
     && spent start == 8 && spent once == 12 && map shSpell (gShots (cast once)) == [Frostbind]
     && null (gShots (cast (poor once))) && length (gShots (cast (poor start))) == 1
   where
@@ -488,8 +516,8 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip flash (show start), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell]
-    && readSave (strip shot (strip shot (strip spell (show flying)))) == Just flying
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip eyes (show start), strip eyes (strip flash (show start)), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell]
+    && readSave (strip shot (strip shot (strip spell (strip eyes (show flying))))) == Just flying
     -- Whatever was in hand is kept, beside the sword everyone began with.
     && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } }))) == Just [IronSword, SilverSword]
   where
@@ -500,7 +528,8 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip fl
     shot = "shSpell = Firebolt, "
     -- Saved with several bolts in the air.
     flying = start { gShots = [ Shot 1 2 3 4 5 6 shotLife Firebolt mine | mine <- [True, False] ] }
-    noSpell = strip spell (strip flash (show start))
+    eyes = "plSight = False, "
+    noSpell = strip spell (strip eyes (strip flash (show start)))
     noTown = strip "gTown = 0, " noSpell
     noPack = strip "plPack = [IronSword], " noTown
     noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
@@ -613,6 +642,7 @@ missingCues =
       , ("a firebolt", heard noInput { inCast = True } 1 empty ++ heard noInput 40 (step world 0.05 noInput { inCast = True } empty), [CastFire, FireBurst])
       , ("frostbind", heard noInput { inCast = True } 1 (frosty empty) ++ heard noInput 40 (step world 0.05 noInput { inCast = True } (frosty empty)), [CastFrost, FrostBurst])
       , ("blinking", heard noInput { inCast = True } 1 (blinky (onRoad 9 [])), [CastBlink])
+      , ("true sight", heard noInput { inCast = True } 1 start { gPlayer = (gPlayer start) { plSpell = TrueSight } }, [CastSight])
       , ("a creature breaking free", heard noInput 2 (facing LRat 5) { gMobs = M.map (map (\m -> m { mbState = Frozen 0.05 })) (gMobs (facing LRat 5)) }, [FrostBurst])
       , ("a held block", heard noInput { inGuard = True } 60 (facing LRat 1.5), [Clang])
       , ("a timed block", heard noInput { inGuard = True } 4 (struckIn 0.1 False start), [Parry])

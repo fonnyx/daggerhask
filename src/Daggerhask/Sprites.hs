@@ -28,7 +28,7 @@ data Sprite
   = SOak | SPine | SBirch | SBush | SBoulder | SBarrel
   | SReeds | SDeadTree | SHeather | SSign
   | STorch !Int | SFire !Int | SFrost !Int | SGold | SPotion | SRelic
-  | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1
+  | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1, and True Sight shows frame 2
   | SStool | STankard | SCandle !Int | SCandles !Int | SLamp !Int | SHearth !Int | SMail  -- ^ furnishings
   | SMob !Look !MobFrame
   | SIce !Look !MobFrame  -- ^ the same, frozen stiff
@@ -39,6 +39,7 @@ allSprites :: [Sprite]
 allSprites =
   [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SReeds, SDeadTree, SHeather, SSign, SGold, SPotion, SRelic, SStool, STankard, SMail]
   ++ [ f i | f <- [STorch, SFire, SFrost, SLure, SCandle, SCandles, SLamp, SHearth], i <- [0, 1] ]
+  ++ [SLure 2]
   ++ [ SMob l f | l <- monsters ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
   ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
   ++ [ SIce l f | l <- monsters, f <- [FIdle, FWalkA, FWalkB] ]
@@ -138,7 +139,7 @@ sprite s = case s of
   SFrost f -> render 32 32 (Glow Blue 4 16 16 12 12 : [ Bar Sky 10 16 16 2.4 (16 + 15 * cos a) (16 + 15 * sin a) 0.5 | k <- [0 .. 5], let a = (k + 0.5 * j f) * pi / 3 ] ++ [Glow Sky 10 16 16 5 5])
   SIce l f -> let t = sprite (SMob l f) in t { tPix = U.imap (iced (tW t)) (tPix t) }
   SGold -> render 32 32 coins
-  SLure f -> render 32 32 (coins ++ concat [ [Ell Red 3 x 25 2.4 1.7, Glow Fire 10 x 25 1.3 1.1] | f == 1, x <- [12, 20] ])
+  SLure f -> render 32 32 ([ Glow Teal 5 16 21 16 11 | f == 2 ] ++ coins ++ concat [ [Ell Red 3 x 25 2.4 1.7, Glow Fire 10 x 25 1.3 1.1] | f >= 1, x <- [12, 20] ])
   SPotion -> render 32 32 [Ell Red 8 16 23 7 7, Cap Sky 9 16 16 2.5 16 11 2.5, Cap Brown 8 16 10 2.6 16 8 2.6, Glow Grey 12 13 20 1.6 2]
   SRelic -> render 32 32
     [ Glow Violet 2 16 15 15 14, Cap Gold 8 16 28 6 16 28 6, Cap Gold 9 16 26 2 16 17 2

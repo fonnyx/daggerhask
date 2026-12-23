@@ -4,7 +4,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), spellName, spellCost, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), spellName, spellCost, magickaCap, revealed, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
@@ -50,8 +50,9 @@ level w Indoors = wIndoors w
 data Armour = Clothes | Leather | Chain | Plate
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
--- | What the casting hand can do. The bolts are thrown; Blink moves the player.
-data Spell = Firebolt | Frostbind | Blink
+-- | What the casting hand can do. The bolts are thrown, Blink moves the player
+-- and True Sight lasts until it is cast again.
+data Spell = Firebolt | Frostbind | Blink | TrueSight
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
 data Player = Player
@@ -62,6 +63,7 @@ data Player = Player
   , plPack :: [Weapon]     -- ^ weapons owned, oldest first; see 'carried'
   , plArmour :: !Armour
   , plSpell :: !Spell      -- ^ the one that casting uses
+  , plSight :: !Bool       -- ^ whether True Sight is on
   , plBlade, plAthletics, plDestruction :: !Float  -- ^ skills, rising with use
   } deriving (Eq, Show, Read)
 
@@ -185,7 +187,7 @@ newGame world seed = Game
   { gSeed = seed, gArea = Wilds
   , gPlayer = Player { plX = x, plY = lvFloor (wWilds world) x z, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
                      , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
-                     , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plBlade = 32, plAthletics = 25, plDestruction = 28 }
+                     , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plSight = False, plBlade = 32, plAthletics = 25, plDestruction = 28 }
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
@@ -216,6 +218,7 @@ readSave s0 = readMaybe (foldl upgrade s0
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
   , ("plSpell = ", "Firebolt, ", "plBlade = ")
+  , ("plSight = ", "False, ", "plBlade = ")
   , ("shSpell = ", "Firebolt, ", "shMine = ")
   , ("gBlink = ", "0.0, ", "gQuest = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
@@ -489,7 +492,7 @@ tick world dt g = onPlayer rest g
   , gCast = case gCast g of Just t | t + dt < castCooldown -> Just (t + dt); _ -> Nothing
   , gLog = [ (t - dt, s) | (t, s) <- gLog g, t > dt ] }
   where
-    rest p = p { plMagicka = min (plMaxMagicka p) (plMagicka p + dt * magickaRate p) }
+    rest p = p { plMagicka = min (magickaCap p) (plMagicka p + dt * magickaRate p) }
     -- A trickle in a fight; from empty to full in ten seconds otherwise.
     magickaRate p = if inDanger world g then 0.5 else plMaxMagicka p / 10
 
@@ -668,7 +671,7 @@ choices s g = case s of
       | plGold (gPlayer h) >= n = act (onPlayer (\p -> p { plGold = plGold p - n }) h)
       | otherwise = say "You cannot afford that." h
     sleepTill hour s h = say s (peopled (onPlayer refresh h { gClock = nextTime (hour * 60) (gClock h) }))
-    refresh p = p { plHealth = plMaxHealth p, plFatigue = plMaxFatigue p, plMagicka = plMaxMagicka p }
+    refresh p = p { plHealth = plMaxHealth p, plFatigue = plMaxFatigue p, plMagicka = magickaCap p }
     nextTime m t = fromIntegral (ffloor ((t - m) / 1440) + 1) * 1440 + m
 
 talkTo :: Look -> Game -> Game
@@ -785,7 +788,7 @@ setOut world q g
       in case [ c | r <- roads, c@(a, b) <- rdPath r, not (nearVillage a b) ] of
            [] -> []
            cs -> let (a, b) = minimumBy (comparing gap) cs in [(a, b, atan2 (dsX q - a) (dsZ q - b))]
-    goTo (x, z, yaw) t h = onPlayer (\v -> v { plX = x, plZ = z, plY = lvFloor (wWilds world) x z, plYaw = yaw, plPitch = 0, plVelY = 0, plFatigue = plMaxFatigue v, plMagicka = plMaxMagicka v })
+    goTo (x, z, yaw) t h = onPlayer (\v -> v { plX = x, plZ = z, plY = lvFloor (wWilds world) x z, plYaw = yaw, plPitch = 0, plVelY = 0, plFatigue = plMaxFatigue v, plMagicka = magickaCap v })
       (setMobs [ m | m <- mobsHere h, mbLook m /= LWolf ] h) { gClock = t, gShots = [], gSwing = Nothing, gCast = Nothing }
 
 -- Jobs -----------------------------------------------------------------------
@@ -931,11 +934,21 @@ castCooldown :: Float
 castCooldown = 1
 
 spellName :: Spell -> String
-spellName = show
+spellName s = case s of TrueSight -> "True Sight"; _ -> show s
 
 -- | Magicka used by a casting.
 spellCost :: Spell -> Float
-spellCost s = case s of Firebolt -> 8; Frostbind -> 12; Blink -> 8
+spellCost s = case s of Firebolt -> 8; Frostbind -> 12; Blink -> 8; TrueSight -> 15
+
+-- | The most magicka the player can have now. True Sight keeps hold of what it
+-- cost for as long as it lasts, or the quick refill would make it free.
+magickaCap :: Player -> Float
+magickaCap p = plMaxMagicka p - (if plSight p then spellCost TrueSight else 0)
+
+-- | Does True Sight show the player this creature? It reaches through walls
+-- and disguises, for thirty metres.
+revealed :: Game -> Mob -> Bool
+revealed g m = plSight p && mbState m /= Dead && distTo p (mbX m) (mbZ m) < 30 where p = gPlayer g
 
 -- | Seconds that Frostbind holds a creature, growing with skill.
 frostTime :: Player -> Float
@@ -971,12 +984,15 @@ magic world inp g0 = drink (cast g)
     p = gPlayer g
     spell = plSpell p
     cast h | not (inCast inp) || gCast h /= Nothing = h
+           | spell == TrueSight, plSight p = say "Your sight returns to normal." (onPlayer (\q -> q { plSight = False }) h { gCast = Just 0 })
            | plMagicka p < spellCost spell = say "You do not have enough magicka." h
            | spell == Blink, distTo p bx bz < 1 = say "There is no room to blink." h
            | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
                (work (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost spell }) h { gCast = Just 0 }))
-    work h | spell == Blink = onPlayer (\q -> q { plX = bx, plY = by, plZ = bz }) h { gBlink = 1 }
-           | otherwise = h { gShots = bolt : gShots h }
+    work h = case spell of
+      Blink -> onPlayer (\q -> q { plX = bx, plY = by, plZ = bz }) h { gBlink = 1 }
+      TrueSight -> say "Nothing can hide from you." (onPlayer (\q -> q { plSight = True }) h)
+      _ -> h { gShots = bolt : gShots h }
     (bx, by, bz) = blinkTo world inp g
     bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
       where k = 13 / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
@@ -1271,8 +1287,8 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
       | shLife s <= 0 || stopsBolt world g x y z = g
       | shMine s, i : _ <- struckAt lv g x y z = case shSpell s of
           Firebolt -> damageMob i dmg g'
-          Blink -> g  -- never thrown
           Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
+          _ -> g  -- the others are not thrown
       | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
           TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife (shSpell s) True : gShots g })
           HeldBlock -> takeOnGuard 0.8 burn g'  -- steel does little against flames

@@ -85,6 +85,9 @@ scenes world seed =
   , ("job-crypt", jobCrypt)
   , ("job-sheet", working { gScreen = Sheet })
   , ("crypt-map", crypt { gScreen = Automap, gSeen = gSeen explored })
+  , ("sight-map", (sighted crypt) { gScreen = Automap, gSeen = gSeen explored })
+  , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap })
+  , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [Item (LootGold 9) (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
   , ("slain", crypt { gScreen = Slain })
   ]
   where
@@ -117,6 +120,7 @@ scenes world seed =
     ambushed = let g = head' playing [ h | k <- [0 .. 40], let h = step world 0.01 noInput { inUse = True } playing { gScreen = Travel 5, gClock = 21 * 60, gRolls = k }, "Wolves have your scent!" `elem` map snd (gLog h) ]
                in iterate (step world 0.05 noInput { inTurn = 0.11 }) g !! 29
     settled g = iterate (step world 0.05 noInput) g !! 4
+    sighted g = step world 0.01 noInput { inCast = True } g { gPlayer = (gPlayer g) { plSpell = TrueSight } }
     lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
     guarded w t k = (equip w Leather (withMobs [(LSkeleton, 0, 2, if k > 1 then Reeling 1 else Winding 0.3)] crypt)) { gGuard = Guard (Just t) 0 k }

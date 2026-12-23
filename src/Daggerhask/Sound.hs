@@ -15,7 +15,7 @@ data Sound
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
   | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant
   | DoorCreak | DoorThud | Gate
-  | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink
+  | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink | CastSight
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
   | BedDay | BedNight | BedCrypt | BedHearth   -- ^ looping ambience
   deriving (Eq, Ord, Show, Enum, Bounded)
@@ -146,6 +146,8 @@ synth s = case s of
   -- Air rushing in, a soft clap as it closes, and a falling hum behind.
   CastBlink -> finish 0.75 (mix [shape (\t -> min 1 (t / 0.12) ^ (3 :: Int) * decay 0.18 (max 0 (t - 0.12))) (sweep 31 0.4 500 2600), after 0.11 (gain 0.5 (knock 120 0.16))
                                 , after 0.1 (gain 0.16 (tone 0.4 (\t -> decay 0.35 t * sin (2 * pi * (760 * t - 600 * t * t)))))])
+  -- A held chord like a wet finger on glass.
+  CastSight -> finish 0.6 (shape (swell 0.25 1.1) (tone 1.1 (\t -> sum [ a * (1 + 0.4 * sin (2 * pi * 6 * t + f)) * sin (2 * pi * f * t) | (f, a) <- [(587.3, 1), (880, 0.7), (1318.5, 0.5), (2217, 0.2)] ])))
   Coins -> finish 0.55 (mix [ after d (gain g (bell f 0.3)) | (d, f, g) <- [(0, 3100, 1), (0.05, 3900, 0.8), (0.085, 3450, 0.7), (0.15, 4300, 0.5), (0.2, 3250, 0.4)] ])
   Glass -> finish 0.5 (mix [bell 2100 0.35, after 0.06 (gain 0.5 (bell 2780 0.3))])
   Drink -> finish 0.7 (mix [ after (0.17 * i) (tone 0.13 (\t -> swell 0.03 0.12 t * sin (2 * pi * ((230 + 40 * i) * t + 1100 * t * t)))) | i <- [0 .. 3] ])

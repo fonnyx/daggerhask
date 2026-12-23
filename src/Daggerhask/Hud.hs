@@ -2,6 +2,7 @@
 module Daggerhask.Hud (drawHud) where
 
 import Control.Monad (forM_, unless, when)
+import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import Data.Word (Word8)
 
@@ -87,18 +88,22 @@ drawHud world fr g = case gScreen g of
       gauge 8 Red (plHealth p / plMaxHealth p)
       gauge 17 Leaf (plFatigue p / plMaxFatigue p)
       gauge 26 Blue (plMagicka p / plMaxMagicka p)
-      spellMark
-    -- The readied spell, dim when there is not enough magicka for it.
-    spellMark = do
-      bevel fr 35 180 13 13
-      fillRect fr 36 181 11 11 1
-      let faint = if plMagicka p < spellCost (plSpell p) then 7 else 0
-          (ramp, rows) = case plSpell p of
+      -- What True Sight is holding back, and a mark while it lasts.
+      when (plSight p) $ do
+        fillRect fr 26 (screenH - 56) 6 (round (48 * (1 - magickaCap p / plMaxMagicka p))) (col Teal 6)
+        spellMark 165 0 TrueSight
+      -- The readied spell, dim when there is not enough magicka for it.
+      spellMark 180 (if plMagicka p < spellCost (plSpell p) && not (plSpell p == TrueSight && plSight p) then 7 else 0) (plSpell p)
+    spellMark y faint s = do
+      bevel fr 35 y 13 13
+      fillRect fr 36 (y + 1) 11 11 1
+      let (ramp, rows) = case s of
             Firebolt -> (Fire, ["    1    ", "   12    ", "   121   ", "  1232 1 ", " 1233211 ", " 1234321 ", " 1234321 ", "  12321  ", "   111   "])
             Frostbind -> (Sky, ["    3    ", " 2  4  2 ", "  2 4 2  ", "   242   ", "344444443", "   242   ", "  2 4 2  ", " 2  4  2 ", "    3    "])
             Blink -> (Violet, ["         ", "1   3    ", " 1   4   ", "  2   4  ", "   3   4 ", "  2   4  ", " 1   4   ", "1   3    ", "         "])
+            TrueSight -> (Teal, ["         ", "  12221  ", " 2     2 ", "2  343  2", "2  444  2", "2  343  2", " 2     2 ", "  12221  ", "         "])
       forM_ (zip [0 ..] rows) $ \(j, row) -> forM_ (zip [0 ..] row) $ \(i, c) ->
-        when (c /= ' ') $ putPx fr (37 + i) (182 + j) (col ramp (5 + 2.5 * fromIntegral (fromEnum c - fromEnum '0') - faint))
+        when (c /= ' ') $ putPx fr (37 + i) (y + 2 + j) (col ramp (5 + 2.5 * fromIntegral (fromEnum c - fromEnum '0') - faint))
     gauge x ramp frac = do
       let h = 48; filled = max 0 (min h (round (frac * fromIntegral h)))
       bevel fr (x - 1) (screenH - 9 - h) 8 (h + 2)
@@ -184,7 +189,7 @@ sheet fr g = do
     pct v = show (floor v :: Int) ++ "%"
     minutes = floor (gClock g) :: Int
     two n = (if n < 10 then "0" else "") ++ show n
-    rows = [ ("Health", of' (plHealth p) (plMaxHealth p)), ("Fatigue", of' (plFatigue p) (plMaxFatigue p)), ("Magicka", of' (plMagicka p) (plMaxMagicka p))
+    rows = [ ("Health", of' (plHealth p) (plMaxHealth p)), ("Fatigue", of' (plFatigue p) (plMaxFatigue p)), ("Magicka", of' (plMagicka p) (magickaCap p))
            , ("Weapon skill", pct (plBlade p)), ("Athletics", pct (plAthletics p)), ("Destruction", pct (plDestruction p))
            , ("Weapon", weaponName (plWeapon p)), ("Armour", armourName (plArmour p)), ("Spell", spellName (plSpell p))
            , ("Gold", show (plGold p)), ("Healing potions", show (plPotions p))
@@ -272,6 +277,12 @@ automap world fr g = do
     when (S.member (di, dj) (gSeen g)) $
       fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else col Red 8)
   forM_ (objective world g) $ \(x, z) -> mark x z (col Fire 11)
+  -- Creatures that True Sight shows, wherever they are.
+  forM_ [ (hostile (mbLook m), i, j) | m <- M.findWithDefault [] (gArea g) (gMobs g), revealed g m
+        , let i = 160 + ffloor ((mbX m / lvCell lv - fromIntegral cx) * fromIntegral px), let j = 103 + px - ffloor ((mbZ m / lvCell lv - fromIntegral cz) * fromIntegral px)
+        , abs (i - 160) < 150, abs (j - 103) < halfH ] $ \(foe, i, j) -> do
+    fillRect fr (i - 2) (j - 2) 5 5 1
+    fillRect fr (i - 1) (j - 1) 3 3 (if foe then col Violet 14 else col Teal 14)
   forM_ [0 .. 6] $ \k -> do
     let t = fromIntegral (k :: Int)
     putPx fr (162 + round (sin (plYaw p) * t)) (105 - round (cos (plYaw p) * t)) (col Fire 14)

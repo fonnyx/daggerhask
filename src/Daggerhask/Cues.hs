@@ -63,7 +63,9 @@ cuesBetween world old new
       ++ when' (jolted > gdJolt (gGuard old)) (if jolted > 1 then here Parry 0.8 else here Clang 0.7)
       ++ when' (plHealth q < plHealth p && gScreen new /= Slain) (here Grunt 0.6)
       ++ when' (gScreen new == Slain && gScreen old /= Slain) (Cue Groan 0.9 0 1)
-      ++ when' (gCast new == Just 0) (here' (case plSpell q of Firebolt -> CastFire; Frostbind -> CastFrost; Blink -> CastBlink) 0.55)
+      ++ when' (gCast new == Just 0) (case plSpell q of
+        Firebolt -> here' CastFire 0.55; Frostbind -> here' CastFrost 0.55; Blink -> here' CastBlink 0.55
+        TrueSight -> Cue CastSight 0.5 (-0.25) (if plSight q then 1 else 0.75))
       ++ when' (charLevel q > charLevel p) (Cue LevelUp 0.6 0 1)
     here' s g = Cue s g (-0.25) (vary 1)
     jolted = gdJolt (gGuard new)
