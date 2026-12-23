@@ -78,7 +78,7 @@ screenshots dir names = do
     let w = worldFor world g
     renderView assets w fr 0.3 g
     drawHud w fr g
-    pixels <- toRGBA fr (gHurt g)
+    pixels <- toRGBA fr (gHurt g) (gBlink g)
     B.writeFile (dir </> (name ++ ".bmp")) (bmp pixels)
 
 -- | Time simulating and drawing each scene, turning a full circle.
@@ -92,7 +92,7 @@ bench = do
         let g' = step w 0.016 noInput { inTurn = 2 * pi / fromIntegral frames } g
         renderView assets w fr 0 g'
         drawHud w fr g'
-        _ <- toRGBA fr 0
+        _ <- toRGBA fr 0 0
         go w fr g' (n - 1)
   warmUp assets
   fr <- newFrame
@@ -112,13 +112,15 @@ bmp pixels = B.concat [ "BM", le32 (54 + B.length pixels), le32 0, le32 54, le32
     le32 :: Int -> B.ByteString
     le32 n = B.pack [ fromIntegral (n `shiftR` s) | s <- [0, 8, 16, 24] ]
 
--- | Look the framebuffer up in the palette, reddened when the player is hurt.
-toRGBA :: Frame -> Float -> IO B.ByteString
-toRGBA fr hurt = BI.create (screenW * screenH * 4) $ \ptr -> do
+-- | Look the framebuffer up in the palette, reddened when the player is hurt
+-- and violet just after a blink.
+toRGBA :: Frame -> Float -> Float -> IO B.ByteString
+toRGBA fr hurt blink = BI.create (screenW * screenH * 4) $ \ptr -> do
   let table = U.map pack paletteRGB
-      pack (r, g, b) = opaque .|. (mix r 220 `shiftL` 16) .|. (mix g 0 `shiftL` 8) .|. mix b 0
+      pack (r, g, b) = opaque .|. (mix r 220 150 `shiftL` 16) .|. (mix g 0 90 `shiftL` 8) .|. mix b 0 235
       opaque = 0xFF000000 :: Word32
-      mix c t = round (fromIntegral c + (t - fromIntegral c) * min 0.4 (hurt * 0.7) :: Float) :: Word32
+      mix c red violet = round (towards violet (blink * 0.3) (towards red (min 0.4 (hurt * 0.7)) (fromIntegral c))) :: Word32
+      towards t k c = c + (t - c) * k :: Float
   forM_ [0 .. screenW * screenH - 1] $ \i -> do
     c <- SM.unsafeRead (fColor fr) i
     pokeElemOff (castPtr ptr) i (U.unsafeIndex table (fromIntegral (c :: Word8)))
@@ -172,7 +174,7 @@ play seed = do
         _ <- SDL.setMouseLocationMode (if gScreen g == Playing then SDL.RelativeLocation else SDL.AbsoluteLocation)
         renderView assets (ssWorld s) fr (realToFrac (now - start)) g
         drawHud (ssWorld s) fr g
-        pixels <- toRGBA fr (gHurt g)
+        pixels <- toRGBA fr (gHurt g) (gBlink g)
         _ <- SDL.updateTexture target Nothing pixels (fromIntegral (screenW * 4))
         size <- SDL.get (SDL.windowSize window)
         out <- SDL.get (SDL.rendererViewport renderer)

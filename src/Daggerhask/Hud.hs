@@ -96,6 +96,7 @@ drawHud world fr g = case gScreen g of
           (ramp, rows) = case plSpell p of
             Firebolt -> (Fire, ["    1    ", "   12    ", "   121   ", "  1232 1 ", " 1233211 ", " 1234321 ", " 1234321 ", "  12321  ", "   111   "])
             Frostbind -> (Sky, ["    3    ", " 2  4  2 ", "  2 4 2  ", "   242   ", "344444443", "   242   ", "  2 4 2  ", " 2  4  2 ", "    3    "])
+            Blink -> (Violet, ["         ", "1   3    ", " 1   4   ", "  2   4  ", "   3   4 ", "  2   4  ", " 1   4   ", "1   3    ", "         "])
       forM_ (zip [0 ..] rows) $ \(j, row) -> forM_ (zip [0 ..] row) $ \(i, c) ->
         when (c /= ' ') $ putPx fr (37 + i) (182 + j) (col ramp (5 + 2.5 * fromIntegral (fromEnum c - fromEnum '0') - faint))
     gauge x ramp frac = do

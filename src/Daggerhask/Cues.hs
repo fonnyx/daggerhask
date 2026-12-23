@@ -63,7 +63,7 @@ cuesBetween world old new
       ++ when' (jolted > gdJolt (gGuard old)) (if jolted > 1 then here Parry 0.8 else here Clang 0.7)
       ++ when' (plHealth q < plHealth p && gScreen new /= Slain) (here Grunt 0.6)
       ++ when' (gScreen new == Slain && gScreen old /= Slain) (Cue Groan 0.9 0 1)
-      ++ when' (gCast new == Just 0) (here' (case plSpell q of Firebolt -> CastFire; Frostbind -> CastFrost) 0.55)
+      ++ when' (gCast new == Just 0) (here' (case plSpell q of Firebolt -> CastFire; Frostbind -> CastFrost; Blink -> CastBlink) 0.55)
       ++ when' (charLevel q > charLevel p) (Cue LevelUp 0.6 0 1)
     here' s g = Cue s g (-0.25) (vary 1)
     jolted = gdJolt (gGuard new)
@@ -111,7 +111,7 @@ cuesBetween world old new
         beat every t = ffloor ((t + 2.7 * fromIntegral i) / every)
 
     spells = concat
-      [ at (shX s) (shZ s) (case shSpell s of Firebolt -> FireBurst; Frostbind -> FrostBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
+      [ at (shX s) (shZ s) (case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
       ++ concat [ at (shX s) (shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
     -- Knocked back by the player, rather than burst.
     turned a b = shMine b && not (shMine a) && (shDX a, shDY a, shDZ a) == (-(shDX b), -(shDY b), -(shDZ b))

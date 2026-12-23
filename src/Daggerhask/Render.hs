@@ -97,7 +97,7 @@ renderView assets world fr time g = do
   -- Bolts kindle small in the hand and swell to full size as they leave it.
   forM_ (gShots g) $ \s -> do
     let size = 0.6 * min 1 (0.3 + 5 * (shotLife - shLife s))
-    billboard ((case shSpell s of Firebolt -> SFire; Frostbind -> SFrost) (flicker (shX s))) (shX s) (shY s - size / 2) (shZ s) size size 2
+    billboard ((case shSpell s of Frostbind -> SFrost; _ -> SFire) (flicker (shX s))) (shX s) (shY s - size / 2) (shZ s) size size 2
   when outdoors drawSky
   where
     p = gPlayer g

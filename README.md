@@ -38,7 +38,7 @@ sees files that have been `git add`ed.
 | Hold right button | Block with your weapon |
 | E | Talk, open, enter |
 | 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
-| Q, R | Cast the readied spell, change to the other one |
+| Q, R | Cast the readied spell, change to the next one |
 | H | Drink a healing potion |
 | Tab, I, M | Character sheet, inventory, local map |
 | T | Travel map: W A S D or arrows to choose, E to set out |
@@ -90,7 +90,7 @@ come in iron, steel and silver, and share one skill.
 
 ## Spells
 
-You know both spells from the start, and they share the Destruction skill. The
+You know every spell from the start, and they share the Destruction skill. The
 mark beside the gauges shows which is readied, and dims when you lack the magicka
 for it. You can cast once a second at most. Magicka refills quickly when nothing
 is hunting you, and barely at all when something is.
@@ -99,6 +99,7 @@ is hunting you, and barely at all when something is.
 | --- | --- | --- |
 | Firebolt | 8 | Burns whatever it hits, harder with skill |
 | Frostbind | 12 | Does no harm, but freezes a creature for 3 to 5 seconds, longer with skill. It stops a blow or a gravecaller's rite. Maces do half as much again to anything frozen |
+| Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors or deep water |
 
 ## Blocking
 

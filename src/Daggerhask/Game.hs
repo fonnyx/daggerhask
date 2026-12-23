@@ -50,8 +50,8 @@ level w Indoors = wIndoors w
 data Armour = Clothes | Leather | Chain | Plate
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
--- | What the casting hand can throw.
-data Spell = Firebolt | Frostbind
+-- | What the casting hand can do. The bolts are thrown; Blink moves the player.
+data Spell = Firebolt | Frostbind | Blink
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
 data Player = Player
@@ -61,7 +61,7 @@ data Player = Player
   , plWeapon :: !Weapon    -- ^ the one in hand
   , plPack :: [Weapon]     -- ^ weapons owned, oldest first; see 'carried'
   , plArmour :: !Armour
-  , plSpell :: !Spell      -- ^ the one that casting throws
+  , plSpell :: !Spell      -- ^ the one that casting uses
   , plBlade, plAthletics, plDestruction :: !Float  -- ^ skills, rising with use
   } deriving (Eq, Show, Read)
 
@@ -121,6 +121,7 @@ data Game = Game
   , gScreen :: Screen
   , gClock :: !Float                   -- ^ minutes since midnight on day one
   , gHurt :: !Float                    -- ^ red flash, fading
+  , gBlink :: !Float                   -- ^ violet flash, fading
   , gQuest :: Quest
   , gSeen :: S.Set (Int, Int)          -- ^ explored crypt cells
   , gJob :: Maybe Job
@@ -188,7 +189,7 @@ newGame world seed = Game
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
-  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gQuest = Unasked, gSeen = S.empty
+  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gQuest = Unasked, gSeen = S.empty
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gRolls = 0
   }
   where
@@ -216,6 +217,7 @@ readSave s0 = readMaybe (foldl upgrade s0
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
   , ("plSpell = ", "Firebolt, ", "plBlade = ")
   , ("shSpell = ", "Firebolt, ", "shMine = ")
+  , ("gBlink = ", "0.0, ", "gQuest = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
   , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
@@ -483,6 +485,7 @@ tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
   { gClock = gClock g + dt * 0.2
   , gHurt = max 0 (gHurt g - dt * 2)
+  , gBlink = max 0 (gBlink g - dt * 4)
   , gCast = case gCast g of Just t | t + dt < castCooldown -> Just (t + dt); _ -> Nothing
   , gLog = [ (t - dt, s) | (t, s) <- gLog g, t > dt ] }
   where
@@ -501,11 +504,19 @@ inDanger world g = any (not . shMine) (gShots g) || any threat (mobsHere g)
         d = distTo p (mbX m) (mbZ m)
         seen = sightline world g (mbX m, mbZ m) (plX p, plZ p)
 
+-- | The height the player would stand at, coming to a point at some height.
+-- Furniture bears anyone with so much as a foot on it. They would sink in
+-- beside it otherwise, and be held fast.
+footing :: World -> Game -> Float -> Float -> Float -> Float
+footing world g y x z
+  | gArea g == Indoors = maximum (lvFloor lv x z : [ h | i <- [-0.35, 0, 0.35], j <- [-0.35, 0, 0.35], let h = lvFloor lv (x + i) (z + j), h <= y + 0.65 ])
+  | otherwise = lvFloor lv x z
+  where lv = level world (gArea g)
+
 movePlayer :: World -> Float -> Input -> Game -> Game
 movePlayer world dt inp g = (if running then practise plAthletics (\v q -> q { plAthletics = v }) (dt * 0.05) else id) g { gPlayer = p' }
   where
     p = gPlayer g
-    lv = level world (gArea g)
     yaw = wrap (plYaw p + inTurn inp)
     f = inForward inp; s = inStrafe inp
     len = sqrt (f * f + s * s)
@@ -515,10 +526,7 @@ movePlayer world dt inp g = (if running then practise plAthletics (\v q -> q { p
     dx = (sin yaw * f + cos yaw * s) * speed * dt
     dz = (cos yaw * f - sin yaw * s) * speed * dt
     (x, z) = slide world g 0.35 (plY p) (plX p, plZ p) (dx, dz)
-    -- Furniture bears anyone with so much as a foot on it. They would sink in
-    -- beside it otherwise, and be held fast.
-    ground | gArea g == Indoors = maximum (lvFloor lv x z : [ h | i <- [-0.35, 0, 0.35], j <- [-0.35, 0, 0.35], let h = lvFloor lv (x + i) (z + j), h <= plY p + 0.65 ])
-           | otherwise = lvFloor lv x z
+    ground = footing world g (plY p) x z
     gap = plY p - ground
     jumping = inJump inp && gap < 0.1 && plFatigue p > 5
     vel = if jumping then 4.4 else plVelY p
@@ -927,11 +935,32 @@ spellName = show
 
 -- | Magicka used by a casting.
 spellCost :: Spell -> Float
-spellCost s = case s of Firebolt -> 8; Frostbind -> 12
+spellCost s = case s of Firebolt -> 8; Frostbind -> 12; Blink -> 8
 
 -- | Seconds that Frostbind holds a creature, growing with skill.
 frostTime :: Player -> Float
 frostTime p = 3 + plDestruction p / 50
+
+-- | How far a blink goes, in metres, if nothing is in the way.
+blinkReach :: Float
+blinkReach = 6
+
+-- | Where a blink the way the player is moving, or else forwards, would end.
+-- It passes creatures, but goes round or stops at whatever a walker would.
+blinkTo :: World -> Input -> Game -> (Float, Float, Float)
+blinkTo world inp g = iterate stride (plX p, plY p, plZ p) !! strides
+  where
+    p = gPlayer g
+    strides = 40 :: Int
+    (f, s) = if abs (inForward inp) + abs (inStrafe inp) < 0.01 then (1, 0) else (inForward inp, inStrafe inp)
+    k = blinkReach / fromIntegral strides / sqrt (f * f + s * s)
+    (sy, cy) = (sin (plYaw p), cos (plYaw p))
+    along = ((sy * f + cy * s) * k, (cy * f - sy * s) * k)
+    -- Follow the ground, but leave ledges level and fall afterwards.
+    stride (x, y, z) =
+      let (x', z') = slide world g 0.35 y (x, z) along
+          ground = footing world g y x' z'
+      in (x', if y - ground < 0.7 then ground else y, z')
 
 magic :: World -> Input -> Game -> Game
 magic world inp g0 = drink (cast g)
@@ -943,8 +972,12 @@ magic world inp g0 = drink (cast g)
     spell = plSpell p
     cast h | not (inCast inp) || gCast h /= Nothing = h
            | plMagicka p < spellCost spell = say "You do not have enough magicka." h
+           | spell == Blink, distTo p bx bz < 1 = say "There is no room to blink." h
            | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
-               (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost spell }) h { gShots = bolt : gShots h, gCast = Just 0 })
+               (work (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost spell }) h { gCast = Just 0 }))
+    work h | spell == Blink = onPlayer (\q -> q { plX = bx, plY = by, plZ = bz }) h { gBlink = 1 }
+           | otherwise = h { gShots = bolt : gShots h }
+    (bx, by, bz) = blinkTo world inp g
     bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
       where k = 13 / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
     lv = level world (gArea g)
@@ -1238,6 +1271,7 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
       | shLife s <= 0 || stopsBolt world g x y z = g
       | shMine s, i : _ <- struckAt lv g x y z = case shSpell s of
           Firebolt -> damageMob i dmg g'
+          Blink -> g  -- never thrown
           Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
       | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
           TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife (shSpell s) True : gShots g })
