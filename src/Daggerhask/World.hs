@@ -18,6 +18,7 @@ data Area = Wilds | Crypt deriving (Eq, Ord, Show, Read, Enum, Bounded)
 -- | What happens when a portal is used. Crypts are numbered by site.
 data Service = Tavern | Store | Temple | House | EnterCrypt !Int | LeaveCrypt
   | JobOffer | JobTerms  -- ^ conversations with the innkeeper
+  | Signpost !Int        -- ^ at a road out of a settlement
   | WeaponRack           -- ^ the weapons page of the store's menu
   deriving (Eq, Show, Read)
 

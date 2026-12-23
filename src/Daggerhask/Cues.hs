@@ -56,7 +56,7 @@ cuesBetween world old new
       ++ when' (gScreen new == Victory && gScreen old /= Victory) (Cue Fanfare 0.7 0 1)
       ++ when' ((gQuest new == Recovered && gQuest old == Seeking) || jobIs Fulfilled) (Cue LevelUp 0.6 0 0.8)
     jobIs st = fmap jbState (gJob new) == Just st && fmap jbState (gJob old) /= Just st
-    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Automap -> True; _ -> False
+    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Automap -> True; Travel _ -> True; _ -> False
     purse = when' (plGold p /= plGold q) (here Coins 0.45)
       ++ when' (plPotions q > plPotions p) (here Glass 0.45)
       ++ when' (plPotions q < plPotions p) (here Drink 0.6)

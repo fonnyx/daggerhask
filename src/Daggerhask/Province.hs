@@ -4,7 +4,7 @@
 module Daggerhask.Province
   ( Town (..), Kind (..), kindName, towns, home, townAt, townNear, halfExtent, townRadius
   , Site (..), sites, siteAt, bearingName
-  , Road (..), roads, roadDist, Seg (..)
+  , Road (..), roads, roadDist, Seg (..), Sign (..), signs
   , Land (..), landAt, waterLevel, groundAt, heightIx, cellM, tileM
   , provinceHalf, centre, inTiles, tileOf, onStreet, elevation
   ) where
@@ -158,6 +158,16 @@ roads = [ Road (tnId a) (tnId b) (path a b) | a <- towns, b <- drop (tnId a + 1)
           ways = [ (ux, uz) | (ux, uz) <- [(1, 0), (-1, 0), (0, 1), (0, -1)], not (tnId a == 0 && uz > 0) ]
           (ux', uz') = minimumBy (comparing (\(ux, uz) -> -(ux * dx + uz * dz))) ways
       in (tnX a + ux' * hx, tnZ a + uz' * hz, ux', uz')
+
+-- | A post where roads leave a settlement: position and where they lead.
+data Sign = Sign { sgX, sgZ :: !Float, sgTown :: !Int, sgLeads :: [Int] }
+
+signs :: [Sign]
+signs = [ Sign (gx + 1.5 * ux + 5.5 * uz) (gz + 1.5 * uz - 5.5 * ux) i leads
+        | ((i, gx, gz), leads) <- M.toList ends, let t = townAt i; ux = signum (gx - tnX t); uz = signum (gz - tnZ t) ]
+  where
+    ends = M.fromListWith (flip (++)) (concat [ [(end (rdFrom r) (rdPath r), [rdTo r]), (end (rdTo r) (reverse (rdPath r)), [rdFrom r])] | r <- roads ])
+    end i p = case p of (_ : (x, z) : _) -> (i, x, z); _ -> (i, 0, 0)
 
 segments :: [Seg]
 segments = Seg 256 256 256 372 : Seg 256 256 256 44 : concat [ zipWith (\(a, b) (c, d) -> Seg a b c d) p (drop 1 p) | Road _ _ p <- roads ]

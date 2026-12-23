@@ -235,7 +235,9 @@ update ref dt events pressed = do
         , inUse = hit SDL.ScancodeE, inCast = hit SDL.ScancodeQ, inDrink = hit SDL.ScancodeH
         , inSwing = if clicked then Just randomStroke else stroke
         , inSheet = hit SDL.ScancodeTab, inInventory = hit SDL.ScancodeI, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape
-        , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ] }
+        , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ]
+        , inTravel = hit SDL.ScancodeT
+        , inPick = listToMaybe [ d | (ks, d) <- [([SDL.ScancodeW, SDL.ScancodeUp], (0, 1)), ([SDL.ScancodeS, SDL.ScancodeDown], (0, -1)), ([SDL.ScancodeD, SDL.ScancodeRight], (1, 0)), ([SDL.ScancodeA, SDL.ScancodeLeft], (-1, 0))], any hit ks ] }
       note msg h = h { gLog = take 4 ((3, msg) : gLog h) }
       settle h = moveTo (ssWorld s) h >>= \w -> writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = h, ssDrag = if stroke == Nothing then (dx, dy) else (0, 0), ssSwung = dragging && (ssSwung s || stroke /= Nothing) && gSwing h /= Nothing }
       restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (Session w h (0, 0) False (ssVolume s))

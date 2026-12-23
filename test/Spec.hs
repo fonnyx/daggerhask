@@ -93,6 +93,11 @@ tests =
     , ("province: a walker can follow every road out of Harrowmere", all walksRoad [ r | r <- roads, rdFrom r == 0 ])
     , ("province: each settlement has its own people, and Harrowmere's come back", folkGather)
     , ("province: deep water stops walkers but not bolts or sight", waterStops)
+    , ("travel: every settlement and crypt errand can be reached by day", travelReaches)
+    , ("travel: the direction keys can pick out every settlement", travelPicks)
+    , ("travel: wolves waylay some travellers after dark, on open road", travelAmbush)
+    , ("travel: not while hunted, nor from inside a crypt", travelRefuses)
+    , ("travel: signposts name every road out, and text fits", signsRead && travelFits)
     , ("province: beasts keep away from every settlement", all townSafe towns)
     ]
 
@@ -680,3 +685,35 @@ waterStops = not (null shores) && and
 
 townSafe :: Town -> Bool
 townSafe t = null (mobsOf LWolf (last (waiting 1200 (standing (tnX t, tnZ t) start { gClock = 21 * 60, gMobs = M.empty }))))
+
+-- Travel --------------------------------------------------------------------
+
+travelReaches, travelPicks, travelAmbush, travelRefuses, signsRead, travelFits :: Bool
+-- By day every journey ends where it should, in the open, and takes its time.
+travelReaches = and
+  [ gScreen g == Playing && near (dsX q, dsZ q) g < 160 && not (lvSolid wilds (plX p) (plZ p)) && not (lvDeep wilds (plX p) (plZ p))
+    && abs (gClock g - gClock begin - snd (journey begin q)) < 1 && null (mobsOf LWolf g) && null (lvObstacles wilds (plX p) (plZ p))
+  | (i, q) <- drop 1 (zip [0 ..] (destinations begin)), dsName q `notElem` map stName (take 1 sites), let g = go i begin, let p = gPlayer g ]
+  && near (256, 369) (go (length towns) begin) < 1
+  where
+    begin = start { gClock = 6 * 60, gQuest = Seeking }
+    go i g = step world 0.01 noInput { inUse = True } g { gScreen = Travel i }
+-- Every place can be picked out with the direction keys.
+travelPicks = spread [0] == [0 .. length towns - 1]
+  where
+    spread seen = let next = S.toList (S.fromList (seen ++ [ j | i <- seen, d <- [(0, 1), (0, -1), (1, 0), (-1, 0)], Travel j <- [gScreen (step world 0.01 noInput { inPick = Just d } start { gScreen = Travel i })] ])) in if next == seen then seen else spread next
+-- By night some journeys are broken by a pack, on open road with time left.
+travelAmbush = not (null caught) && length caught < length trips && and
+  [ length (mobsOf LWolf g) >= 1 && isNight g && inDanger world g && not (lvSolid wilds (plX p) (plZ p)) && not (lvDeep wilds (plX p) (plZ p)) && gClock g < gClock (night 0) + 2000 | g <- caught, let p = gPlayer g ]
+  where
+    night k = start { gClock = 21 * 60, gRolls = k }
+    trips = [ step world 0.01 noInput { inUse = True } (night k) { gScreen = Travel i } | k <- [1 .. 5], i <- [1, 7 .. length towns - 1] ]
+    caught = [ g | g <- trips, not (null (mobsOf LWolf g)) ]
+travelRefuses = stays (onRoad 9 [(LSkeleton, 1, 4, Hunting)]) && gScreen (step world 0.01 noInput { inTravel = True } (inCrypt world start)) == Playing
+    && gScreen (step world 0.01 noInput { inTravel = True } start) == Travel 0
+  where stays g = let g' = step world 0.01 noInput { inUse = True } g { gScreen = Travel 5 } in near (plX (gPlayer g), plZ (gPlayer g)) g' < 1 && gClock g' == gClock g
+signsRead = length signs >= length towns && and
+  [ case gScreen g of Talk "Signpost" said Nothing -> length (lines said) == length (sgLeads s) && all ((<= 236) . textWidth) (lines said); _ -> False
+  | s <- signs, let t = townAt (sgTown s), let (dx, dz) = (tnX t - sgX s, tnZ t - sgZ s), let r = sqrt (dx * dx + dz * dz)
+  , let g = act world noInput { inUse = True } (standing (sgX s + 1.2 * dx / r, sgZ s + 1.2 * dz / r) start { gPlayer = (gPlayer start) { plYaw = atan2 (-dx) (-dz) } }) ]
+travelFits = all ((<= 100) . textWidth) (concat [ wrapText 96 (dsName q) ++ [dsKind q] | q <- destinations start { gQuest = Seeking } ])

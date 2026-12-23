@@ -106,8 +106,8 @@ buildWilds = Level
   , lvDeep = \x z -> groundAt x z < waterLevel - 0.8
   , lvPropsNear = \x z r -> [ p | (i, j) <- tilesNear r x z, p <- propTile i j ]
   , lvObstacles = obstaclesNear
-  , lvPortals = map portalOf buildings
-  , lvPortalsNear = \x z -> map portalOf (buildingsNear x z)
+  , lvPortals = map portalOf buildings ++ posts
+  , lvPortalsNear = \x z -> map portalOf (buildingsNear x z) ++ M.findWithDefault [] (tileOf x, tileOf z) postGrid
   , lvDoors = V.empty
   , lvSpawns = folkOf home
   , lvLoot = [(LootGold 15, 296, 262), (LootPotion, 250, 371)]
@@ -116,6 +116,8 @@ buildWilds = Level
   , lvMapCell = mapCell
   }
   where
+    posts = [ Portal (sgX s) (sgZ s) (Signpost i) "Signpost" | (i, s) <- zip [0 ..] signs ]
+    postGrid = M.fromListWith (++) [ ((i, j), [q]) | q <- posts, i <- [tileOf (ptX q - 5) .. tileOf (ptX q + 5)], j <- [tileOf (ptZ q - 5) .. tileOf (ptZ q + 5)] ]
     solid x z = abs (x - 256) > provinceHalf - 12 || abs (z - 256) > provinceHalf - 12 || inBuilding x z
     portalOf b = let (x, z) = doorOf b in Portal x z (bUse b) (bName b)
     mapCell cx cz
@@ -327,6 +329,7 @@ clutterGrid = M.fromListWith (++) [ ((tileOf (pX p), tileOf (pZ p)), [p]) | p <-
 clutter :: [Prop]
 clutter =
   [ Prop SBarrel x (groundAt x z) z 1.3 1.3 | (x, z) <- [(265.2, 231), (246.5, 233), (246.3, 245.2), (265.6, 281), (281.5, 263.7)] ++ concatMap barrels (drop 1 towns) ]
+  ++ [ Prop SSign (sgX s) (groundAt (sgX s) (sgZ s)) (sgZ s) 2 2 | s <- signs ]
   ++ [ Prop (STorch 0) x (groundAt x z) z 1 2 | (x, z) <- [ (tnX t + i, tnZ t + j) | t <- towns, i <- [-6, 6], j <- [-6, 6] ] ++ [ (stX s + o, stZ s - 2) | s <- sites, o <- [-3.5, 3.5] ] ]
   where
     -- At a front corner of some houses, on the side away from the door.

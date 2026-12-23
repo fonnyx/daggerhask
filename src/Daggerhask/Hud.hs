@@ -5,10 +5,14 @@ import Control.Monad (forM_, unless, when)
 import qualified Data.Set as S
 import Data.Word (Word8)
 
+import qualified Data.Vector.Unboxed as U
+
+import Daggerhask.Atlas
 import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Palette
+import Daggerhask.Province (Kind (..), Town (..), bearingName, towns)
 import Daggerhask.Raster
 import Daggerhask.Sprites
 import Daggerhask.World
@@ -32,6 +36,7 @@ drawHud world fr g = case gScreen g of
   Sheet -> sheet fr g
   Inventory -> inventory fr p
   Automap -> automap world fr g
+  Travel i -> travelMap world fr g i
   Talk who s svc -> do
     gauges
     let body = wrapText 236 s
@@ -43,7 +48,7 @@ drawHud world fr g = case gScreen g of
     when (not (null opts)) $ let purse = show (plGold p) ++ " gold" in drawTextShadow fr (278 - textWidth purse) (y + 7) dimText purse
     forM_ (zip [0 ..] body) $ \(i, l) -> drawTextShadow fr 42 (y + 19 + i * 10) parchment l
     let y' = y + 23 + 10 * length body
-    if null opts then drawTextShadow fr 42 y' dimText "[E] Farewell"
+    if null opts then drawTextShadow fr 42 y' dimText (if who == "Signpost" then "[E] Close" else "[E] Farewell")
       else forM_ (zip [0 ..] opts) $ \(i, l) -> drawTextShadow fr 42 (y' + i * 10) gold l
   Slain -> do
     dimRect fr 0 0 screenW screenH 12
@@ -83,7 +88,7 @@ titleCard fr = do
   drawCentered fr 154 gold "Press E to begin"
   where
     keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, Space", "run, jump"), ("Left button", "swing weapon")
-               , ("Right drag", "directed swing"), ("E   Q   H", "use, firebolt, potion"), ("Tab  I  M  Esc", "sheet, pack, map, quit"), ("F5   F9   -   =", "save, load, volume") ]
+               , ("Right drag", "directed swing"), ("E   Q   H", "use, firebolt, potion"), ("Tab  I  M  T", "sheet, pack, map, travel"), ("F5  F9  -  =  Esc", "save, load, volume, quit") ]
     -- Double-size lettering drawn by stretching a scratch frame.
     big y s = do
       tmp <- newFrame
@@ -172,6 +177,57 @@ inventory fr p = do
     drawTextShadow fr 176 (138 + i * 9) parchment v
   drawCentered fr 169 dimText (if length (carried p) > 1 then "[1-" ++ show (length (carried p)) ++ "] Ready a weapon     [I] Close" else "[I] Close")
 
+-- | The province, with the chosen destination described beside it.
+travelMap :: World -> Frame -> Game -> Int -> IO ()
+travelMap world fr g sel = do
+  fillRect fr 0 0 screenW screenH (col Brown 1)
+  bevel fr (x0 - 2) (y0 - 2) (atlasW + 4) (atlasH + 4)
+  forM_ [0 .. atlasH - 1] $ \j -> forM_ [0 .. atlasW - 1] $ \i -> putPx fr (x0 + i) (y0 + j) (atlas U.! (j * atlasW + i))
+  forM_ towns $ \t -> do
+    let (x, y) = at (tnX t) (tnZ t)
+        r = case tnKind t of City -> 2; Market -> 1; Village -> 1; Hamlet -> 0
+    fillRect fr (x - r - 1) (y - r - 1) (2 * r + 3) (2 * r + 3) 1
+    fillRect fr (x - r) (y - r) (2 * r + 1) (2 * r + 1) (if tnKind t >= Market then col Gold 14 else parchment)
+  forM_ (objective world g) $ \(x, z) -> let (i, j) = at x z in fillRect fr (i - 1) (j - 1) 3 3 1 >> putPx fr i j (col Fire 14) >> forM_ [(1, 0), (-1, 0), (0, 1), (0, -1)] (\(a, b) -> putPx fr (i + a) (j + b) (col Fire 11))
+  forM_ [ t | t <- towns, tnKind t == City || tnId t == 0, tnId t /= sel ] $ \t -> label parchment (tnName t) (tnX t) (tnZ t)
+  let (px, py) = at (plX p) (plZ p)
+  forM_ [-3 .. 3] $ \k -> putPx fr (px + k) py (col Red 13) >> putPx fr px (py + k) (col Red 13)
+  forM_ (take 1 (drop sel (destinations g))) $ \q -> do
+    let (x, y) = at (dsX q) (dsZ q)
+        (far, minutes) = journey g q
+        km = round (far / 100) :: Int
+        hours = round (minutes / 60) :: Int
+        there = gClock g + minutes
+        time = floor there :: Int
+        two n = (if n < 10 then "0" else "") ++ show n
+    forM_ [(-1, -1), (1, -1), (-1, 1), (1, 1)] $ \(a, b) -> forM_ [0 .. 2] $ \k -> do
+      putPx fr (x + a * (5 - k)) (y + b * 5) (col Gold 15)
+      putPx fr (x + a * 5) (y + b * (5 - k)) (col Gold 15)
+    label gold (dsName q) (dsX q) (dsZ q)
+    let name = wrapText 96 (dsName q)
+        y1 = 24 + 10 * length name
+        row n c s = drawTextShadow fr side (y1 + 10 * n) c s
+    forM_ (zip [0 ..] name) $ \(n, l) -> drawTextShadow fr side (22 + 10 * n) gold l
+    row 0 dimText (dsKind q)
+    if far < 120 then row 2 parchment "You are here." else do
+      row 2 parchment (show (km `div` 10) ++ "." ++ show (km `mod` 10) ++ " km")
+      row 3 parchment (bearingName (dsX q - plX p) (dsZ q - plZ p))
+      row 5 parchment (if hours < 1 then "A short walk" else "About " ++ show hours ++ (if hours == 1 then " hour" else " hours"))
+      row 6 parchment ("Arrive at " ++ two (time `div` 60 `mod` 24) ++ ":" ++ two (time `mod` 60))
+      if null (afterDark g q) then pure () else row 8 (col Red 13) "Partly after dark"
+  drawTextShadow fr side 8 dimText "Travel"
+  forM_ (zip [0 ..] ["[W A S D] Choose", "[E] Set out", "[T] Close"]) $ \(n, s) -> drawTextShadow fr side (158 + 10 * n) dimText s
+  where
+    p = gPlayer g
+    (x0, y0) = (8, 15)
+    side = x0 + atlasW + 8
+    at x z = let (i, j) = onAtlas x z in (x0 + i, y0 + j)
+    -- Beside its place, but kept on the map.
+    label c s x z =
+      let (i, j) = at x z; w = textWidth s
+          x' = if i + 8 + w > x0 + atlasW then i - 7 - w else i + 8; y' = max (y0 + 1) (min (y0 + atlasH - 9) (j - 3))
+      in dimRect fr (x' - 1) (y' - 1) (w + 1) 9 9 >> drawTextShadow fr x' y' c s
+
 automap :: World -> Frame -> Game -> IO ()
 automap world fr g = do
   dimRect fr 0 0 screenW screenH 6
@@ -180,6 +236,7 @@ automap world fr g = do
     let c = lvMapCell lv (cx + i) (cz + j)
     when (c /= 0 && (not indoors || S.member (cx + i, cz + j) (gSeen g))) $
       fillRect fr (160 + i * px) (103 - j * px) (px - edge) (px - edge) c
+  unless indoors $ drawCentered fr 191 dimText "[T] Travel map"
   when indoors $ forM_ (zip [0 ..] (foldr (:) [] (lvDoors lv))) $ \(i, d) -> do
     let di = ffloor (dX d / lvCell lv); dj = ffloor (dZ d / lvCell lv)
     when (S.member (di, dj) (gSeen g)) $

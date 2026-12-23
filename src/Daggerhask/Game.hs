@@ -3,6 +3,7 @@
 module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
+  , Dest (..), destinations, journey, afterDark
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Input (..), noInput, newGame, readSave, step, castTime, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
@@ -18,7 +19,7 @@ import Text.Read (readMaybe)
 
 import Daggerhask.Dungeon (CryptSpec (..), Goal (..), buildCrypt)
 import Daggerhask.Noise (ffloor, hash, hashI)
-import Daggerhask.Overworld (buildWilds, folkOf)
+import Daggerhask.Overworld (arrival, buildWilds, folkOf)
 import Daggerhask.Province
 import Daggerhask.Sprites (Look (..), Material (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, weaponMake)
 import Daggerhask.World
@@ -71,7 +72,7 @@ data Item = Item { itLoot :: !Loot, itX, itZ :: !Float } deriving (Eq, Show, Rea
 -- | Openness (0..1) and whether it is heading open.
 data DoorState = DoorState !Float !Bool deriving (Eq, Show, Read)
 
-data Screen = Title | Playing | Sheet | Inventory | Automap | Talk String String (Maybe Service) | Slain | Victory
+data Screen = Title | Playing | Sheet | Inventory | Automap | Travel !Int | Talk String String (Maybe Service) | Slain | Victory
   deriving (Eq, Show, Read)
 
 data Quest = Unasked | Seeking | Recovered | Rewarded deriving (Eq, Ord, Show, Read)
@@ -115,10 +116,12 @@ data Input = Input
   , inSwing :: Maybe SwingDir
   , inSheet, inInventory, inMap, inBack :: !Bool
   , inChoice :: Maybe Int              -- ^ a number key: a menu option, or a weapon to ready
+  , inTravel :: !Bool
+  , inPick :: Maybe (Float, Float)     -- ^ a direction key just pressed, east and north, for the travel map
   }
 
 noInput :: Input
-noInput = Input 0 0 0 0 False False False False False Nothing False False False False Nothing
+noInput = Input 0 0 0 0 False False False False False Nothing False False False False Nothing False Nothing
 
 newGame :: World -> Int -> Game
 newGame world seed = Game
@@ -172,10 +175,10 @@ charLevel :: Player -> Int
 charLevel p = 1 + max 0 (floor ((plBlade p + plAthletics p + plDestruction p - 85) / 10))
 
 isNight :: Game -> Bool
-isNight g = h < 5.5 || h > 20 where h = hourOf g
+isNight = nightAt . gClock
 
-hourOf :: Game -> Float
-hourOf g = let m = gClock g / 60 in m - 24 * fromIntegral (ffloor (m / 24))
+nightAt :: Float -> Bool
+nightAt t = h < 5.5 || h > 20 where h = let m = t / 60 in m - 24 * fromIntegral (ffloor (m / 24))
 
 eyeHeight :: Float
 eyeHeight = 1.65
@@ -390,7 +393,12 @@ step world dt inp g = case gScreen g of
             | Just n <- inChoice inp -> ready n g
             | otherwise -> g
   Automap | inMap inp || inBack inp -> g { gScreen = Playing }
+          | inTravel inp -> unfold g
           | otherwise -> g
+  Travel i | inTravel inp || inBack inp -> g { gScreen = Playing }
+           | Just dir <- inPick inp -> g { gScreen = Travel (towards dir i g) }
+           | inUse inp -> setOut world (destinations g !! max 0 (min (length (destinations g) - 1) i)) g { gScreen = Playing }
+           | otherwise -> g
   Talk _ _ svc
     | Just n <- inChoice inp, Just s <- svc, (_, act) : _ <- drop (n - 1) (choices s g), n > 0 -> act world g { gScreen = Playing }
     | inUse inp || inBack inp -> g { gScreen = Playing }
@@ -399,6 +407,7 @@ step world dt inp g = case gScreen g of
     | inSheet inp -> g { gScreen = Sheet }
     | inInventory inp -> g { gScreen = Inventory }
     | inMap inp -> g { gScreen = Automap }
+    | inTravel inp -> unfold g
     | Just n <- inChoice inp, gSwing g == Nothing -> live (ready n g)
     | otherwise -> live g
   where
@@ -509,12 +518,17 @@ useThing world inp g
       LeaveCrypt -> say "You step out into the open air." (travel Wilds (outside (wWilds world)))
       House | isNight g -> say "The door is barred for the night." g
             | otherwise -> say "The door is locked. Nobody answers." g
+      Signpost i -> g { gScreen = Talk (ptName q) (signText (signs !! i)) Nothing }
       s -> g { gScreen = Talk (ptName q) (greeting s) (Just s) }
     outside lv = case [ q | q <- lvPortals lv, ptService q == EnterCrypt (openSite g) ] of
       (q : _) -> (ptX q, ptZ q - 1.6, pi)
       [] -> lvStart lv
     travel a (x, z, yaw) = onPlayer (\p -> p { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw, plPitch = 0, plVelY = 0 })
                              g { gArea = a, gShots = [], gSwing = Nothing, gCast = Nothing }
+
+signText :: Sign -> String
+signText s = unlines [ tnName t ++ ", " ++ km (sqrt ((tnX t - sgX s) ^ (2 :: Int) + (tnZ t - sgZ s) ^ (2 :: Int))) ++ " " ++ bearingName (tnX t - sgX s) (tnZ t - sgZ s) | t <- map townAt (sgLeads s) ]
+  where km d = let n = round (d / 100) :: Int in show (n `div` 10) ++ "." ++ show (n `mod` 10) ++ " km"
 
 greeting :: Service -> String
 greeting s = case s of
@@ -604,6 +618,65 @@ whereabouts g
 -- | Settlements that a road leads to.
 neighbours :: Town -> [Town]
 neighbours t = [ townAt (if rdFrom r == tnId t then rdTo r else rdFrom r) | r <- roads, tnId t `elem` [rdFrom r, rdTo r] ]
+
+-- Travel ---------------------------------------------------------------------
+
+-- | Somewhere on the travel map, and where a traveller arrives.
+data Dest = Dest { dsName, dsKind :: String, dsX, dsZ :: !Float, dsArrive :: !(Float, Float, Float) }
+
+-- | Every settlement by its index, then the crypt the player has business in.
+destinations :: Game -> [Dest]
+destinations g = [ Dest (tnName t) (kindName (tnKind t)) (tnX t) (tnZ t) (arrival t) | t <- towns ]
+  ++ [ Dest (stName s) "crypt" (stX s) (stZ s) (stX s, stZ s - 7, 0) | errand, let s = siteAt (openSite g) ]
+  where errand = maybe (gQuest g == Seeking) ((== Underway) . jbState) (gJob g)
+
+-- | Open the travel map at the place the player most likely wants.
+unfold :: Game -> Game
+unfold g
+  | gArea g /= Wilds = say "You must be outdoors to set out." g { gScreen = Playing }
+  | otherwise = g { gScreen = Travel (if length (destinations g) > length towns then length towns else tnId (here g)) }
+
+-- | The next place in some direction on the map.
+towards :: (Float, Float) -> Int -> Game -> Int
+towards (ux, uz) i g = case [ (d * (1.6 - along / d), k) | (k, q) <- zip [0 ..] ds, k /= i, let dx = dsX q - dsX from; dz = dsZ q - dsZ from; d = max 1 (sqrt (dx * dx + dz * dz)); along = dx * ux + dz * uz, along > 0.5 * d ] of
+  [] -> i
+  xs -> snd (minimum xs)
+  where
+    ds = destinations g
+    from = ds !! max 0 (min (length ds - 1) i)
+
+-- | Metres to a place, and minutes to walk there. Roads wind a little.
+journey :: Game -> Dest -> (Float, Float)
+journey g q = (d, d * 1.25 / 3.2 * 0.2) where d = distTo (gPlayer g) (dsX q) (dsZ q)
+
+-- | How far along a journey each stretch of darkness falls, from 0 to 1.
+afterDark :: Game -> Dest -> [Float]
+afterDark g q = [ f | k <- [1 .. 19 :: Int], let f = fromIntegral k / 20, nightAt (gClock g + f * snd (journey g q)) ]
+
+-- | Walk to a place, unless wolves have other ideas.
+setOut :: World -> Dest -> Game -> Game
+setOut world q g
+  | inDanger world g = say "You cannot set out with enemies about." g
+  | d < 120 = say "You are already there." g
+  | d > 500, r1 < 0.35, f : _ <- drop (floor (r2 * fromIntegral (length dark))) dark, spot : _ <- stretches f =
+      let g' = goTo spot (gClock g + f * minutes) g3
+      in say "Wolves have your scent!" (setMobs (mobsHere g' ++ take 3 (lairsBehind world r3 g')) g')
+  | otherwise = say ("You reach " ++ lowerThe (dsName q) ++ " after " ++ hours ++ ".") (goTo (dsArrive q) (gClock g + minutes) g3)
+  where
+    (d, minutes) = journey g q
+    dark = afterDark g q
+    (r1, g1) = roll g; (r2, g2) = roll g1; (r3, g3) = roll g2
+    hours = case round (minutes / 60) :: Int of 0 -> "a short walk"; 1 -> "an hour"; n -> show n ++ " hours"
+    p = gPlayer g
+    -- The nearest open road to the point the journey has got to.
+    stretches f =
+      let x = plX p + (dsX q - plX p) * f; z = plZ p + (dsZ q - plZ p) * f
+          gap (a, b) = (a - x) * (a - x) + (b - z) * (b - z)
+      in case [ c | r <- roads, c@(a, b) <- rdPath r, not (nearVillage a b) ] of
+           [] -> []
+           cs -> let (a, b) = minimumBy (comparing gap) cs in [(a, b, atan2 (dsX q - a) (dsZ q - b))]
+    goTo (x, z, yaw) t h = onPlayer (\v -> v { plX = x, plZ = z, plY = lvFloor (wWilds world) x z, plYaw = yaw, plPitch = 0, plVelY = 0, plFatigue = plMaxFatigue v, plMagicka = plMaxMagicka v })
+      (setMobs [ m | m <- mobsHere h, mbLook m /= LWolf ] h) { gClock = t, gShots = [], gSwing = Nothing, gCast = Nothing }
 
 -- Jobs -----------------------------------------------------------------------
 
@@ -847,10 +920,14 @@ prowl world before g
     far m = distTo p (mbX m) (mbZ m) > 60
     beat t = ffloor (t / 5)  -- every 25 seconds of play
     (r1, g1) = roll g; (r2, g2) = roll g1; (r3, g3) = roll g2
-    -- They come from behind, a few metres apart.
-    lairs = [ Mob LWolf x z (maxHealthOf LWolf) 0 0 Hunting | k <- [0 .. 7]
-            , let a = plYaw p + pi + (r2 - 0.5) * 1.5 + (k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a
+    lairs = lairsBehind world r2 g
+
+-- | Places for a pack to come from: behind the player, a few metres apart.
+lairsBehind :: World -> Float -> Game -> [Mob]
+lairsBehind world r g = [ Mob LWolf x z (maxHealthOf LWolf) 0 0 Hunting | k <- [0 .. 7]
+            , let a = plYaw p + pi + (r - 0.5) * 1.5 + (k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a
             , not (nearVillage x z), not (blockedAt world g x z), null (lvObstacles (wWilds world) x z) ]
+  where p = gPlayer g
 
 moveMobs :: World -> Float -> Game -> Game
 moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
