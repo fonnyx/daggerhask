@@ -1,0 +1,194 @@
+-- | Procedural 64x64 wall, floor and terrain textures, and the sky panoramas.
+module Daggerhask.Texture
+  ( Texture (..), mkTexture, Tex (..), textures, SkyKind (..), skyTexture, hazeOf
+  ) where
+
+import qualified Data.Vector as V
+import qualified Data.Vector.Unboxed as U
+import Data.Word (Word8)
+
+import Daggerhask.Noise
+import Daggerhask.Palette
+
+-- | Paletted image. World textures must have power-of-two sides (they wrap).
+data Texture = Texture { tW :: !Int, tH :: !Int, tPix :: !(U.Vector Word8) }
+
+mkTexture :: Int -> Int -> (Int -> Int -> Word8) -> Texture
+mkTexture w h f = Texture w h (U.generate (w * h) (\i -> let (y, x) = i `quotRem` w in f x y))
+
+data Tex
+  = TBrick | TBrickMoss | TFlagstone | TVault
+  | TGrass | TMeadow | TDirt | TCobble | TRock
+  | TTimber | TTimberWindow | TTimberDoor
+  | TAshlar | TAshlarWindow | TAshlarDoor
+  | TShingle | TSlate | TDoor | TPortal
+  deriving (Eq, Show, Enum, Bounded)
+
+textures :: V.Vector Texture
+textures = V.fromList [ mkTexture 64 64 (paint t) | t <- [minBound .. maxBound] ]
+
+grain :: Int -> Int -> Int -> Float
+grain s x y = hash s x y - 0.5
+
+-- | Tileable noise over a 64-texel tile, with @p@ features per side.
+tile :: Int -> Int -> Int -> Int -> Float
+tile s p x y = fbm 3 s p (fromIntegral (x * p) / 64) (fromIntegral (y * p) / 64)
+
+paint :: Tex -> Int -> Int -> Word8
+paint t x y = case t of
+  TBrick        -> blocks Stone 11 32 16 6.6 x y
+  TBrickMoss
+    | tile 40 4 x y + fromIntegral y / 260 > 0.62 -> col Moss (3 + 8 * tile 41 16 x y + 2 * grain 2 x y)
+    | otherwise -> blocks Stone 11 32 16 6.2 x y
+  TFlagstone    -> blocks Stone 23 32 32 5.4 x y
+  TVault        -> col Stone (1.5 + 6 * tile 31 8 x y + 1.5 * grain 3 x y)
+  TGrass        -> col Leaf (3.4 + 6 * tile 51 8 x y + 3.4 * grain 4 x y)
+  TMeadow
+    | hash 77 x y > 0.985 -> col Gold 12
+    | tile 53 4 x y > 0.56 -> col Olive (4 + 6 * tile 52 8 x y + 3 * grain 5 x y)
+    | otherwise -> col Leaf (4 + 6 * tile 51 8 x y + 3.2 * grain 4 x y)
+  TDirt
+    | hash 78 x y > 0.97 -> col Stone 9
+    | otherwise -> col Brown (4.5 + 6 * tile 54 8 x y + 2 * grain 6 x y)
+  TCobble       -> cobble x y
+  TRock         -> col Stone (2 + 10 * tile 55 4 x y + 2 * grain 7 x y)
+  TTimber       -> timber x y
+  TTimberWindow -> window (timber x y) x y
+  TTimberDoor   -> doorway (timber x y) x y
+  TAshlar       -> ashlar x y
+  TAshlarWindow -> window (ashlar x y) x y
+  TAshlarDoor   -> doorway (ashlar x y) x y
+  TShingle      -> shingle Red 4.6 x y
+  TSlate        -> shingle Sky 3.6 x y
+  TDoor         -> planks x y
+  TPortal       -> portal x y
+
+ashlar :: Int -> Int -> Word8
+ashlar = blocks Tan 61 16 16 6.8
+
+-- | Staggered masonry with bevelled edges and a tone per block.
+blocks :: Ramp -> Int -> Int -> Int -> Float -> Int -> Int -> Word8
+blocks ramp s bw bh base x y
+  | lx == 0 || ly == 0 = col ramp (1.2 + grain s x y)
+  | otherwise = col ramp (base + tone + bevel + 4.5 * (tile (s + 3) 8 x y - 0.5) + 1.6 * grain s x y)
+  where
+    row = y `div` bh
+    sx = (x + if odd row then bw `div` 2 else 0) `mod` 64
+    lx = sx `mod` bw; ly = y `mod` bh
+    tone = 2.6 * (hash (s + 1) (sx `div` bw) row - 0.5)
+    bevel | ly == 1 || lx == 1 = 1.8
+          | ly == bh - 1 || lx == bw - 1 = -1.8
+          | otherwise = 0
+
+cobble :: Int -> Int -> Word8
+cobble x y = if edge < 1.4 then col Stone (2 + grain 9 x y)
+             else col Grey (4.6 + 3.4 * hash 63 (cx `mod` 8) (cy `mod` 8) + min 2 (edge * 0.5) + 1.6 * grain 8 x y)
+  where
+    gx = x `div` 8; gy = y `div` 8
+    centres = [ (d (px i j) (py i j), i, j) | i <- [gx - 1 .. gx + 1], j <- [gy - 1 .. gy + 1] ]
+    px i j = fromIntegral (i * 8) + 1 + 6 * hash 61 (i `mod` 8) (j `mod` 8)
+    py i j = fromIntegral (j * 8) + 1 + 6 * hash 62 (i `mod` 8) (j `mod` 8)
+    d a b = sqrt ((a - fromIntegral x) ^ (2 :: Int) + (b - fromIntegral y) ^ (2 :: Int)) :: Float
+    (d1, cx, cy) = minimum centres
+    d2 = minimum [ q | (q, i, j) <- centres, (i, j) /= (cx, cy) ]
+    edge = d2 - d1
+
+wood :: Ramp -> Float -> Int -> Int -> Word8
+wood ramp base x y = col ramp (base + 4 * (noise 71 32 (fromIntegral x / 2) (fromIntegral y / 12) - 0.5) + 1.5 * grain 10 x y)
+
+timber :: Int -> Int -> Word8
+timber x y
+  | x < 5 || y < 5 || y > 58 || brace = if shadow then col Brown 1.5 else wood Brown 4.4 (x + y) y
+  | otherwise = col Bone (9.6 + 3 * (tile 72 8 x y - 0.5) + 1.2 * grain 11 x y)
+  where
+    brace = abs (x - (64 - y)) < 3 && y > 36
+    shadow = x == 4 || y == 4 || y == 59
+
+window :: Word8 -> Int -> Int -> Word8
+window wall x y
+  | x < 19 || x > 44 || y < 16 || y > 44 = wall
+  | x < 22 || x > 41 || y < 19 || y > 41 = wood Brown (if y < 19 then 7 else 5) x y
+  | (x - 22) `mod` 7 == 0 || (y - 19) `mod` 8 == 0 = col Grey 3
+  | otherwise = col Sky (3 + fromIntegral (64 - x - y `div` 2) * 0.14 + 2 * hash 73 (x `div` 7) (y `div` 8))
+
+doorway :: Word8 -> Int -> Int -> Word8
+doorway wall x y
+  | x < 17 || x > 46 || y < 12 = wall
+  | x < 20 || x > 43 || y < 15 = col Stone (7 + 2 * grain 12 x y + if x == 17 || y == 12 then 2 else 0)
+  | otherwise = planks ((x - 20) * 64 `div` 24) ((y - 15) * 64 `div` 49)
+
+planks :: Int -> Int -> Word8
+planks x y
+  | (x - 50) ^ (2 :: Int) + (y - 34) ^ (2 :: Int) < 9 = col Gold (10 - fromIntegral (y - 34) * 1.4)
+  | (y > 8 && y < 14) || (y > 48 && y < 54) =
+      if x `mod` 10 == 5 && y `mod` 40 == 11 then col Grey 11 else col Grey (4 + 1.4 * grain 13 x y - (if y == 13 || y == 53 then 2 else 0))
+  | x `mod` 11 == 0 = col Brown 1
+  | otherwise = wood Brown (5.6 + 1.6 * hash 74 (x `div` 11) 0) x y
+
+-- | The crypt gate: iron-bound doors in a dark arch.
+portal :: Int -> Int -> Word8
+portal x y
+  | r > 30 && y < 32 || x < 2 || x > 61 = blocks Stone 11 16 16 7 x y
+  | r > 25 && y < 32 || x < 7 || x > 56 = col Stone (9 + 2 * grain 14 x y - fromIntegral (abs (x - 32)) * 0.06)
+  | x == 31 || x == 32 = col Grey 1
+  | (x `elem` [28, 35]) && y > 34 && y < 42 = col Gold 11
+  | y `mod` 18 < 3 = col Grey (5 + grain 15 x y)
+  | otherwise = wood Brown 3.6 x y
+  where r = sqrt (fromIntegral ((x - 32) * (x - 32) + (y - 32) * (y - 32))) :: Float
+
+shingle :: Ramp -> Float -> Int -> Int -> Word8
+shingle ramp base x y
+  | ly == 7 = col ramp 1
+  | lx == 0 = col ramp (base - 3)
+  | otherwise = col ramp (base + 2.6 * hash 81 (sx `div` 8) row + fromIntegral ly * 0.35 + 1.8 * grain 16 x y)
+  where
+    row = y `div` 8; ly = y `mod` 8
+    sx = (x + (row `mod` 2) * 4) `mod` 64
+    lx = sx `mod` 8
+
+data SkyKind = SkyDay | SkyDusk | SkyNight deriving (Eq, Show, Enum, Bounded)
+
+-- | Colour distant terrain fades to; matches the sky at the horizon.
+hazeOf :: SkyKind -> RGB
+hazeOf SkyDay = (170, 188, 202)
+hazeOf SkyDusk = (176, 116, 82)
+hazeOf SkyNight = (12, 14, 30)
+
+-- | 2048x256 panorama. Rows run from high in the sky (0) to the horizon (255).
+skyTexture :: SkyKind -> Texture
+skyTexture kind = mkTexture 2048 256 pixel
+  where
+    (hr, hg, hb) = let (r, g, b) = hazeOf kind in (fromIntegral r, fromIntegral g, fromIntegral b) :: (Float, Float, Float)
+    (zr, zg, zb) = case kind of
+      SkyDay -> (52, 92, 160); SkyDusk -> (48, 40, 92); SkyNight -> (4, 4, 14)
+    (cr, cg, cb) = case kind of
+      SkyDay -> (236, 238, 236); SkyDusk -> (232, 142, 92); SkyNight -> (28, 30, 48)
+    (mr, mg, mb) = case kind of
+      SkyDay -> (110, 130, 158); SkyDusk -> (96, 60, 72); SkyNight -> (6, 7, 18)
+    -- Quantising through a small cube keeps nearest-colour searches cheap.
+    cube = U.generate 32768 (\i -> nearest ((i `quot` 1024) * 8 + 4, (i `quot` 32 `rem` 32) * 8 + 4, (i `rem` 32) * 8 + 4))
+    haze = nearest (hazeOf kind)
+    look :: Float -> Float -> Float -> Word8
+    look r g b = cube U.! ((q r * 32 + q g) * 32 + q b)
+      where q v = max 0 (min 31 (truncate v `quot` 8)) :: Int
+    ridge = U.generate 2048 (\x ->
+      let a = fromIntegral x / 2048 in 208 + 44 * (1 - fbm 5 91 6 (a * 6) 0.5) - 14 :: Float)
+    pixel x y
+      | fy > ridge U.! x = if fy > 250 then haze
+          else let k = 0.35 + 0.65 * max 0 ((fy - 214) / 40) in look (lerp mr hr k) (lerp mg hg k) (lerp mb hb k)
+      | disc < 1 = case kind of
+          SkyNight -> col Bone (13 - 3 * noise 97 64 (fx / 5) (fy / 5))
+          _ -> col Fire (15 - disc * 1.5)
+      | kind == SkyNight && cloud < 0.25 && hash 95 x y > 0.9965 = col Grey (7 + 8 * hash 96 x y)
+      | otherwise = look (mixc zr hr cr) (mixc zg hg cg) (mixc zb hb cb)
+      where
+        fx = fromIntegral x; fy = fromIntegral y :: Float
+        t = (fy / 255) ** 1.6
+        n = fbm 5 93 16 (fx / 128) (fy / 40)
+        cloud = max 0 (min 1 ((n - 0.5) * 4.5)) * min 1 (fy / 60 + 0.4)
+        dither = (hash 94 x y - 0.5) * 9
+        glow = max 0 (1 - disc / 9) * (if kind == SkyNight then 14 else 50)
+        mixc z h c = lerp (lerp z h t) c (cloud * 0.8) + dither + glow
+        disc = sqrt ((fx - 1420) ^ (2 :: Int) + (fy - sunY) ^ (2 :: Int)) / 13
+        sunY = if kind == SkyDusk then 196 else 70
+    lerp a b k = a + (b - a) * k

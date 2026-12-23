@@ -1,0 +1,48 @@
+-- | Fixed situations for headless screenshots.
+module Scenes (scenes) where
+
+import qualified Data.Map.Strict as M
+import Data.Maybe (fromMaybe, listToMaybe)
+import qualified Data.Vector as V
+
+import Daggerhask.Game
+import Daggerhask.Sprites (Look (..), SwingDir (..))
+import Daggerhask.World
+
+scenes :: World -> Int -> [(String, Game)]
+scenes world seed =
+  [ ("title", start)
+  , ("village", settled (at Wilds 256 212 0 playing))
+  , ("crossroads", settled (at Wilds 251 247 0.75 playing))
+  , ("dusk", (at Wilds 256 236 (-1.57) playing) { gClock = 19 * 60 })
+  , ("night", (at Wilds 262 330 0 playing) { gClock = 23 * 60 })
+  , ("crypt-gate", at Wilds 257 366 0 playing)
+  , ("hills", at Wilds 180 330 2.4 playing)
+  , ("talk", settled (step world 0.01 noInput { inUse = True } (at Wilds 259 250.4 0 playing)))
+  , ("tavern", step world 0.01 noInput { inUse = True } (at Wilds (tx + 1.5) tz (-1.57) playing))
+  , ("sheet", playing { gScreen = Sheet })
+  , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap })
+  , ("crypt", crypt)
+  , ("fight", withMobs [(LSkeleton, 0, 2.4, Winding 0.3), (LGhoul, 1.4, 3.6, Hunting), (LRat, -1.3, 2.8, Hunting)] crypt { gSwing = Just (SwingRight, 0.12) })
+  , ("lich", withMobs [(LLich, 0.4, 3.2, Hunting), (LSkeleton, -1.2, 3, Dead)] crypt { gHurt = 0.3 })
+  , ("door", door)
+  , ("crypt-map", crypt { gScreen = Automap, gSeen = gSeen explored })
+  , ("slain", crypt { gScreen = Slain })
+  ]
+  where
+    start = newGame world seed
+    playing = start { gScreen = Playing }
+    settled g = iterate (step world 0.05 noInput) g !! 4
+    (tx, tz) = fromMaybe (256, 256) (listToMaybe [ (ptX p, ptZ p) | p <- lvPortals (wWilds world), ptService p == Tavern ])
+    at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = lvFloor (level world a) x z, plYaw = yaw } }
+    (cx, cz, cyaw) = lvStart (wCrypt world)
+    crypt = settled (at Crypt cx (cz + 0.6) cyaw playing)
+    explored = foldl (\g (_, x, z) -> step world 0.01 noInput (at Crypt x z 0 g) { gScreen = Playing }) crypt (take 14 (lvSpawns (wCrypt world)))
+    withMobs ms g =
+      let p = gPlayer g
+      in g { gMobs = M.insert Crypt [ Mob l (plX p + s) (plZ p + f) 20 0.1 0 st | (l, s, f, st) <- ms ] (gMobs g) }
+    door = case V.toList (lvDoors (wCrypt world)) of
+      (d : _) | dSpansX d -> facing (dX d) (dZ d - 3) 0
+              | otherwise -> facing (dX d - 3) (dZ d) 1.57
+      [] -> crypt
+    facing x z yaw = at Crypt x z yaw playing { gDoors = M.fromList [(0, DoorState 0.35 True)] }

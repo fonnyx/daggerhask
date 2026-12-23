@@ -1,0 +1,76 @@
+-- | Static level data shared by the overworld and the dungeon.
+module Daggerhask.World
+  ( Area (..), Level (..), Prop (..), Portal (..), Service (..), Door (..), Loot (..)
+  , Vtx (..), Tri (..), Chunk (..), quad, mkChunks
+  ) where
+
+import qualified Data.Map.Strict as M
+import qualified Data.Vector as V
+import qualified Data.Vector.Unboxed as U
+import Data.Word (Word8)
+
+import Daggerhask.Noise (ffloor)
+import Daggerhask.Sprites (Look, Sprite)
+import Daggerhask.Texture (Tex)
+
+data Area = Wilds | Crypt deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
+-- | What happens when a portal is used.
+data Service = Tavern | Store | Temple | House | EnterCrypt | LeaveCrypt
+  deriving (Eq, Show, Read)
+
+-- | A static billboard standing at a position, with its world size.
+data Prop = Prop { pSprite :: !Sprite, pX, pY, pZ, pW, pH :: !Float }
+
+data Portal = Portal { ptX, ptZ :: !Float, ptService :: !Service, ptName :: String }
+
+-- | A hinged door filling one corridor cell. 'dSpansX' doors run along x.
+data Door = Door { dX, dY, dZ, dHalf, dHeight :: !Float, dSpansX :: !Bool }
+
+data Loot = LootGold !Int | LootPotion | LootRelic deriving (Eq, Show, Read)
+
+data Level = Level
+  { lvArea :: !Area
+  , lvChunks :: !(V.Vector Chunk)
+  , lvFloor :: Float -> Float -> Float  -- ^ ground height
+  , lvCeil :: Float -> Float -> Float
+  , lvSolid :: Float -> Float -> Bool   -- ^ inside a wall or building
+  , lvProps :: [Prop]
+  , lvPortals :: [Portal]
+  , lvDoors :: V.Vector Door
+  , lvSpawns :: [(Look, Float, Float)]
+  , lvLoot :: [(Loot, Float, Float)]
+  , lvStart :: (Float, Float, Float)    -- ^ x, z, yaw
+  , lvCell :: !Float                    -- ^ automap cell size
+  , lvMapCell :: Int -> Int -> Word8    -- ^ automap colour, 0 for nothing
+  }
+
+-- | World position, texel coordinates, baked light.
+data Vtx = Vtx !Float !Float !Float !Float !Float !Float
+
+data Tri = Tri !Tex !Vtx !Vtx !Vtx
+
+-- | Two triangles from four corners in order around the edge.
+quad :: Tex -> Vtx -> Vtx -> Vtx -> Vtx -> [Tri]
+quad t a b c d = [Tri t a b c, Tri t a c d]
+
+-- | A spatial bucket of triangles: 18 floats and one texture id each.
+data Chunk = Chunk
+  { chX, chZ, chRadius :: !Float
+  , chTex :: !(U.Vector Int)
+  , chData :: !(U.Vector Float)
+  }
+
+mkChunks :: Float -> [Tri] -> V.Vector Chunk
+mkChunks size tris = V.fromList (map build (M.elems buckets))
+  where
+    buckets = M.fromListWith (++) [ (key t, [t]) | t <- tris ]
+    key (Tri _ (Vtx x _ z _ _ _) (Vtx x' _ z' _ _ _) (Vtx x'' _ z'' _ _ _)) =
+      (ffloor ((x + x' + x'') / 3 / size), ffloor ((z + z' + z'') / 3 / size))
+    build ts =
+      let vs = concat [ [a, b, c] | Tri _ a b c <- ts ]
+          xs = [ x | Vtx x _ _ _ _ _ <- vs ]; zs = [ z | Vtx _ _ z _ _ _ <- vs ]
+          cx = (minimum xs + maximum xs) / 2; cz = (minimum zs + maximum zs) / 2
+          r = maximum [ sqrt ((x - cx) * (x - cx) + (z - cz) * (z - cz)) | (x, z) <- zip xs zs ]
+      in Chunk cx cz r (U.fromList [ fromEnum t | Tri t _ _ _ <- ts ])
+           (U.fromList (concat [ [x, y, z, u, v, l] | Vtx x y z u v l <- vs ]))

@@ -1,0 +1,182 @@
+-- | Draws the 3D view: level geometry, doors, billboards and sky.
+module Daggerhask.Render (Assets, loadAssets, preload, art, renderView, daylight) where
+
+import Control.Monad (forM_, when)
+import Data.List (sortOn)
+import qualified Data.Map.Strict as M
+import qualified Data.Map.Lazy as ML
+import qualified Data.Vector as V
+import qualified Data.Vector.Storable.Mutable as SM
+import qualified Data.Vector.Unboxed as U
+import qualified Data.Vector.Unboxed.Mutable as UM
+import Data.Bits ((.&.))
+import Data.Word (Word8)
+
+import Daggerhask.Game
+import Daggerhask.Noise (ffloor)
+import Daggerhask.Palette
+import Daggerhask.Raster
+import Daggerhask.Sprites
+import Daggerhask.Texture
+import Daggerhask.World
+
+-- | Lazily built images.
+data Assets = Assets
+  { asSprites :: ML.Map Sprite Texture
+  , asSkies :: V.Vector Texture
+  , asFogs :: V.Vector (U.Vector Word8)
+  , asDark :: U.Vector Word8
+  }
+
+loadAssets :: Assets
+loadAssets = Assets
+  { asSprites = ML.fromList [ (s, sprite s) | s <- allSprites ]
+  , asSkies = V.fromList (map skyTexture kinds)
+  , asFogs = V.fromList (map (fogTable . hazeOf) kinds)
+  , asDark = fogTable (0, 0, 0)
+  }
+  where kinds = [minBound .. maxBound]
+
+-- | Independent actions that each force some assets, to run at startup.
+preload :: Assets -> [IO ()]
+preload a =
+  [ force t | t <- V.toList (asSkies a) ]
+  ++ [ V.mapM_ (`seq` pure ()) (asFogs a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
+  ++ [ mapM_ force ts | ts <- splitEvery 12 (ML.elems (asSprites a)) ]
+  ++ [ mapM_ (\i -> force (weaponFrame (Just (d, i)))) [0 .. weaponFrames - 1] | d <- [minBound .. maxBound] ]
+  where
+    force t = tPix t `seq` pure ()
+    splitEvery _ [] = []
+    splitEvery n xs = let (p, q) = splitAt n xs in p : splitEvery n q
+
+art :: Assets -> Sprite -> Texture
+art a s = ML.findWithDefault (sprite s) s (asSprites a)
+
+-- | Ambient light and sky for the time of day.
+daylight :: Game -> (Float, SkyKind)
+daylight g
+  | h < 5 || h > 21 = (night, SkyNight)
+  | h < 7.5 = (ramp ((h - 5) / 2.5), if h < 5.7 then SkyNight else SkyDusk)
+  | h > 18.5 = (ramp ((21 - h) / 2.5), if h > 20.3 then SkyNight else SkyDusk)
+  | otherwise = (1, SkyDay)
+  where
+    m = gClock g / 60
+    h = m - 24 * fromIntegral (ffloor (m / 24)) :: Float
+    night = 0.34
+    ramp t = night + (1 - night) * t
+
+data Cam = Cam { cX, _cY, cZ, cSinY, cCosY, cSinP, cCosP :: !Float }
+
+toCam :: Cam -> Float -> Float -> Float -> Float -> Float -> Float -> V6
+toCam (Cam ex ey ez sy cy sp cp) x y z u v l =
+  let dx = x - ex; dy = y - ey; dz = z - ez
+      f = dx * sy + dz * cy
+  in V6 (dx * cy - dz * sy) (dy * cp - f * sp) (f * cp + dy * sp) u v l
+{-# INLINE toCam #-}
+
+renderView :: Assets -> World -> Frame -> Float -> Game -> IO ()
+renderView assets world fr time g = do
+  clearFrame fr
+  forM_ visible $ \c -> drawChunk (chTex c) (chData c)
+  V.imapM_ drawDoor (lvDoors lv)
+  forM_ (lvProps lv) $ \(Prop s x y z w h) -> case s of
+    STorch _ -> billboard (STorch (flicker x)) x y z w h 1.6
+    _ -> billboard s x y z w h (if outdoors then 0.95 else 0.6)
+  forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x z) -> case l of
+    LootGold _ -> billboard SGold x (lvFloor lv x z) z 0.7 0.7 0.9
+    LootPotion -> billboard SPotion x (lvFloor lv x z) z 0.6 0.6 0.9
+    LootRelic -> billboard SRelic x (lvFloor lv x z + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
+  forM_ (M.findWithDefault [] (gArea g) (gMobs g)) drawMob
+  forM_ (gShots g) $ \s -> billboard (SFire (flicker (shX s))) (shX s) (shY s - 0.3) (shZ s) 0.6 0.6 2
+  when outdoors drawSky
+  where
+    p = gPlayer g
+    lv = level world (gArea g)
+    outdoors = gArea g == Wilds
+    (ambient, skyKind) = daylight g
+    shade | outdoors = Shade ambient (asFogs assets V.! fromEnum skyKind) 45 viewDist
+          | otherwise = Shade 1.1 (asDark assets) 3 viewDist
+    viewDist = if outdoors then 170 else 30
+    eyeAt = min (lvCeil lv (plX p) (plZ p) - 0.15) (plY p + eyeHeight + 0.05 * sin (plBob p))
+    cam = Cam (plX p) eyeAt (plZ p) (sin (plYaw p)) (cos (plYaw p)) (sin (plPitch p)) (cos (plPitch p))
+    flicker x = ffloor (time * 7 + x) `mod` 2
+
+    -- Could a disc on the ground plane be on screen? Pitch widens the view.
+    inView x z r = f > -r && f < viewDist + r && abs s < max 0 f * spread + r * 1.6 && (r > 4 || f < viewDist)
+      where
+        dx = x - cX cam; dz = z - cZ cam
+        f = dx * cSinY cam + dz * cCosY cam
+        s = dx * cCosY cam - dz * cSinY cam
+    spread = 0.75 / max 0.2 (cCosP cam - 0.55 * abs (cSinP cam))
+    -- Nearest first, so the depth test rejects hidden pixels early.
+    visible = sortOn (\c -> (chX c - plX p) ^ (2 :: Int) + (chZ c - plZ p) ^ (2 :: Int))
+                (filter (\c -> inView (chX c) (chZ c) (chRadius c)) (V.toList (lvChunks lv)))
+
+    drawChunk texs dat = go 0
+      where
+        n = U.length texs
+        go !i | i >= n = pure ()
+              | otherwise = do
+                  let o = i * 18
+                      vert k = toCam cam (at k) (at (k + 1)) (at (k + 2)) (at (k + 3)) (at (k + 4)) (at (k + 5))
+                      at = U.unsafeIndex dat
+                  drawTri fr shade (V.unsafeIndex textures (U.unsafeIndex texs i)) (vert o) (vert (o + 6)) (vert (o + 12))
+                  go (i + 1)
+
+    quadAt tex (x0, z0) (x1, z1) y0 y1 l = do
+      let w = fromIntegral (tW tex) - 0.02; h = fromIntegral (tH tex) - 0.02
+          a = toCam cam x0 y0 z0 0.01 h l; b = toCam cam x1 y0 z1 w h l
+          c = toCam cam x1 y1 z1 w 0.01 l; d = toCam cam x0 y1 z0 0.01 0.01 l
+      drawTri fr shade tex a b c
+      drawTri fr shade tex a c d
+
+    billboard s x y z w h l = when (inView x z w) $
+      let ox = cCosY cam * w / 2; oz = -(cSinY cam) * w / 2
+      in quadAt (art assets s) (x - ox, z - oz) (x + ox, z + oz) y (y + h) l
+
+    -- Doors hinge on one jamb.
+    drawDoor i d = when (inView (dX d) (dZ d) (dHalf d)) $
+      let a = doorOpenness g i * 1.45
+          len = 2 * dHalf d
+          (hx, hz) = if dSpansX d then (dX d - dHalf d, dZ d) else (dX d, dZ d - dHalf d)
+          (ux, uz) = if dSpansX d then (cos a, sin a) else (sin a, cos a)
+      in quadAt (V.unsafeIndex textures (fromEnum TDoor)) (hx, hz) (hx + ux * len, hz + uz * len) (dY d) (dY d + dHeight d) 0.75
+
+    drawMob m = billboard (SMob (mbLook m) frame) (mbX m) (lvFloor lv (mbX m) (mbZ m)) (mbZ m) w h 0.85
+      where
+        rat = mbLook m == LRat
+        (w, h) | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)
+               | rat = (1.1, 1.1)
+               | otherwise = (1, 2)
+        walking = [FWalkA, FIdle, FWalkB, FIdle] !! (ffloor (mbAnim m * 5) `mod` 4)
+        frame = case mbState m of
+          Dead -> FCorpse
+          Winding _ -> FWindup
+          Striking t | t > 0.2 -> FStrike
+                     | otherwise -> FIdle
+          Hunting -> walking
+          Calm | mbAnim m == 0 -> FIdle
+               | rat || mbLook m `elem` [LSkeleton, LGhoul, LLich] -> FIdle
+               | otherwise -> walking
+
+    -- Fill every pixel the world left empty by looking up its view direction.
+    drawSky = do
+      let sky = asSkies assets V.! fromEnum skyKind
+          turns = 2048 / (2 * pi)
+      forM_ [0 .. screenH - 1] $ \y -> do
+        let !vy = (fromIntegral (screenH `div` 2) - fromIntegral y - 0.5) / focalY
+            !fwd = cCosP cam - vy * cSinP cam
+            !upw = cSinP cam + vy * cCosP cam
+            row !x
+              | x >= screenW = pure ()
+              | otherwise = do
+                  let i = y * screenW + x
+                  d <- UM.unsafeRead (fDepth fr) i
+                  when (d == 0) $ do
+                    let !vx = (fromIntegral x + 0.5 - fromIntegral (screenW `div` 2)) / focalX
+                        !flat = sqrt (vx * vx + fwd * fwd)
+                        !u = ffloor ((plYaw p + atan2 vx fwd) * turns) .&. 2047
+                        !v = max 0 (min 255 (249 - ffloor (upw / flat * 215)))
+                    SM.unsafeWrite (fColor fr) i (U.unsafeIndex (tPix sky) (v * 2048 + u))
+                  row (x + 1)
+        row 0

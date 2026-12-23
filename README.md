@@ -1,0 +1,53 @@
+# Daggerhask
+
+The beginnings of a Daggerfall-like first-person RPG in Haskell. A software
+renderer draws textured, fogged polygons and billboard sprites into a 320x200,
+256-colour framebuffer, shown at 4:3. SDL2 only opens the window and reads
+input. All textures, sprites and maps are generated in code; no Daggerfall
+assets are used.
+
+## Run
+
+```bash
+nix run
+```
+
+Options go after `--`: `--seed N` picks a different crypt, `--screenshots DIR
+[SCENE...]` renders test scenes to BMP without a window, `--bench` times them.
+
+## Develop
+
+```bash
+nix develop
+```
+
+This provides GHC, cabal, HLS and ghcid. Then use `cabal run daggerhask` and
+`cabal test`. `nix build` also runs the tests. In a git repository, Nix only
+sees files that have been `git add`ed.
+
+## Controls
+
+| Key | Action |
+| --- | --- |
+| W A S D, mouse or arrows | Move, look |
+| Shift, Space | Run, jump |
+| Left click | Swing |
+| Hold right button and drag | Swing in that direction: down hits hardest, up is most accurate |
+| E | Talk, open, enter |
+| Q, H | Firebolt, healing potion |
+| Tab, M | Character sheet, map |
+| F5, F9 | Quicksave, quickload |
+| Esc | Close menu, or quit |
+
+## Layout
+
+| Module | Role |
+| --- | --- |
+| `Palette` | Colour ramps, light and fog lookup tables |
+| `Raster` | Triangle rasteriser, depth buffer, 2D drawing |
+| `Texture`, `Sprites`, `Font` | Procedural art |
+| `World` | Level types and geometry chunks |
+| `Overworld`, `Dungeon` | The village and hills; the crypt generator |
+| `Game` | All rules, as a pure `step` function |
+| `Render`, `Hud` | 3D view; overlays and menus |
+| `app/Main.hs` | Window, input, saves |

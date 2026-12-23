@@ -1,0 +1,235 @@
+-- | Billboard sprites, modelled from lit capsules and ellipses so that they
+-- have the pre-rendered look of mid-90s sprite art.
+module Daggerhask.Sprites
+  ( Sprite (..), Look (..), MobFrame (..), sprite, allSprites, SwingDir (..), weaponFrame, weaponFrames
+  ) where
+
+import qualified Data.Vector as V
+import Data.Word (Word8)
+
+import Daggerhask.Noise
+import Daggerhask.Palette
+import Daggerhask.Texture
+
+data Look = LRat | LSkeleton | LGhoul | LLich | LElder | LVillager !Int
+  deriving (Eq, Ord, Show, Read)
+
+data MobFrame = FIdle | FWalkA | FWalkB | FWindup | FStrike | FCorpse
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+data Sprite
+  = SOak | SPine | SBirch | SBush | SBoulder | SBarrel
+  | STorch !Int | SFire !Int | SGold | SPotion | SRelic
+  | SMob !Look !MobFrame
+  deriving (Eq, Ord, Show)
+
+-- | Every sprite the game can show, for building a cache up front.
+allSprites :: [Sprite]
+allSprites =
+  [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SGold, SPotion, SRelic]
+  ++ [ f i | f <- [STorch, SFire], i <- [0, 1] ]
+  ++ [ SMob l f | l <- [LRat, LSkeleton, LGhoul, LLich, LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
+
+-- Painted back to front; coordinates are texels, y down.
+data Prim
+  = Cap !Ramp !Float !Float !Float !Float !Float !Float !Float  -- ^ ramp, base shade, x1 y1 r1 x2 y2 r2
+  | Ell !Ramp !Float !Float !Float !Float !Float                -- ^ ramp, base shade, cx cy rx ry
+  | Foliage !Ramp !Float !Float !Float !Float !Float            -- ^ ragged ellipse
+  | Bar !Ramp !Float !Float !Float !Float !Float !Float !Float  -- ^ flat two-tone blade, as Cap
+  | Glow !Ramp !Float !Float !Float !Float !Float               -- ^ unlit ellipse, bright in the middle
+
+-- | Colour of a primitive at a texel, or 0 if it does not cover it.
+shadeAt :: Int -> Int -> Prim -> Word8
+shadeAt ix iy prim = case prim of
+  Cap r b x1 y1 r1 x2 y2 r2 ->
+    let (t, _) = project x1 y1 x2 y2
+        rad = r1 + (r2 - r1) * t
+        nx = (x - (x1 + (x2 - x1) * t)) / rad
+        ny = (y - (y1 + (y2 - y1) * t)) / rad
+    in lit r b nx ny
+  Ell r b cx cy rx ry -> lit r b ((x - cx) / rx) ((y - cy) / ry)
+  Foliage r b cx cy rx ry ->
+    let nx = (x - cx) / rx; ny = (y - cy) / ry
+        rag = noise 5 1024 (x / 2.2) (y / 2.2)
+        d = nx * nx + ny * ny
+    in if d + rag * 0.75 > 1.12 then 0
+       else col r (b - nx * 1.8 - ny * 2.6 + 7 * (rag - 0.5) + 3 * (hash 6 ix iy - 0.5))
+  Bar r b x1 y1 r1 x2 y2 r2 ->
+    let (t, side) = project x1 y1 x2 y2
+        rad = r1 + (r2 - r1) * t
+    in if t <= 0 || t >= 1 || abs side > rad then 0
+       else col r (b + (if side < 0 then 2.6 else -2) - (if abs side > rad - 0.8 then 1.6 else 0) + hash 8 ix iy)
+  Glow r b cx cy rx ry ->
+    let nx = (x - cx) / rx; ny = (y - cy) / ry; d = nx * nx + ny * ny
+    in if d > 1 then 0 else col r (b + 5 * (1 - d))
+  where
+    x = fromIntegral ix + 0.5; y = fromIntegral iy + 0.5
+    lit r b nx ny
+      | d >= 1 = 0
+      | otherwise = col r (b + 5 * (-0.45 * nx - 0.6 * ny + 0.66 * sqrt (1 - d)) - 2 + 1.4 * (hash 7 ix iy - 0.5))
+      where d = nx * nx + ny * ny
+    -- Position along the segment (0..1) and signed distance from its line.
+    project x1 y1 x2 y2 =
+      let dx = x2 - x1; dy = y2 - y1; len2 = max 1e-4 (dx * dx + dy * dy)
+          t = max 0 (min 1 (((x - x1) * dx + (y - y1) * dy) / len2))
+      in (t, ((x - x1) * dy - (y - y1) * dx) / sqrt len2)
+
+render :: Int -> Int -> [Prim] -> Texture
+render w h prims = mkTexture w h (\x y -> firstHit [ shadeAt x y p | p <- topFirst ])
+  where
+    topFirst = reverse prims
+    firstHit cs = case dropWhile (== 0) cs of
+      (c : _) -> c
+      [] -> 0
+
+-- | The image for a sprite. All sides are powers of two.
+sprite :: Sprite -> Texture
+sprite s = case s of
+  SOak -> render 64 128 (trunk Brown ++ leaves Leaf 5.6 1 [(32, 40, 28, 26), (18, 56, 17, 16), (46, 54, 17, 17), (32, 24, 19, 18), (30, 62, 20, 14)])
+  SBirch -> render 64 128 (trunk Bone ++ leaves Olive 7 2 [(32, 36, 20, 28), (22, 56, 14, 18), (42, 52, 14, 20), (32, 18, 13, 14)])
+  SPine -> render 64 128 (trunk Brown ++ concat
+    [ leaves Moss 4 (3 + i) [(32, 96 - fromIntegral i * 12, 25 - fromIntegral i * 3, 12)] | i <- [0 .. 7] ])
+  SBush -> render 64 64 (leaves Leaf 5 9 [(20, 48, 17, 15), (44, 48, 17, 15), (32, 40, 18, 16), (32, 54, 26, 10)])
+  SBoulder -> render 64 64 [Ell Stone 6 30 50 26 17, Ell Stone 7 42 53 18 12, Ell Moss 6 22 41 10 5]
+  SBarrel -> render 64 64
+    [ Cap Brown 6 32 24 17 32 50 17, Ell Brown 3 32 16 15 6
+    , Bar Grey 6 14 28 2 50 28 2, Bar Grey 6 14 48 2 50 48 2 ]
+  STorch f -> render 32 64
+    [ Bar Grey 4 16 60 3 16 34 5, Cap Brown 5 16 36 4 16 28 5
+    , Glow Fire 4 (15 + j f) 20 8 13, Glow Fire 8 (16 - j f) 23 5 8, Glow Fire 11 16 25 3 4 ]
+  SFire f -> render 32 32 [Glow Fire 3 16 16 14 13, Glow Fire 7 (15 + j f) (16 - j f) 9 9, Glow Fire 11 16 16 5 5]
+  SGold -> render 32 32 [ Ell Gold (8 + 4 * hash 21 i 0) (6 + 20 * hash 22 i 0) (29 - 8 * hash 23 i 0 * (1 - abs (hash 22 i 0 - 0.5) * 2)) 3.2 2 | i <- [0 .. 26] ]
+  SPotion -> render 32 32 [Ell Red 8 16 23 7 7, Cap Sky 9 16 16 2.5 16 11 2.5, Cap Brown 8 16 10 2.6 16 8 2.6, Glow Grey 12 13 20 1.6 2]
+  SRelic -> render 32 32
+    [ Glow Violet 2 16 15 15 14, Cap Gold 8 16 28 6 16 28 6, Cap Gold 9 16 26 2 16 17 2
+    , Ell Gold 9 16 11 9 8, Glow Violet 9 16 6 7 2.5 ]
+  SMob l FCorpse -> corpse l
+  SMob LRat f -> render 64 64 (rat f)
+  SMob l f -> render 64 128 (figure l f)
+  where
+    j f = if even (f :: Int) then 1.5 else -1.5
+    trunk r = [Cap r 5 33 122 5 31 60 3, Cap r 5 31 80 2 18 56 1.5, Cap r 5 32 76 2 46 52 1.5]
+
+leaves :: Ramp -> Float -> Int -> [(Float, Float, Float, Float)] -> [Prim]
+leaves r b seed blobs = concat
+  [ Foliage r (b - 2.5) cx (cy + 3) rx ry :
+    [ Foliage r (b + 1.5 * hash 32 i seed) (cx + (hash 33 i k - 0.5) * rx * 1.3) (cy + (hash 34 i k - 0.6) * ry * 1.3) (rx * 0.5) (ry * 0.45)
+    | i <- [0 .. 4], let k = seed * 10 + n ]
+  | (n, (cx, cy, rx, ry)) <- zip [0 ..] blobs ]
+
+rat :: MobFrame -> [Prim]
+rat f =
+  [ Cap Skin 5 50 50 2 60 (44 + s) 1, leg 24 (-s), leg 44 s
+  , Cap Brown 5 26 46 9 44 47 11, leg 20 s, leg 40 (-s)
+  , Cap Brown 6 20 (44 - up) 7 12 (48 - up) 3.5
+  , Ell Skin 6 22 (36 - up) 3.5 4, Ell Skin 5 8.5 (48 - up) 1.6 1.4
+  , Glow Red 9 15 (43 - up) 1.6 1.6 ] ++ [ Bar Bone 13 12 (50 - up) 1.2 11 (55 - up) 0.8 | f == FStrike ]
+  where
+    s = case f of FWalkA -> 4; FWalkB -> -4; _ -> 0
+    up = case f of FWindup -> 5; FStrike -> -1; _ -> 0
+    leg x d = Cap Brown 3 x 54 3 (x + d) 62 1.8
+
+-- | Upright figures: 64x128, feet at the bottom, facing the viewer.
+figure :: Look -> MobFrame -> [Prim]
+figure l f = case l of
+  LSkeleton -> legs Bone 6 2.2 1.6 ++ spine ++ arms Bone 6 1.9 1.5 ++ skull ++ weapon
+  LGhoul -> legs Moss 4 5 3.6 ++ [Cap Brown 3 32 70 10 32 80 10]
+    ++ [Cap Moss 6 32 42 11 32 66 9, Cap Brown 4 27 46 6 25 66 5, Ell Red 4 37 56 4 6] ++ arms Moss 6 4 3
+    ++ [Cap Moss 6 32 30 4 32 26 4, Ell Moss 7 32 20 8 10, eye Fire 28 18, eye Fire 36 18, Ell Red 2 32 26 4 2.4]
+  LLich -> robe Violet 4 ++ arms Violet 5 5 4 ++ skull
+    ++ [Glow Teal 10 28.5 19 1.8 1.8, Glow Teal 10 35.5 19 1.8 1.8]
+    ++ [ Bar Gold 9 (24 + 4 * fromIntegral i) 12 1.8 (24 + 4 * fromIntegral i) 5 0.4 | i <- [0 .. 4 :: Int] ]
+    ++ [Bar Gold 8 23 12 1.8 41 12 1.8] ++ staff
+  LElder -> robe Blue 5 ++ arms Blue 6 4.5 3.5 ++ headOf Bone ++ [Ell Bone 9 32 32 5.5 9, Bar Gold 8 24 68 1.8 40 68 1.8] ++ staff
+  LVillager n | odd n -> robe (dress n) 6 ++ [Cap (dress (n + 3)) 7 32 42 9 32 58 7] ++ arms (dress n) 7 3.4 2.6 ++ headOf (hair n) ++ [Cap (hair n) 5 24 20 3 23 34 2.4, Cap (hair n) 5 40 20 3 41 34 2.4]
+              | otherwise -> legs Brown 4 4.6 3.4 ++ [Cap (dress n) 6 32 42 10.5 32 68 9, Bar Brown 3 22 70 2 42 70 2] ++ arms (dress n) 6 4 3 ++ headOf (hair n)
+  LRat -> rat f
+  where
+    s = case f of FWalkA -> 5; FWalkB -> -5; _ -> 0
+    hostile = l `elem` [LSkeleton, LGhoul, LLich]
+    eye r x y = Glow r 9 x y 1.7 1.5
+    legs r b hi lo =
+      [ Cap r b 27 72 hi (26 - s * 0.4) 97 lo, Cap r b (26 - s * 0.4) 97 lo (26 - s) (121 - abs s * 0.6) lo, Ell Brown 3 (25 - s) (123 - abs s * 0.6) 5 3.4
+      , Cap r (b + 1) 37 72 hi (38 + s * 0.4) 97 lo, Cap r (b + 1) (38 + s * 0.4) 97 lo (38 + s) 121 lo, Ell Brown 3 (39 + s) 123 5 3.4 ]
+    robe r b = Cap r b 32 44 10 32 62 9 : Cap r b 32 66 10 32 112 17 : Ell r (b - 2) 32 118 17 7
+      : [ Bar r (b - 1) (32 + x * 0.5) 70 1.4 (32 + x) 120 2.2 | x <- [-11, -3 + s * 0.6, 7 + s * 0.6] ]
+    (hx, hy) = case f of
+      FWindup -> (52, 14); FStrike | hostile -> (40, 62)
+      _ | l == LGhoul -> (46, 50 + s); _ -> (48, 74 - s)
+    arms r b hi lo =
+      [ Cap r b 21 42 hi 17 58 lo, Cap r b 17 58 lo lhx lhy lo, Ell handR 7 lhx lhy 3 3.4
+      , Cap r (b + 1) 43 42 hi ex ey lo, Cap r (b + 1) ex ey lo hx hy lo, Ell handR 8 hx hy 3 3.4 ]
+    (lhx, lhy) = if l == LGhoul then (20, 48 - s) else (17 - s * 0.4, 74 + s)
+    (ex, ey) = if f == FWindup then (52, 32) else (47, 58)
+    handR = case l of LSkeleton -> Bone; LLich -> Bone; LGhoul -> Moss; _ -> Skin
+    spine = Cap Bone 5 32 34 2 32 72 2 : Ell Bone 5 32 72 8 4
+      : concat [ [Cap Bone 6 (32 - w) (y + 2) 1.2 32 y 1.4, Cap Bone 6 32 y 1.4 (32 + w) (y + 2) 1.2]
+               | (y, w) <- [(41, 10), (46, 10.5), (51, 9.5), (56, 7.5)] ]
+    skull = [ Cap Bone 6 32 28 4 32 30 3.6, Ell Bone 8 32 19 7.6 8.6, Ell Grey 2 28.5 19 2.4 2.6, Ell Grey 2 35.5 19 2.4 2.6
+            , Ell Grey 2 32 23.5 1.2 1.6, Bar Grey 4 28 28 0.8 36 28 0.8 ]
+    headOf h = [ Cap Skin 6 32 32 4 32 28 4, Ell h 5 32 17 8.4 9.4, Ell Skin 9 32 21 6.6 8.4, Ell h 6 32 12.5 7.2 4
+               , Ell Grey 1 29 20 1.3 1.1, Ell Grey 1 35 20 1.3 1.1, Ell Skin 7 32 23.4 1.4 2, Bar Red 5 29.6 27 0.8 34.4 27 0.8 ]
+    weapon = case f of
+      FWindup -> [Bar Grey 9 hx hy 2.4 44 (-18) 1]
+      FStrike -> [Bar Grey 9 hx hy 2.6 16 96 1]
+      _ -> [Bar Grey 8 hx hy 2.2 56 (hy - 34) 1, Bar Brown 6 (hx - 5) (hy - 3) 1.4 (hx + 6) (hy - 1) 1.4]
+    staff = [Bar Brown 7 hx 122 1.6 hx (hy - 44) 1.6, Glow (if l == LLich then Teal else Gold) 8 hx (hy - 46) 4 4.4]
+    dress n = [Red, Leaf, Blue, Tan, Teal, Olive] !! (n `mod` 6)
+    hair n = [Brown, Gold, Grey, Red] !! (n `div` 2 `mod` 4)
+
+corpse :: Look -> Texture
+corpse LRat = render 64 64 [Cap Brown 4 22 56 7 44 57 8, Cap Brown 5 16 57 5 10 59 3, Cap Skin 5 50 58 1.6 61 60 1, Ell Red 5 30 62 14 2]
+corpse l = render 128 32 (Ell Red 3 50 28 34 4 : map lie (figure l FIdle))
+  where
+    -- Swap axes so the figure lies on its back, then squash it a little.
+    fx y = y; fy x = 20 + (x - 32) * 0.42
+    lie p = case p of
+      Cap r b x1 y1 r1 x2 y2 r2 -> Cap r b (fx y1) (fy x1) (r1 * 0.75) (fx y2) (fy x2) (r2 * 0.75)
+      Bar r b x1 y1 r1 x2 y2 r2 -> Bar r b (fx y1) (fy x1) (r1 * 0.75) (fx y2) (fy x2) (r2 * 0.75)
+      Ell r b cx cy rx ry -> Ell r b (fx cy) (fy cx) ry (rx * 0.6)
+      Foliage r b cx cy rx ry -> Foliage r b (fx cy) (fy cx) ry (rx * 0.6)
+      Glow _ _ cx cy rx ry -> Ell Grey 2 (fx cy) (fy cx) ry (rx * 0.6)
+
+data SwingDir = SwingDown | SwingUp | SwingLeft | SwingRight
+  deriving (Eq, Show, Read, Enum, Bounded)
+
+weaponFrames :: Int
+weaponFrames = 7
+
+-- | First-person sword, full screen. 'Nothing' is the resting pose.
+weaponFrame :: Maybe (SwingDir, Int) -> Texture
+weaponFrame Nothing = restImage
+weaponFrame (Just (d, i)) = swingImages V.! (fromEnum d * weaponFrames + max 0 (min (weaponFrames - 1) i))
+
+restImage :: Texture
+restImage = sword (252, 196) (214, 78)
+
+swingImages :: V.Vector Texture
+swingImages = V.fromList
+  [ sword (path hand t) (path tip t)
+  | d <- [minBound .. maxBound], let (hand, tip) = keys d
+  , i <- [0 .. weaponFrames - 1], let t = fromIntegral i / fromIntegral (weaponFrames - 1) ]
+  where
+    path (a, b, c) t
+      | t < 0.5 = mix a b (t * 2)
+      | otherwise = mix b c (t * 2 - 1)
+    mix (x, y) (x', y') t = (x + (x' - x) * t, y + (y' - y) * t) :: (Float, Float)
+    keys d = case d of
+      SwingDown  -> (((236, 120), (196, 176), (170, 250)), ((262, -10), (150, 58), (96, 210)))
+      SwingUp    -> (((214, 230), (188, 188), (200, 236)), ((190, 150), (162, 66), (180, 130)))
+      SwingLeft  -> (((290, 170), (196, 176), (70, 205)),  ((330, 50), (120, 84), (-40, 120)))
+      SwingRight -> (((60, 190), (150, 178), (290, 205)),  ((-30, 90), (190, 80), (350, 110)))
+
+sword :: (Float, Float) -> (Float, Float) -> Texture
+sword (hx, hy) (tx, ty) = render 320 200 $
+  [ Cap Brown 5 (hx + 46) (hy + 62) 21 (hx + ux * 2) (hy + uy * 2 + 6) 11
+  , Bar Grey 8 (hx + ux * 12) (hy + uy * 12) 6 (hx + ux * (len - 12)) (hy + uy * (len - 12)) 4.4
+  , Bar Grey 9 (hx + ux * (len - 12.5)) (hy + uy * (len - 12.5)) 4.4 tx ty 0.4
+  , Cap Brown 5 (hx - ux * 12) (hy - uy * 12) 4 (hx + ux * 12) (hy + uy * 12) 4
+  , Cap Gold 8 (hx + ux * 14 - uy * 15) (hy + uy * 14 + ux * 15) 3 (hx + ux * 14 + uy * 15) (hy + uy * 14 - ux * 15) 3
+  , Ell Gold 8 (hx - ux * 14) (hy - uy * 14) 5 5
+  , Cap Skin 6 (hx + 9) (hy + 8) 9 (hx + 2) hy 8 ]
+  ++ [ Cap Skin 8 (hx - 7 + ux * k) (hy + 2 + uy * k) 3.6 (hx + 5 + ux * k) (hy - 1 + uy * k) 3.6 | k <- [-6, -1, 4, 9] ]
+  where
+    len = max 1 (sqrt ((tx - hx) ^ (2 :: Int) + (ty - hy) ^ (2 :: Int)))
+    ux = (tx - hx) / len; uy = (ty - hy) / len
