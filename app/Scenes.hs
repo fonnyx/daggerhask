@@ -4,7 +4,7 @@ module Scenes (scenes) where
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 
-import Daggerhask.Dungeon (Goal (..))
+import Daggerhask.Dungeon (Cell (..), Goal (..), Plan (..), cellSize, cryptPlan)
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomAt, roomBehind)
 import Daggerhask.Overworld (arrival)
@@ -28,7 +28,7 @@ scenes world seed =
   , ("hamlet", visit [ t | t <- towns, tnKind t == Hamlet, landAt (tnX t) (tnZ t) == Highland ])
   , ("fen-road", along Fen), ("heath-road", along Heath), ("highland-road", along Highland), ("woods-road", along Woods)
   , ("lake", country Fen (\y -> y > waterLevel && y < waterLevel + 0.6)), ("heath", country Heath (const True)), ("woods", country Woods (const True)), ("peaks", country Highland (> 58))
-  , ("town-map", (visit [ t | t <- towns, tnKind t == City ]) { gScreen = Automap })
+  , ("town-map", (visit [ t | t <- towns, tnKind t == City ]) { gScreen = Automap 0 })
   , ("travel", step world 0.01 noInput { inPick = Just (1, 1) } (step world 0.01 noInput { inTravel = True } (at Wilds 256 250 0.4 playing)))
   , ("travel-job", step world 0.01 noInput { inTravel = True } (at Wilds 256 250 0.4 working))
   , ("signpost", settled (at Wilds 252 192.5 (-0.35) playing)), ("sign-text", step world 0.01 noInput { inUse = True } (at Wilds 250.5 198 pi playing))
@@ -40,7 +40,7 @@ scenes world seed =
   , ("crypt-gate", at Wilds 257 366 0 playing)
   , ("hills", at Wilds 180 330 2.4 playing)
   , ("talk", settled (step world 0.01 noInput { inUse = True } (at Wilds 259 250.4 0 playing)))
-  , ("tavern", tavernDay), ("tavern-evening", evening tavernDay), ("tavern-menu", served tavernDay), ("tavern-map", tavernDay { gScreen = Automap })
+  , ("tavern", tavernDay), ("tavern-evening", evening tavernDay), ("tavern-menu", served tavernDay), ("tavern-map", tavernDay { gScreen = Automap 0 })
   , ("tavern-hearth", turned 0.9 (evening tavernDay)), ("tavern-tables", turned (-0.9) (evening tavernDay)), ("tavern-back", turned pi (advanced 3.4 tavernDay))
   , ("shop", shopDay), ("shop-menu", served shopDay), ("shop-left", turned (-1.1) (advanced 1 shopDay)), ("shop-right", turned 1.1 (advanced 0.6 shopDay))
   , ("chapel", chapelDay), ("chapel-altar", advanced 3 chapelDay), ("chapel-menu", served chapelDay), ("chapel-roof", lookUp 0.8 chapelDay)
@@ -59,7 +59,7 @@ scenes world seed =
   , ("guard-start", guarded IronSword 0.02 0), ("guard-rising", guarded IronSword 0.05 0), ("guard-hit", guarded IronSword 0.4 0.9), ("guard-timed", guarded IronSword 0.1 1.7)
   , ("steel", equip SteelSword Leather crypt)
   , ("silver", equip SilverSword Plate crypt)
-  , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap })
+  , ("map", (at Wilds 256 250 0.4 playing) { gScreen = Automap 0 })
   , ("crypt", crypt)
   , ("fight", withMobs [(LSkeleton, 0, 2.4, Winding 0.3), (LGhoul, 1.4, 3.6, Hunting), (LRat, -1.3, 2.8, Hunting)] crypt { gSwing = Just (SwingRight, 0.12) })
   ] ++ [ ("cast" ++ show i, iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } crypt) !! i) | i <- [0 .. 4 :: Int] ] ++
@@ -81,15 +81,17 @@ scenes world seed =
   , ("frozen-wolf", lookUp (-0.35) $ pack [(-0.5, 2.8, Frozen 2, 0.2), (1.2, 3.6, Hunting, 0.6)])
   , ("door", door)
   , ("job-offer", offered)
-  , ("job-map", (at Wilds 256 250 0.4 working) { gScreen = Automap })
+  , ("job-map", (at Wilds 256 250 0.4 working) { gScreen = Automap 0 })
   , ("barrow", at Wilds 400 276 0.15 working)
   , ("hollow", at Wilds 110 205 0 working)
   , ("tomb", at Wilds 330 86 0.2 working)
   , ("job-crypt", jobCrypt)
   , ("job-sheet", working { gScreen = Sheet })
-  , ("crypt-map", crypt { gScreen = Automap, gSeen = gSeen explored })
-  , ("sight-map", (sighted crypt) { gScreen = Automap, gSeen = gSeen explored })
-  , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap })
+  , ("stairs-down", stairsDown), ("stairs-up", stairsUp), ("gallery", gallery), ("bridge", bridge)
+  , ("crypt-map-below", crypt { gScreen = Automap (-1), gSeen = gSeen explored })
+  , ("crypt-map", crypt { gScreen = Automap 0, gSeen = gSeen explored })
+  , ("sight-map", (sighted crypt) { gScreen = Automap 0, gSeen = gSeen explored })
+  , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap 0 })
   , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
   , ("slain", crypt { gScreen = Slain })
   ]
@@ -128,19 +130,35 @@ scenes world seed =
     equip w a g = g { gPlayer = (gPlayer g) { plWeapon = w, plArmour = a } }
     guarded w t k = (equip w Leather (withMobs [(LSkeleton, 0, 2, if k > 1 then Reeling 1 else Winding 0.3)] crypt)) { gGuard = Guard (Just t) 0 k }
     carrying ws g = g { gPlayer = (gPlayer g) { plWeapon = ws !! (length ws `div` 2), plPack = ws } }
-    at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = groundOf (level world a) x z, plYaw = yaw } }
-    itemAt x z = Item (LootGold 9) x (groundOf (wCrypt world) x z) z
+    at a x z yaw g = g { gArea = a, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = lvFloor (level world a) x 1000 z, plYaw = yaw } }
+    itemAt x z = Item (LootGold 9) x (lvFloor (wCrypt world) x 1000 z) z
     ((cx, _, cz), cyaw) = lvStart (wCrypt world)
     crypt = settled (at Crypt cx (cz + 0.6) cyaw playing)
-    explored = foldl (\g (_, (x, _, z)) -> step world 0.01 noInput (at Crypt x z 0 g) { gScreen = Playing }) crypt (take 14 (lvSpawns (wCrypt world)))
+    explored = foldl (\g q -> step world 0.01 noInput (standing q 0 g) { gScreen = Playing }) crypt (concat [ [a, b] | (a, b, _) <- runs ] ++ map snd (take 14 (lvSpawns (wCrypt world))))
     withMobs ms g =
       let p = gPlayer g
-      in g { gMobs = M.insert Crypt [ Mob l x (groundOf (wCrypt world) x z) z 20 0.1 0 False [] st | (l, s, f, st) <- ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
+      in g { gMobs = M.insert Crypt [ Mob l x (lvFloor (wCrypt world) x 1000 z) z 20 0.1 0 False [] st | (l, s, f, st) <- ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
     charged g = g { gMobs = M.map (map (\m -> m { mbCharged = True })) (gMobs g) }
     pack ms = let g = (at Wilds 256 345 0 playing) { gClock = 22 * 60 }
               in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (groundOf (wWilds world) (256 + x) (345 + z)) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }
     door = case V.toList (lvDoors (wCrypt world)) of
-      (d : _) | dSpansX d -> facing (dX d) (dZ d - 3) 0
-              | otherwise -> facing (dX d - 3) (dZ d) 1.57
+      (d : _) | dSpansX d -> facing (dX d, dY d, dZ d - 3) 0
+              | otherwise -> facing (dX d - 3, dY d, dZ d) 1.57
       [] -> crypt
-    facing x z yaw = at Crypt x z yaw playing { gDoors = M.fromList [(0, DoorState 0.35 True)] }
+    -- Standing somewhere in the crypt, on the storey around some height.
+    standing (x, y, z) yaw g = g { gArea = Crypt, gPlayer = (gPlayer g) { plX = x, plY = lvFloor (wCrypt world) x (y + 0.3) z, plZ = z, plYaw = yaw } }
+    cells = plCells (cryptPlan (wSpec world))
+    cellAt (x, z, _) c = ((fromIntegral x + 0.5) * cellSize, cFloor c, (fromIntegral z + 0.5) * cellSize)
+    way (dx, dz) = atan2 (fromIntegral dx) (fromIntegral dz) :: Float
+    -- Where each run of stairs starts and ends, and the way it climbs.
+    runs = [ (cellAt a p, cellAt b q, d) | ((x, z, k), c) <- M.toList cells, Just d@(dx, dz) <- [cStairs c], let a = (x - dx, z - dz, k), let b = (x + 3 * dx, z + 3 * dz, k + 1)
+           , Just p <- [M.lookup a cells], cStairs p == Nothing, Just q <- [M.lookup b cells] ]
+    stairsUp = head' crypt [ settled (standing a (way d) playing) | (a, _, d) <- runs ]
+    stairsDown = lookUp (-0.45) (head' crypt [ settled (standing b (way d + pi) playing) | (_, b, d) <- runs ])
+    -- Places above a hall with a drop into it.
+    tall c = cRoom c >= 0 && cCeil c - cFloor c > 5.5
+    over (x, z, k) = maybe False tall (M.lookup (x, z, k - 1) cells) && M.notMember (x, z, k) cells
+    edges = [ (n, c, d) | (n@(x, z, k), c) <- M.toList cells, d@(dx, dz) <- [(1, 0), (-1, 0), (0, 1), (0, -1)], and [ over (x + i * dx, z + i * dz, k) | i <- [1 .. 3] ] ]
+    gallery = lookUp (-0.45) (head' crypt [ settled (standing (cellAt n c) (way d + 0.3) playing) | (n, c, d) <- edges ])
+    bridge = lookUp 0.2 (head' crypt [ settled (standing (cellAt q c) (way (-dx, -dz) + 0.35) playing) | ((x, z, k), _, (dx, dz)) <- edges, i <- [4, 3, 2], let q = (x + i * dx, z + i * dz, k - 1), Just c <- [M.lookup q cells], tall c ])
+    facing q yaw = standing q yaw playing { gDoors = M.fromList [(0, DoorState 0.35 True)] }

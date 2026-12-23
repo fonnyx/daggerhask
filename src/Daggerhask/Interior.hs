@@ -75,7 +75,11 @@ buildIndoors = Level
   , lvLoot = []
   , lvStart = case M.elems rooms of (r : _) | (x, z, yaw) <- rmInside r -> ((x, rmFloor r x z, z), yaw); _ -> ((0, 0, 0), 0)
   , lvCell = mapCell
-  , lvMapCell = \i j -> let x = (fromIntegral i + 0.5) * mapCell; z = (fromIntegral j + 0.5) * mapCell in here 0 (drawn x z) x z
+  , lvStoreys = 1
+  , lvStorey = const 0
+  , lvMapCell = \_ i j -> let x = (fromIntegral i + 0.5) * mapCell; z = (fromIntegral j + 0.5) * mapCell in here 0 (drawn x z) x z
+  , lvLead = id
+  , lvWay = \_ _ to -> to
   }
   where
     here d f x z = maybe d f (roomAt x z)

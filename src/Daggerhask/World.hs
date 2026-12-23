@@ -69,7 +69,13 @@ data Level = Level
   , lvLoot :: [(Loot, Place)]
   , lvStart :: (Place, Float)           -- ^ with yaw
   , lvCell :: !Float                    -- ^ automap cell size
-  , lvMapCell :: Int -> Int -> Word8    -- ^ automap colour, 0 for nothing
+  , lvStoreys :: !Int
+  , lvStorey :: Place -> Int            -- ^ numbered upwards from 0
+  , lvMapCell :: Int -> Int -> Int -> Word8  -- ^ automap colour on some storey, 0 for nothing
+  , lvLead :: Place -> Place            -- ^ where to head for next to leave a crypt: the way out, or some stairs
+  , lvWay :: (Int -> Bool) -> Place -> Place -> Place
+    -- ^ where to head for next to get from one place to another, if that is far
+    -- to walk in a crypt. The way avoids doors that are shut, if it can
   }
 
 -- | The ground at x and z, where a level has only one storey.

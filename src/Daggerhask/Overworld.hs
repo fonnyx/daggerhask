@@ -117,7 +117,11 @@ buildWilds = Level
   , lvLoot = [(LootGold 15, stand 296 262), (LootPotion, stand 250 371)]
   , lvStart = let (x, z, yaw) = arrival home in (stand x z, yaw)
   , lvCell = cellM
-  , lvMapCell = mapCell
+  , lvStoreys = 1
+  , lvStorey = const 0
+  , lvMapCell = const mapCell
+  , lvLead = id
+  , lvWay = \_ _ to -> to
   }
   where
     stand x z = (x, groundAt x z, z)

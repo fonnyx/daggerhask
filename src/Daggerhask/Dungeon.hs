@@ -1,15 +1,16 @@
--- | Crypts: a generator, which lays out rooms on a jittered lattice joined by a
--- spanning tree of corridors (plus some loops), and the building of a level
--- from any plan. Plans may have several storeys, one over another, though the
--- generator does not make use of that yet.
+-- | Crypts: a generator, and the building of a level from any plan. Each storey
+-- has rooms on a jittered lattice joined by a spanning tree of corridors (plus
+-- some loops), and stairs go down from every storey to the next. Some rooms are
+-- halls, open to the storey above, whose passages cross them on bridges.
 module Daggerhask.Dungeon
-  ( CryptSpec (..), Goal (..), Node, Cell (..), Chamber (..), Plan (..), plan, buildCrypt, buildPlan
+  ( CryptSpec (..), Goal (..), Node, Cell (..), Chamber (..), Plan (..), plan, cryptPlan, storeysFor, buildCrypt, buildPlan
   , cellSize, flightRise, reachable, nextTo, nodeAt
   ) where
 
-import Data.List (nub, sortOn)
+import Data.List (delete, minimumBy, nub, sortOn)
 import qualified Data.Map.Strict as M
-import Data.Maybe (listToMaybe)
+import Data.Maybe (fromMaybe, isJust, listToMaybe, mapMaybe)
+import Data.Ord (comparing)
 import qualified Data.Set as S
 import qualified Data.Vector as V
 
@@ -58,8 +59,16 @@ treads = 5
 flightRise :: Float
 flightRise = 1.5
 
+-- | From one storey to the next.
+storeyRise :: Float
+storeyRise = fromIntegral flights * flightRise
+
+-- | Cells in a run of stairs.
+flights :: Int
+flights = 3
+
 slots, slotSize, gridSize, maxStoreys :: Int
-slots = 4
+slots = 3
 slotSize = 11
 gridSize = slots * slotSize
 maxStoreys = 4
@@ -115,53 +124,135 @@ nodeAt cells (x, y, z) = case column cells (cx, cz) of
   cs@((lowest, _) : _) -> last (lowest : [ n | (n, c) <- cs, floorIn c x z <= y + climb ])
   where cx = ffloor (x / cellSize); cz = ffloor (z / cellSize)
 
-plan :: Int -> Plan
-plan seed = Plan cells start boss rooms
+-- | How many storeys a crypt has. The entrance is on the highest.
+storeysFor :: Int -> Int
+storeysFor tier | tier >= 8 = 4 | tier >= 4 = 3 | otherwise = 2
+
+cryptPlan :: CryptSpec -> Plan
+cryptPlan (CryptSpec seed tier _) = plan seed (storeysFor tier)
+
+-- | Lay out a crypt with some number of storeys, from two up to 'maxStoreys'.
+-- Now and then there is no room for the stairs, or something is in the way of
+-- the entrance, and then it is laid out afresh.
+plan :: Int -> Int -> Plan
+plan seed storeys = go 0
+  where go n = fromMaybe (go (n + 1)) (attempt (seed + 1000003 * n) storeys)
+
+-- | A run of stairs: the cell at its foot, which is the first with steps in it,
+-- and the way they climb.
+data Run = Run !Node !(Int, Int)
+
+runCells :: Run -> [Node]
+runCells (Run (x, z, k) (dx, dz)) = [ (x + i * dx, z + i * dz, k) | i <- [0 .. flights - 1] ]
+
+-- | The cells at either end of some stairs, below and above.
+landings :: Run -> (Node, Node)
+landings (Run (x, z, k) (dx, dz)) = ((x - dx, z - dz, k), (x + flights * dx, z + flights * dz, k + 1))
+
+attempt :: Int -> Int -> Maybe Plan
+attempt seed storeys
+  | M.size dist == M.size cells && gateShut && M.findWithDefault 0 boss dist >= 20 = Just (Plan cells start boss (M.toList rooms))
+  | otherwise = Nothing
   where
-    rooms = [ (b * slots + a, room a b) | b <- [0 .. slots - 1], a <- [0 .. slots - 1] ]
     rnd n k i = hashI n (seed * 31 + k) i 7
-    room a b =
-      let i = b * slots + a
-          w = 4 + rnd 5 1 i; d = 4 + rnd 5 2 i
-      in Chamber (a * slotSize + 1 + rnd (slotSize - 1 - w) 3 i) (b * slotSize + 1 + rnd (slotSize - 1 - d) 4 i) 0 w d
-    roomMap = M.fromList rooms
-    centre i = let Chamber x z _ w d = roomMap M.! i in (x + w `div` 2, z + d `div` 2)
-    -- Every room links back towards the first one, sometimes twice for a loop.
-    links = [ (i, j) | (i, _) <- rooms, j <- targets i ]
-    targets i =
-      let a = i `mod` slots; b = i `div` slots
-      in case (a > 0, b > 0) of
-           (True, True) | rnd 4 5 i == 0 -> [i - 1, i - slots]
-                        | rnd 2 6 i == 0 -> [i - 1]
-                        | otherwise -> [i - slots]
-           (True, False) -> [i - 1]
-           (False, True) -> [i - slots]
-           _ -> []
+    top = storeys - 1
+    base k = storeyRise * fromIntegral (k - top)
+
+    -- Rooms are numbered from the first, on the highest storey, downwards. The
+    -- first is in the nearest row, where the way out is.
+    first = rnd slots 1 0
+    rooms = M.fromList (zip [0 ..] [ chamber k a | k <- [top, top - 1 .. 0], a <- taken k ])
+    taken k = let a0 = [ first | k == top ]
+              in a0 ++ take ((12 + 2 * storeys) `div` storeys - length a0) (sortOn (\a -> hash (seed * 31 + 2) a k) [ a | a <- [0 .. slots * slots - 1], a `notElem` a0 ])
+    chamber k a =
+      let n = k * slots * slots + a
+          w = 4 + rnd 5 3 n; d = 4 + rnd 5 4 n
+      in Chamber (a `mod` slots * slotSize + 1 + rnd (slotSize - 1 - w) 5 n) (a `div` slots * slotSize + 1 + rnd (slotSize - 1 - d) 6 n) k w d
+    storeyOf i = let Chamber _ _ k _ _ = rooms M.! i in k
+    centre i = let Chamber x z _ w d = rooms M.! i in (x + w `div` 2, z + d `div` 2)
+
+    -- Every storey's rooms are joined to the nearest others, with some loops.
+    links = concat [ let t = tree (take 1 is) (drop 1 is) in t ++ loops is t | k <- [0 .. top], let is = filter ((== k) . storeyOf) (M.keys rooms) ]
+    tree _ [] = []
+    tree joined left = let (i, j) = minimumBy (comparing (uncurry gap)) [ (a, b) | a <- joined, b <- left ] in (i, j) : tree (j : joined) (delete j left)
+    loops is t = [ (i, j) | i <- is, j <- is, i < j, (i, j) `notElem` t, (j, i) `notElem` t, gap i j <= 18, rnd 4 7 (i * 64 + j) == 0 ]
+    gap i j = apart (centre i) (centre j)
+    apart (x, z) (x', z') = abs (x - x') + abs (z - z')
     corridor (i, j) =
       let (x0, z0) = centre i; (x1, z1) = centre j
-      in [ (x, z0) | x <- [min x0 x1 .. max x0 x1] ] ++ [ (x1, z) | z <- [min z0 z1 .. max z0 z1] ]
-    pillar i (Chamber x z _ w d) (cx, cz) =
-      w >= 7 && d >= 7 && (cx - x) `mod` 3 == 1 && (cz - z) `mod` 3 == 1 && (cx, cz) `notElem` concatMap corridor links
-        && (cx, cz) /= centre i
-    roomCells = M.fromList
-      [ ((x, z), i) | (i, r@(Chamber x0 z0 _ w d)) <- rooms, x <- [x0 .. x0 + w - 1], z <- [z0 .. z0 + d - 1]
-      , not (pillar i r (x, z)) ]
-    owner = M.union roomCells (M.fromList [ (c, -1) | l <- links, c <- corridor l ])
-    wanted i = if i == 0 then 0 else fromIntegral (rnd 9 7 i - 6) * maxStep * 1.5 :: Float
-    -- Lower floors until no step between neighbours exceeds 'maxStep'.
-    floors = settle (M.map (\i -> if i < 0 then 99 else wanted i) owner)
-    settle m =
-      let m' = M.mapWithKey (\c h -> minimum (h : [ q + maxStep | n <- around c, Just q <- [M.lookup n m] ])) m
-      in if m' == m then m else settle m'
-    cells = M.fromList [ (ground c, Cell f (f + height i) i Nothing) | (c, i) <- M.toList owner, let f = floors M.! c ]
-    ground (x, z) = (x, z, 0)
-    height i = if i < 0 then 2.9 else 3.6 + 0.5 * fromIntegral (rnd 4 8 i)
-    start = ground (centre 0)
+      in [ (x, z0, storeyOf i) | x <- [min x0 x1 .. max x0 x1] ] ++ [ (x1, z, storeyOf i) | z <- [min z0 z1 .. max z0 z1] ]
+    passages = S.fromList (concatMap corridor links)
+    pillar i (Chamber x z k w d) (cx, cz) =
+      w >= 7 && d >= 7 && (cx - x) `mod` 3 == 1 && (cz - z) `mod` 3 == 1 && S.notMember (cx, cz, k) passages && (cx, cz) /= centre i
+        && (i > 0 || cx /= x + w `div` 2)  -- nor right in front of the way out
+    -- Whose each cell is, apart from the stairs: a room's, or -1.
+    owner = M.union
+      (M.fromList [ ((x, z, k), i) | (i, r@(Chamber x0 z0 k w d)) <- M.toList rooms, x <- [x0 .. x0 + w - 1], z <- [z0 .. z0 + d - 1], not (pillar i r (x, z)) ])
+      (M.fromSet (const (-1)) passages)
+
+    -- One or two ways down from every storey, the first of them far from where
+    -- one comes in. Stairs need the space of both storeys to themselves.
+    stairs = descend top (centre 0) S.empty
+    descend 0 _ _ = []
+    descend k from used = case ways used of
+      [] -> []
+      cs -> let one = among 8 (take (max 1 (length cs `div` 3)) (sortOn (negate . apart from . flat . snd . landings) cs))
+                used' = S.union used (space one)
+                two = [ among 9 more | rnd 2 10 k == 0, let more = filter ((>= 8) . apart (foot one) . foot) (ways used'), not (null more) ]
+            in one : two ++ descend (k - 1) (foot one) (S.unions (used' : map space two))
+      where
+        among salt xs = xs !! rnd (length xs) salt k
+        ways busy = [ run | ((x, z, j), _) <- M.toList owner, j == k - 1, (dx, dz) <- around (0, 0), let run = Run (x + dx, z + dz, j) (dx, dz)
+                          , M.member (snd (landings run)) owner, all (\n -> M.notMember n owner && S.notMember n busy) (S.toList (space run)) ]
+    foot = flat . fst . landings
+    flat (x, z, _) = (x, z)
+    space run = S.fromList [ (x, z, j) | (x, z, k) <- runCells run, j <- [k, k + 1] ]
+
+    -- Every floor is a little below the usual height of its storey, or at it.
+    -- Lower them until no step is too high. Stairs meet the floor at both ends,
+    -- as a step there on top of their own would be too much for monsters.
+    sunk = settle (M.union (M.map (\i -> if i <= 0 then 0 else -0.5 * fromIntegral (rnd 4 11 i)) owner) (M.fromList [ (n, 0) | run <- stairs, n <- runCells run ]))
+    settle m = let m' = M.mapWithKey (\n h -> minimum (h : [ m M.! q + s | (q, s) <- M.findWithDefault [] n steps ])) m in if m' == m then m else settle m'
+    steps = M.fromListWith (++) ([ ((x, z, k), [(q, maxStep)]) | (x, z, k) <- M.keys owner, (x', z') <- around (x, z), let q = (x', z', k), M.member q owner ]
+      ++ concat [ [(a, [(b, 0)]), (b, [(a, 0)])] | run <- stairs, let (lo, hi) = landings run; ns = runCells run, (a, b) <- zip (lo : ns) (ns ++ [hi]) ])
+    floorOf n@(_, _, k) = base k + sunk M.! n + M.findWithDefault 0 n climbed
+    climbed = M.fromList [ (n, flightRise * i) | run <- stairs, (n, i) <- zip (runCells run) [0 ..] ]
+
+    -- As high as a cell can go for what is over it, from some storey upwards.
+    under j (x, z, _) = listToMaybe [ floorOf q - 0.4 | k <- [j .. top], let q = (x, z, k), M.member q sunk ]
+    cellsOf = M.fromListWith (++) [ (i, [n]) | (n, i) <- M.toList owner, i >= 0 ]
+    -- Halls, and how high they are.
+    halls = M.fromList [ (i, minimum (base (k + 1) + 3.6 : mapMaybe (under (k + 2)) ns))
+                       | (i, Chamber _ _ k w d) <- M.toList rooms, k < top, w >= 5, d >= 5, rnd 3 12 i > 0
+                       , let ns = cellsOf M.! i, 2 * length [ () | (x, z, _) <- ns, M.notMember (x, z, k + 1) sunk ] >= length ns ]
+    ceilings = M.mapWithKey (\i ns -> let Chamber _ _ k _ _ = rooms M.! i in lowest (mapMaybe (under (k + 1)) ns)) cellsOf
+    lowest ys = if null ys then 1000 else minimum ys
+    ceilOf n@(x, z, k) i f
+      | i < 0 = case M.lookup (x, z, k - 1) owner >>= (`M.lookup` halls) of
+          Just roof -> roof
+          Nothing -> clear (f + 2.9)
+      | Just roof <- M.lookup i halls = clear roof
+      | otherwise = min (ceilings M.! i) (f + 3.6 + 0.5 * fromIntegral (rnd 4 13 i))
+      where clear y = maybe y (min y) (under (k + 1) n)
+
+    cells = M.union
+      (M.mapWithKey (\n i -> let f = floorOf n in Cell f (ceilOf n i f) i Nothing) owner)
+      (M.fromList [ (n, Cell (floorOf n) roof (-1) (Just d)) | run@(Run (_, _, k) d) <- stairs, let ns = runCells run
+                  , let roof = minimum (base (k + 1) + sunk M.! last ns + 2.9 : mapMaybe (under (k + 2)) ns), n <- ns ])
+    node i = let (x, z) = centre i in (x, z, storeyOf i)
+    start = node 0
     dist = reachable cells start
-    boss = snd (maximum [ (M.findWithDefault 0 c dist, c) | (i, _) <- rooms, i /= 0, let c = ground (centre i) ])
+    boss = snd (maximum [ (M.findWithDefault 0 c dist, c) | i <- M.keys rooms, i /= 0, storeyOf i == 0, let c = node i ])
+    -- Nothing may be open where the way out is set into the wall.
+    gateShut = let (x, z, _) = gateOf (rooms M.! 0); y = base top + sunk M.! gateOf (rooms M.! 0)
+               in null [ () | (_, c) <- column cells (x, z - 1), cFloor c < y + 2.9, cCeil c > y ]
+
+-- | The cell of the first room whose near wall has the way out.
+gateOf :: Chamber -> Node
+gateOf (Chamber x z k w _) = (x + w `div` 2, z, k)
 
 buildCrypt :: CryptSpec -> Level
-buildCrypt spec = buildPlan spec (plan (csSeed spec))
+buildCrypt spec = buildPlan spec (cryptPlan spec)
 
 -- | Build and fill a crypt laid out by some plan.
 buildPlan :: CryptSpec -> Plan -> Level
@@ -182,15 +273,59 @@ buildPlan (CryptSpec seed tier goal) pl = Level
   , lvLoot = loot
   , lvStart = (centreOf gateNode, 0)
   , lvCell = cellSize
-  , lvMapCell = \x z -> case stack x z of
-      [] -> 0
-      c : _ | cRoom c < 0 -> col Tan 8
-            | otherwise -> col Tan (11 + cFloor c * 0.5)
+  , lvStoreys = 1 + maximum (0 : [ k | (_, _, k) <- M.keys cells ])
+  , lvStorey = \q -> let (_, _, k) = nodeAt cells q in k
+  , lvMapCell = \k x z -> case (M.lookup (x, z, k) cells, M.lookup (x, z, k - 1) cells) of
+      (Just c, _) | isJust (cStairs c) -> flight c k
+                  | cRoom c < 0 -> col Tan 8
+                  | otherwise -> col Tan (12 + cFloor c - M.findWithDefault 0 k highest)
+      (_, Just c) | isJust (cStairs c) -> flight c (k - 1)
+                  | cCeil c > cFloor c + storeyRise -> col Tan 4  -- a drop into a hall
+      _ -> 0
+  , lvLead = lead . nodeAt cells
+  , lvWay = way
   }
   where
     cells = plCells pl
     chunks = V.toList (mkChunks (4 * cellSize) (concatMap cellTris (M.toList cells) ++ gate))
     props = [ Prop (STorch 0) x (y - 0.5) z 0.5 1 | (x, y, z) <- torches ]
+    -- Stairs are paler the higher they are.
+    flight c k = col Bone (6 + 3 * (cFloor c - M.findWithDefault 0 k highest + 1.5) / flightRise)
+    highest = M.fromListWith max [ (k, cFloor c) | ((_, _, k), c) <- M.toList cells, cStairs c == Nothing ]
+    -- The way out, or the near end of any stairs that come before it. For
+    -- someone already there, or on the stairs, it is the far end.
+    lead n = case next n of
+      Just q | onStairs n || onStairs q -> middle (over q)
+      _ -> ahead n
+      where
+        ahead q = case next q of
+          Just q' -> if onStairs q' then middle q else ahead q'
+          Nothing -> let (x, y, z) = middle q in (x, y, if q == gateNode then fromIntegral gz * cellSize else z)
+        over q = if onStairs q then maybe q over (next q) else q
+        next q = listToMaybe [ q' | Just d <- [M.lookup q outward], q' <- M.findWithDefault [] q links, M.lookup q' outward == Just (d - 1) ]
+        onStairs q = isJust (M.lookup q cells >>= cStairs)
+    outward = reachable cells gateNode
+    links = M.mapWithKey (\n _ -> nextTo cells n) cells
+
+    -- A few cells along the shortest way, once that is longer than a few cells.
+    way shut q to
+      | n == m = to
+      | otherwise = maybe (maybe to (along . drop 1) (search (const False))) (along . drop 1) (search blocked)
+      where
+        n = nodeAt cells q; m = nodeAt cells to
+        blocked c = or [ shut i | Just i <- [M.lookup c doorIn], c /= n ]
+        along ns = case drop 4 ns of c : _ : _ -> middle c; _ -> to
+        -- Outwards from the goal, keeping the next cell towards it for each.
+        search closed = go (80 :: Int) (M.singleton m m) [m]
+          where
+            go i seen front
+              | M.member n seen = Just (trace seen n)
+              | i == 0 || null front = Nothing
+              | otherwise = let (seen', front') = foldl (spread closed) (seen, []) front in go (i - 1) seen' front'
+        spread closed acc c = foldl (\(seen, new) c' -> if M.member c' seen || closed c' then (seen, new) else (M.insert c' c seen, c' : new)) acc (M.findWithDefault [] c links)
+        trace seen c = c : [ c'' | Just c' <- [M.lookup c seen], c' /= c, c'' <- trace seen c' ]
+    doorIn = M.fromList [ (nodeAt cells (dX d, dY d, dZ d), i) | (i, d) <- zip [0 ..] doors ]
+    middle n@(x, z, _) = (mid x, maybe 0 (\c -> floorIn c (mid x) (mid z)) (M.lookup n cells), mid z)
     portals = [Portal (mid gx) (maybe 0 cFloor (M.lookup gateNode cells)) (fromIntegral gz * cellSize) LeaveCrypt "Way out"]
     grid = V.fromList [ map snd (column cells (x, z)) | z <- [0 .. gridSize - 1], x <- [0 .. gridSize - 1] ]
     -- Every cell of a column, lowest first.
@@ -207,7 +342,7 @@ buildPlan (CryptSpec seed tier goal) pl = Level
 
     -- The way out is set into the near wall of the first room.
     gateNode@(gx, gz, _) = case plRooms pl of
-      ((_, Chamber x z k w _) : _) -> (x + w `div` 2, z, k)
+      ((_, c) : _) -> gateOf c
       [] -> plStart pl
     gate = case M.lookup gateNode cells of
       Just c -> let x0 = mid gx - 1.25; x1 = mid gx + 1.25; z = fromIntegral gz * cellSize + 0.03; y = cFloor c

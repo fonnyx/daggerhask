@@ -6,7 +6,7 @@ module Daggerhask.Game
   , Dest (..), destinations, journey, afterDark
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
-  , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
+  , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
 
@@ -99,7 +99,9 @@ data Guard = Guard
 -- | Openness (0..1) and whether it is heading open.
 data DoorState = DoorState !Float !Bool deriving (Eq, Show, Read)
 
-data Screen = Title | Playing | Sheet | Inventory | Automap | Travel !Int | Talk String String (Maybe Service) | Slain | Victory
+data Screen = Title | Playing | Sheet | Inventory
+  | Automap !Int  -- ^ of how many storeys above the player's
+  | Travel !Int | Talk String String (Maybe Service) | Slain | Victory
   deriving (Eq, Show, Read)
 
 -- | Where Recall goes back to, and what the place is called.
@@ -137,10 +139,11 @@ data Game = Game
   , gBlink :: !Float                   -- ^ seconds until the player can blink again
   , gMark :: Maybe Mark
   , gQuest :: Quest
-  , gSeen :: S.Set (Int, Int)          -- ^ explored crypt cells
+  , gSeen :: S.Set (Int, Int, Int)     -- ^ explored crypt cells: x, z and storey
   , gJob :: Maybe Job
   , gJobsDone, gJobsOffered :: !Int
   , gTown :: !Int                      -- ^ the settlement whose people are about
+  , gLayout :: !Int                    -- ^ see 'cryptLayout'
   , gRolls :: !Int                     -- ^ random numbers drawn so far
   } deriving (Eq, Show, Read)
 
@@ -205,7 +208,7 @@ newGame world seed = Game
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
   , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
-  , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gRolls = 0
+  , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gLayout = cryptLayout, gRolls = 0
   }
   where
     ((x, y, z), yaw) = lvStart (wWilds world)
@@ -223,9 +226,34 @@ mobsIn (CryptSpec _ tier goal) lv =
 itemsIn :: Level -> [Item]
 itemsIn lv = [ Item l x y z | (l, (x, y, z)) <- lvLoot lv ]
 
+-- | Changes whenever the same seed starts to give a different crypt, which is
+-- when what a saved game says about its crypt no longer fits.
+cryptLayout :: Int
+cryptLayout = 1
+
+-- | Put the crypt of a game saved with another layout back as it was before
+-- anyone went in, except that whatever the player went there for stays done.
+-- Whoever is inside finds themselves at the way out.
+relaid :: Game -> Game
+relaid g
+  | gLayout g == cryptLayout = g
+  | gArea g == Crypt = say "The passages are not as you remember them." (onPlayer atGate g') { gShots = [] }
+  | otherwise = g'
+  where
+    spec = cryptSpec g
+    crypt = buildCrypt spec
+    met = maybe (gQuest g `elem` [Recovered, Rewarded]) ((/= Underway) . jbState) (gJob g)
+    fallen ms = case ms of m : rest | met, hostile (mbLook m) -> m { mbHealth = 0, mbState = Dead } : rest; _ -> ms
+    ((x, y, z), yaw) = lvStart crypt
+    atGate p = p { plX = x, plY = y, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0 }
+    g' = g { gMobs = M.insert Crypt (fallen (mobsIn spec crypt)) (gMobs g)
+           , gItems = M.insert Crypt [ i | i <- itemsIn crypt, not (met && itLoot i == LootRelic) ] (gItems g)
+           , gDoors = M.empty, gSeen = S.empty, gLayout = cryptLayout
+           , gMark = if fmap mkArea (gMark g) == Just Crypt then Nothing else gMark g }
+
 -- | Parse a saved game, filling in fields that older versions did not have.
 readSave :: String -> Maybe Game
-readSave s0 = (if flat then grounded else id) <$> readMaybe (foldl upgrade (unready s0)
+readSave s0 = relaid . (if flat then grounded else id) <$> readMaybe (foldl upgrade (unready (if single then unseen s0 else s0))
   [ ("gCast = ", "Nothing, ", "gLog = ")
   , ("gGuard = ", "Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, ", "gCast = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
@@ -241,6 +269,7 @@ readSave s0 = (if flat then grounded else id) <$> readMaybe (foldl upgrade (unre
   , ("itY = ", "0.0, ", "itZ = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
+  , ("gLayout = ", "0, ", "gRolls = ")
   , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
   where
     -- Creatures and loot once had no height of their own, and there was only
@@ -249,6 +278,12 @@ readSave s0 = (if flat then grounded else id) <$> readMaybe (foldl upgrade (unre
     grounded g = g { gMobs = M.mapWithKey (\a -> map (\m -> m { mbY = ground a (mbX m) (mbZ m) })) (gMobs g)
                    , gItems = M.mapWithKey (\a -> map (\i -> i { itY = ground a (itX i) (itZ i) })) (gItems g) }
       where ground = groundOf . level (worldWith (cryptSpec g))
+    -- Crypts once had a single storey, which seen cells did not mention.
+    single = not ("gLayout = " `isInfixOf` s0)
+    unseen s | seen `isPrefixOf` s = seen ++ "fromList []" ++ drop 1 (dropWhile (/= ']') s)
+    unseen (c : t) = c : unseen t
+    unseen [] = []
+    seen = "gSeen = "
     -- Blink was once a spell to be readied like the others.
     unready s | blinking `isPrefixOf` s = "plSpell = Firebolt" ++ drop (length blinking) s
     unready (c : t) = c : unready t
@@ -541,9 +576,10 @@ step world dt inp g = case gScreen g of
   Inventory | inInventory inp || inBack inp -> g { gScreen = Playing }
             | Just n <- inChoice inp -> ready n g
             | otherwise -> g
-  Automap | inMap inp || inBack inp -> g { gScreen = Playing }
-          | inTravel inp -> unfold g
-          | otherwise -> g
+  Automap up | inMap inp || inBack inp -> g { gScreen = Playing }
+             | inTravel inp -> unfold g
+             | Just (_, dir) <- inPick inp, dir /= 0, let lv = level world (gArea g); storey = lvStorey lv (playerAt (gPlayer g)) -> g { gScreen = Automap (max (-storey) (min (lvStoreys lv - 1 - storey) (up + round (signum dir)))) }
+             | otherwise -> g
   Travel i | inTravel inp || inBack inp -> g { gScreen = Playing }
            | Just dir <- inPick inp -> g { gScreen = Travel (towards dir i g) }
            | inUse inp -> setOut world (destinations g !! max 0 (min (length (destinations g) - 1) i)) g { gScreen = Playing }
@@ -555,12 +591,12 @@ step world dt inp g = case gScreen g of
   Playing
     | inSheet inp -> g { gScreen = Sheet }
     | inInventory inp -> g { gScreen = Inventory }
-    | inMap inp -> g { gScreen = Automap }
+    | inMap inp -> g { gScreen = Automap 0 }
     | inTravel inp -> unfold g
     | Just n <- inChoice inp, gSwing g == Nothing -> live (ready n g)
     | otherwise -> live g
   where
-    live = checkDeath . checkQuarry . pickUp . explore . gather . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
+    live = checkDeath . checkQuarry . pickUp . explore world . gather . moveShots world dt . prowl world (gClock g) . moveMobs world dt . fight world dt inp
          . magic world inp . blink world inp . useThing world inp . moveDoors dt . movePlayer world dt inp . tick world dt
 
 tick :: World -> Float -> Game -> Game
@@ -581,7 +617,8 @@ inDanger :: World -> Game -> Bool
 inDanger world g = any (not . shMine) (gShots g) || any threat (mobsHere g)
   where
     p = gPlayer g
-    threat m = hostile (mbLook m) && mbState m `notElem` [Calm, Dead] && (d < 12 || d < 26 && seen)
+    -- Something on another storey is no danger until it comes into sight.
+    threat m = hostile (mbLook m) && mbState m `notElem` [Calm, Dead] && (d < 12 && not (storeysApart (mbY m) (plY p)) || d < 26 && seen)
       where
         d = distTo p (mobAt m)
         seen = sightline world g (headAt (mobAt m)) (headAt (playerAt p))
@@ -990,7 +1027,7 @@ checkQuarry g = case (gJob g, M.lookup Crypt (gMobs g)) of
 -- | Where the current quest leads, for the compass and map.
 objective :: World -> Game -> Maybe (Float, Float)
 objective world g
-  | gArea g == Crypt = if done then portal LeaveCrypt (wCrypt world) else Nothing
+  | gArea g == Crypt = if done then let (x, _, z) = lvLead (wCrypt world) (playerAt (gPlayer g)) in Just (x, z) else Nothing
   | otherwise = case gJob g of
       Just j | jbState j == Underway, Deliver i <- jbGoal j -> tavern (townAt i)
              | jbState j == Underway -> gate
@@ -1357,7 +1394,8 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
                       , abs (mbX q' - mbX q) + abs (mbZ q' - mbZ q) > 0.3 * speedOf l * dt ] of
           (q' : _) -> q'
           [] -> q
-        -- Towards the player, round whatever is in the way. The route is looked
+        -- Towards the player, or some way along if it is far to walk, round
+        -- whatever is in the way. The route is looked
         -- up again every so often, as everyone moves, and whenever it runs out.
         -- Creatures take turns at it, to spread the work.
         chase = case way of
@@ -1365,8 +1403,11 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
           [] -> walk toPlayer (speedOf l) m { mbPath = [] }
           where
             way | fracOf (mbAnim m / routeEvery + 0.38 * fromIntegral i) < dt / routeEvery || null left && not (null (mbPath m)) =
-                    route spotsAt (\q -> sightline world g (headAt q) (headAt (playerAt p))) (mobAt m) (playerAt p)
+                    if aim == playerAt p then route spotsAt (\q -> sightline world g (headAt q) (headAt (playerAt p))) (mobAt m) aim
+                      else case route spotsAt (const True) (mobAt m) aim of [] -> [(ax, az)]; ps -> ps
                 | otherwise = left
+            aim@(ax, _, az) | sees && not (storeysApart (mbY m) (plY p)) = playerAt p
+                            | otherwise = lvWay lv (\j -> doorOpenness g j < 0.6) (mobAt m) (playerAt p)
             left = dropWhile ((< 0.05) . distFrom) (mbPath m)
         distFrom (x, z) = sqrt ((mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int))
         spotsAt x z
@@ -1515,13 +1556,14 @@ pickUp g = foldl collect g { gItems = M.insert (gArea g) rest (gItems g) } taken
       LootRelic -> say "You have the Ashen Chalice! Return to the elder." h { gQuest = Recovered }
 
 -- | Mark crypt cells near the player as seen, for the automap.
-explore :: Game -> Game
-explore g
-  | gArea g /= Crypt || S.member (cx, cz) (gSeen g) && S.member (cx + 1, cz + 2) (gSeen g) = g
-  | otherwise = g { gSeen = foldr S.insert (gSeen g) [ (cx + i, cz + j) | i <- [-2 .. 2], j <- [-2 .. 2] ] }
+explore :: World -> Game -> Game
+explore world g
+  | gArea g /= Crypt || S.member (cx, cz, k) (gSeen g) && S.member (cx + 1, cz + 2, k) (gSeen g) = g
+  | otherwise = g { gSeen = foldr S.insert (gSeen g) [ (cx + i, cz + j, k) | i <- [-2 .. 2], j <- [-2 .. 2] ] }
   where
     p = gPlayer g
     cx = ffloor (plX p / 2.5); cz = ffloor (plZ p / 2.5)
+    k = lvStorey (wCrypt world) (playerAt p)
 
 checkDeath :: Game -> Game
 checkDeath g = if plHealth (gPlayer g) <= 0 then g { gScreen = Slain } else g

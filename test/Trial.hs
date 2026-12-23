@@ -1,5 +1,5 @@
--- | A small crypt of two storeys laid out by hand, to try what the generator
--- does not make yet.
+-- | A small crypt of two storeys laid out by hand, where tests know what is
+-- where.
 module Trial (trial) where
 
 import qualified Data.Map.Strict as M

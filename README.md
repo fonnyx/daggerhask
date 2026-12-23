@@ -42,6 +42,7 @@ sees files that have been `git add`ed.
 | Q, R | Cast the readied spell, change to the next one |
 | H | Drink a healing potion |
 | Tab, I, M | Character sheet, inventory, local map |
+| W, S | On a crypt's map: look at the level above or below |
 | T | Travel map: W A S D or arrows to choose, E to set out |
 | F5, F9 | Quicksave, quickload |
 | -, = | Volume down, up |
@@ -76,6 +77,20 @@ usually close by but sometimes near a neighbouring settlement. They grow more
 dangerous, and pay better, as you level and finish more of them. Deliveries are
 paid by the innkeeper on arrival; for anything else, go back to the tavern that gave you the job.
 The flame mark on the compass and maps shows where to go.
+
+## Crypts
+
+The way in is on the top level, and what you came for is on the bottom one. The
+story's crypt has two levels, as have jobs up to danger 3; jobs of danger 4 and up
+have three, and from danger 8 there are four. One or two stairs join each level to
+the next. Passages cross over and under each other, and some halls reach up
+through the level above, which looks down on them from bridges and ledges. You can
+jump down from those, but monsters will not.
+
+The map shows one level at a time. Stairs on it are paler the higher they climb,
+and dark squares are a drop into a hall below. Once you have what you came for,
+the compass leads you to the stairs and then to the way out. Loading a game saved
+before crypts had levels lays its crypt out afresh, but keeps your progress.
 
 ## Weapons
 
@@ -135,8 +150,9 @@ and ghouls slow.
 | Dead sorcerer | The story's crypt, and dangerous jobs | Throws fire |
 
 Whatever hunts you finds its way round corners, trees and other creatures, frozen
-ones included, so a single one in ice will not hold up the rest. Two abreast fill a
-corridor, and no monster opens doors.
+ones included, so a single one in ice will not hold up the rest. It will follow you up and down
+stairs, too, until you are 26 m away. Two abreast fill a corridor, and no monster
+opens doors, though it will go round by another way if there is one.
 
 ## Layout
 
