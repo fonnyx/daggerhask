@@ -52,9 +52,9 @@ paint t x y = case t of
     | otherwise -> col Brown (4.5 + 6 * tile 54 8 x y + 2 * grain 6 x y)
   TCobble       -> cobble x y
   TRock         -> col Stone (2 + 10 * tile 55 4 x y + 2 * grain 7 x y)
-  TTimber       -> timber x y
-  TTimberWindow -> window (timber x y) x y
-  TTimberDoor   -> doorway (timber x y) x y
+  TTimber       -> timber True x y
+  TTimberWindow -> window (timber True x y) x y
+  TTimberDoor   -> doorway (timber False x y) x y
   TAshlar       -> ashlar x y
   TAshlarWindow -> window (ashlar x y) x y
   TAshlarDoor   -> doorway (ashlar x y) x y
@@ -96,13 +96,21 @@ cobble x y = if edge < 1.4 then col Stone (2 + grain 9 x y)
 wood :: Ramp -> Float -> Int -> Int -> Word8
 wood ramp base x y = col ramp (base + 4 * (noise 71 32 (fromIntegral x / 2) (fromIntegral y / 12) - 0.5) + 1.5 * grain 10 x y)
 
-timber :: Int -> Int -> Word8
-timber x y
-  | x < 5 || y < 5 || y > 58 || brace = if shadow then col Brown 1.5 else wood Brown 4.4 (x + y) y
-  | otherwise = col Bone (9.6 + 3 * (tile 72 8 x y - 0.5) + 1.2 * grain 11 x y)
+-- | Plaster in an oak frame. Each side carries half a post, so neighbouring
+-- bays share a whole one and the corners of a building are never left bare.
+-- Braces run from the posts down to the bottom rail, clear of any window.
+timber :: Bool -> Int -> Int -> Word8
+timber braced x y
+  | side < 3 = if x == 2 then edge else wood Brown 4.4 x y
+  | y < 5 || y > 58 = if y == 4 || y == 63 then edge else wood Brown 4.4 y x
+  | braced && abs slant < 3 = if slant == -2 then edge else wood Brown 4.8 (slant + 8) y
+  | otherwise = col Bone (9.6 + 3 * (tile 72 8 x y - 0.5) + 1.2 * grain 11 x y - shade)
   where
-    brace = abs (x - (64 - y)) < 3 && y > 36
-    shadow = x == 4 || y == 4 || y == 59
+    side = min x (63 - x)
+    slant = side - (y - 36)
+    edge = col Brown 1.5
+    -- Shadow cast on the plaster by the timber above or to the left of it.
+    shade = if y == 5 || x == 3 || (braced && slant == -3) then 2 else 0
 
 window :: Word8 -> Int -> Int -> Word8
 window wall x y
