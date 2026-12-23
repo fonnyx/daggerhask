@@ -229,7 +229,7 @@ update ref dt events pressed = do
         , inTurn = mx * look + axis SDL.ScancodeRight SDL.ScancodeLeft * 2.2 * dt
         , inLook = -my * look + axis SDL.ScancodeUp SDL.ScancodeDown * 1.4 * dt
         , inRun = held SDL.ScancodeLShift || held SDL.ScancodeRShift, inJump = hit SDL.ScancodeSpace
-        , inUse = hit SDL.ScancodeE, inCast = hit SDL.ScancodeQ, inDrink = hit SDL.ScancodeH
+        , inUse = hit SDL.ScancodeE, inCast = hit SDL.ScancodeQ, inDrink = hit SDL.ScancodeH, inSpell = hit SDL.ScancodeR
         , inSwing = stroke, inGuard = buttons SDL.ButtonRight
         , inSheet = hit SDL.ScancodeTab, inInventory = hit SDL.ScancodeI, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape
         , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ]

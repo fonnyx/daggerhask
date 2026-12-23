@@ -15,7 +15,7 @@ data Sound
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
   | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant
   | DoorCreak | DoorThud | Gate
-  | CastFire | FireBurst
+  | CastFire | FireBurst | CastFrost | FrostBurst
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
   | BedDay | BedNight | BedCrypt   -- ^ looping ambience
   deriving (Eq, Ord, Show, Enum, Bounded)
@@ -138,6 +138,10 @@ synth s = case s of
   Gate -> finish 0.95 (echo 0.19 0.45 5 (mix [gain 0.35 creak, after 0.55 (gain 0.8 (knock 88 0.6)), after 0.55 (gain 2 $ shape (decay 0.25) (lowpass 600 (white 17 0.4)))]))
   CastFire -> finish 0.8 (mix [shape (swell 0.07 0.55) (sweep 18 0.55 350 1500), gain 0.35 (shape (swell 0.05 0.5) (lowpass 260 (white 19 0.5))), gain 0.05 (tone 0.4 (\t -> swell 0.05 0.4 t * sin (2 * pi * (700 * t + 900 * t * t))))])
   FireBurst -> finish 0.95 (mix [gain 0.4 (knock 95 0.4), gain 2 $ shape (decay 0.5) (lowpass 750 (white 20 0.7)), gain 0.25 (shape (\t -> decay 0.6 t * (if hash 24 (ffloor (t * 400)) 0 > 0.8 then 1 else 0.1)) (highpass 1800 (white 25 0.7)))])
+  -- A breath of cold air under a rising shimmer, then ice snapping shut.
+  CastFrost -> finish 0.7 (mix [shape (swell 0.1 0.6) (highpass 1200 (sweep 28 0.6 1200 4200)), gain 0.12 (shape (swell 0.12 0.6) (mix [ tone 0.6 (\t -> sin (2 * pi * (f * t + 500 * t * t))) | f <- [1500, 2270, 3010] ]))])
+  FrostBurst -> finish 0.85 (mix ([gain 0.3 (knock 140 0.2), gain 0.9 (shape (decay 0.12) (highpass 1600 (white 29 0.2)))]
+    ++ [ after (0.3 * hash 25 k 0 ^ (2 :: Int)) (gain (0.35 - 0.02 * fromIntegral k) (bell (1900 + 2600 * hash 26 k 0) 0.35)) | k <- [0 .. 9] ]))
   Coins -> finish 0.55 (mix [ after d (gain g (bell f 0.3)) | (d, f, g) <- [(0, 3100, 1), (0.05, 3900, 0.8), (0.085, 3450, 0.7), (0.15, 4300, 0.5), (0.2, 3250, 0.4)] ])
   Glass -> finish 0.5 (mix [bell 2100 0.35, after 0.06 (gain 0.5 (bell 2780 0.3))])
   Drink -> finish 0.7 (mix [ after (0.17 * i) (tone 0.13 (\t -> swell 0.03 0.12 t * sin (2 * pi * ((230 + 40 * i) * t + 1100 * t * t)))) | i <- [0 .. 3] ])

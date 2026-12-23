@@ -86,6 +86,17 @@ drawHud world fr g = case gScreen g of
       gauge 8 Red (plHealth p / plMaxHealth p)
       gauge 17 Leaf (plFatigue p / plMaxFatigue p)
       gauge 26 Blue (plMagicka p / plMaxMagicka p)
+      spellMark
+    -- The readied spell, dim when there is not enough magicka for it.
+    spellMark = do
+      bevel fr 35 180 13 13
+      fillRect fr 36 181 11 11 1
+      let faint = if plMagicka p < spellCost (plSpell p) then 7 else 0
+          (ramp, rows) = case plSpell p of
+            Firebolt -> (Fire, ["    1    ", "   12    ", "   121   ", "  1232 1 ", " 1233211 ", " 1234321 ", " 1234321 ", "  12321  ", "   111   "])
+            Frostbind -> (Sky, ["    3    ", " 2  4  2 ", "  2 4 2  ", "   242   ", "344444443", "   242   ", "  2 4 2  ", " 2  4  2 ", "    3    "])
+      forM_ (zip [0 ..] rows) $ \(j, row) -> forM_ (zip [0 ..] row) $ \(i, c) ->
+        when (c /= ' ') $ putPx fr (37 + i) (182 + j) (col ramp (5 + 2.5 * fromIntegral (fromEnum c - fromEnum '0') - faint))
     gauge x ramp frac = do
       let h = 48; filled = max 0 (min h (round (frac * fromIntegral h)))
       bevel fr (x - 1) (screenH - 9 - h) 8 (h + 2)
@@ -105,7 +116,7 @@ titleCard fr = do
   drawCentered fr 154 gold "Press E to begin"
   where
     keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, Space", "run, jump"), ("Left click, drag", "swing, aimed swing")
-               , ("Right button", "block"), ("E   Q   H", "use, firebolt, potion"), ("Tab  I  M  T", "sheet, pack, map, travel"), ("F5  F9  -  =  Esc", "save, load, volume, quit") ]
+               , ("Right button", "block"), ("E  Q  R  H", "use, cast, spell, potion"), ("Tab  I  M  T", "sheet, pack, map, travel"), ("F5  F9  -  =  Esc", "save, load, volume, quit") ]
     -- Double-size lettering drawn by stretching a scratch frame.
     big y s = do
       tmp <- newFrame
@@ -162,9 +173,9 @@ sheet fr g = do
   panel fr 50 22 220 156
   drawCentered fr 32 gold ("Wanderer, level " ++ show (charLevel p))
   forM_ (zip [0 ..] rows) $ \(i, (k, v)) -> unless (null k) $ do
-    drawTextShadow fr 66 (46 + i * 9) dimText k
-    drawTextShadow fr 160 (46 + i * 9) parchment v
-  forM_ (zip [0 ..] (wrapText 190 (questLine g))) $ \(i, l) -> drawTextShadow fr 66 (152 + i * 10) gold l
+    drawTextShadow fr 66 (44 + i * 9) dimText k
+    drawTextShadow fr 160 (44 + i * 9) parchment v
+  forM_ (zip [0 ..] (wrapText 190 (questLine g))) $ \(i, l) -> drawTextShadow fr 66 (155 + i * 10) gold l
   where
     p = gPlayer g
     of' a b = show (ceiling a :: Int) ++ " / " ++ show (round b :: Int)
@@ -173,7 +184,7 @@ sheet fr g = do
     two n = (if n < 10 then "0" else "") ++ show n
     rows = [ ("Health", of' (plHealth p) (plMaxHealth p)), ("Fatigue", of' (plFatigue p) (plMaxFatigue p)), ("Magicka", of' (plMagicka p) (plMaxMagicka p))
            , ("Weapon skill", pct (plBlade p)), ("Athletics", pct (plAthletics p)), ("Destruction", pct (plDestruction p))
-           , ("Weapon", weaponName (plWeapon p)), ("Armour", armourName (plArmour p))
+           , ("Weapon", weaponName (plWeapon p)), ("Armour", armourName (plArmour p)), ("Spell", spellName (plSpell p))
            , ("Gold", show (plGold p)), ("Healing potions", show (plPotions p))
            , ("Time", "Day " ++ show (minutes `div` 1440 + 1) ++ ", " ++ two (minutes `div` 60 `mod` 24) ++ ":" ++ two (minutes `mod` 60)) ]
 

@@ -92,7 +92,7 @@ renderView assets world fr time g = do
   -- Bolts kindle small in the hand and swell to full size as they leave it.
   forM_ (gShots g) $ \s -> do
     let size = 0.6 * min 1 (0.3 + 5 * (shotLife - shLife s))
-    billboard (SFire (flicker (shX s))) (shX s) (shY s - size / 2) (shZ s) size size 2
+    billboard ((case shSpell s of Firebolt -> SFire; Frostbind -> SFrost) (flicker (shX s))) (shX s) (shY s - size / 2) (shZ s) size size 2
   when outdoors drawSky
   where
     p = gPlayer g
@@ -150,6 +150,7 @@ renderView assets world fr time g = do
     drawMob m
       -- A waiting mimic looks like any other gold, but for the odd blink.
       | l == LMimic && mbState m == Calm = billboard (SLure (if fracOf (time / 4 + mbX m) < 0.09 then 1 else 0)) (mbX m) ground (mbZ m) 0.7 0.7 0.9
+      | Frozen _ <- mbState m = billboard (SIce l frame) (mbX m) (ground + hover) (mbZ m) w h 1.2
       | otherwise = billboard (SMob l frame) (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.3; _ -> 0.85)
       where
         l = mbLook m
@@ -169,6 +170,7 @@ renderView assets world fr time g = do
                      | otherwise -> FIdle
           Reeling _ -> FIdle
           Hunting -> walking
+          Frozen _ -> walking  -- stopped in mid-stride, as its clock is
           Calm | mbAnim m == 0 -> FIdle
                | l /= LWolf && l `elem` monsters -> FIdle
                | otherwise -> walking

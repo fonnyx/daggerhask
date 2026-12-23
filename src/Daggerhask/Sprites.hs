@@ -5,6 +5,7 @@ module Daggerhask.Sprites
   ) where
 
 import qualified Data.Vector as V
+import qualified Data.Vector.Unboxed as U
 import Data.Word (Word8)
 
 import Daggerhask.Noise
@@ -24,17 +25,19 @@ data MobFrame = FIdle | FWalkA | FWalkB | FWindup | FStrike | FCorpse
 data Sprite
   = SOak | SPine | SBirch | SBush | SBoulder | SBarrel
   | SReeds | SDeadTree | SHeather | SSign
-  | STorch !Int | SFire !Int | SGold | SPotion | SRelic
+  | STorch !Int | SFire !Int | SFrost !Int | SGold | SPotion | SRelic
   | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1
   | SMob !Look !MobFrame
+  | SIce !Look !MobFrame  -- ^ the same, frozen stiff
   deriving (Eq, Ord, Show)
 
 -- | Every sprite the game can show, for building a cache up front.
 allSprites :: [Sprite]
 allSprites =
   [SOak, SPine, SBirch, SBush, SBoulder, SBarrel, SReeds, SDeadTree, SHeather, SSign, SGold, SPotion, SRelic]
-  ++ [ f i | f <- [STorch, SFire, SLure], i <- [0, 1] ]
+  ++ [ f i | f <- [STorch, SFire, SFrost, SLure], i <- [0, 1] ]
   ++ [ SMob l f | l <- monsters ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
+  ++ [ SIce l f | l <- monsters, f <- [FIdle, FWalkA, FWalkB] ]
 
 -- Painted back to front; coordinates are texels, y down.
 data Prim
@@ -80,6 +83,16 @@ shadeAt ix iy prim = case prim of
           t = max 0 (min 1 (((x - x1) * dx + (y - y1) * dy) / len2))
       in (t, ((x - x1) * dy - (y - y1) * dx) / sqrt len2)
 
+-- | A texel seen through ice: blue-white by brightness, with streaks of frost.
+iced :: Int -> Int -> Word8 -> Word8
+iced w i c
+  | c == 0 = 0
+  | otherwise = col Sky (3 + 14 * bright + (if noise 9 1024 (fromIntegral (x + y) / 2) (fromIntegral (x - y) / 9) > 0.68 then 3 else 0))
+  where
+    (y, x) = i `quotRem` w
+    (r, g, b) = paletteRGB U.! fromIntegral c
+    bright = fromIntegral (3 * r + 6 * g + b) / 2550
+
 render :: Int -> Int -> [Prim] -> Texture
 render w h prims = mkTexture w h (\x y -> firstHit [ shadeAt x y p | p <- topFirst ])
   where
@@ -108,6 +121,9 @@ sprite s = case s of
     [ Bar Grey 4 16 60 3 16 34 5, Cap Brown 5 16 36 4 16 28 5
     , Glow Fire 4 (15 + j f) 20 8 13, Glow Fire 8 (16 - j f) 23 5 8, Glow Fire 11 16 25 3 4 ]
   SFire f -> render 32 32 [Glow Fire 3 16 16 14 13, Glow Fire 7 (15 + j f) (16 - j f) 9 9, Glow Fire 11 16 16 5 5]
+  -- A star of ice needles, turning as it flies.
+  SFrost f -> render 32 32 (Glow Blue 4 16 16 12 12 : [ Bar Sky 10 16 16 2.4 (16 + 15 * cos a) (16 + 15 * sin a) 0.5 | k <- [0 .. 5], let a = (k + 0.5 * j f) * pi / 3 ] ++ [Glow Sky 10 16 16 5 5])
+  SIce l f -> let t = sprite (SMob l f) in t { tPix = U.imap (iced (tW t)) (tPix t) }
   SGold -> render 32 32 coins
   SLure f -> render 32 32 (coins ++ concat [ [Ell Red 3 x 25 2.4 1.7, Glow Fire 10 x 25 1.3 1.1] | f == 1, x <- [12, 20] ])
   SPotion -> render 32 32 [Ell Red 8 16 23 7 7, Cap Sky 9 16 16 2.5 16 11 2.5, Cap Brown 8 16 10 2.6 16 8 2.6, Glow Grey 12 13 20 1.6 2]

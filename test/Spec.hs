@@ -51,6 +51,10 @@ tests =
     , ("combat: monsters can kill the player", monstersKill)
     , ("combat: a firebolt hurts what it hits", boltHurts)
     , ("combat: firebolts need a moment between casts", castsWait)
+    , ("frostbind: holds a creature still and harmless, then lets it go", frostHolds)
+    , ("frostbind: stops a blow, a wolf's flight and a gravecaller's rite", frostInterrupts)
+    , ("frostbind: maces crack the ice, other weapons do not", frostBrittle)
+    , ("casting: spells take turns in the hand, each at its own cost", spellsSwitch)
     , ("blocking: a timed block costs nothing and staggers the attacker", timedBlockWorks)
     , ("blocking: a held block softens blows but tires, until it gives way", heldBlockWorks)
     , ("blocking: only from the front, and not in mid-swing", blockLimits)
@@ -70,7 +74,7 @@ tests =
     , ("magicka: refills quickly in safety, slowly when hunted", magickaWorks)
     , ("casting: the hand appears, then goes away", castShows)
     , ("saves: games saved by older versions still load", oldSaveLoads)
-    , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) (start : questDone : map snd (take 2 jobRun)))
+    , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) (start : iced : questDone : map snd (take 2 jobRun)))
     , ("services: resting takes gold, heals and advances to morning", restWorks)
     , ("services: resting until night wakes you at the next nightfall", nightRestWorks)
     , ("shop: gear can be bought once, and only with enough gold", shopWorks)
@@ -121,6 +125,10 @@ questSeeds = [11, 1, 2]
 world :: World
 world = buildWorld seed
 
+-- | With a spell in the air and a monster in ice.
+iced :: Game
+iced = (facing LGhoul 3) { gShots = [Shot 1 2 3 4 5 6 shotLife Frostbind True], gMobs = M.map (map (\m -> m { mbState = Frozen 2.5 })) (gMobs (facing LGhoul 3)) }
+
 start :: Game
 start = (newGame world seed) { gScreen = Playing }
 
@@ -145,7 +153,7 @@ fuzz n = go (1500 :: Int) (if even n then start else inCrypt world start)
              in not (lvSolid lv (plX p) (plZ p)) && plY p >= lvFloor lv (plX p) (plZ p) - 0.7
     inputs k = let r i = hash n (k `div` 12) i in noInput
       { inForward = if r 1 < 0.8 then 1 else -1, inStrafe = r 2 * 2 - 1, inTurn = (r 3 - 0.5) * 0.2, inRun = r 4 < 0.5
-      , inJump = r 5 < 0.2, inUse = hash n k 6 < 0.1, inCast = hash n k 7 < 0.05, inSwing = if r 8 < 0.3 then Just SwingLeft else Nothing, inGuard = r 9 < 0.3 }
+      , inJump = r 5 < 0.2, inUse = hash n k 6 < 0.1, inCast = hash n k 7 < 0.05, inSpell = hash n k 9 < 0.02, inSwing = if r 8 < 0.3 then Just SwingLeft else Nothing, inGuard = r 9 < 0.3 }
 
 -- | Every obstacle on the surface with its prop, found through the level.
 obstacles :: [(Prop, Obstacle)]
@@ -184,7 +192,7 @@ doorsClear = null [ () | (x, z, r) <- [ (ptX q, ptZ q, 1.5) | q <- lvPortals lv 
 obstaclesStopBolts = and [ stopped o (atHeight (-0.4)) && not (stopped o (atHeight 0.4)) | (p, o) <- samples, pSprite p == SBoulder, let atHeight = (obTop o +) ]
   where
     -- Does a level bolt from three metres south vanish before it gets past?
-    stopped o y = null [ () | g <- take 12 (iterate (step world 0.04 noInput) (beside o 0 (-5) pi) { gShots = [Shot (obX o) y (obZ o - 3) 0 0 13 shotLife True] })
+    stopped o y = null [ () | g <- take 12 (iterate (step world 0.04 noInput) (beside o 0 (-5) pi) { gShots = [Shot (obX o) y (obZ o - 3) 0 0 13 shotLife Firebolt True] })
                        , s <- gShots g, shZ s > obZ o + 1.5 ]
 
 immortal :: Game -> Game
@@ -209,6 +217,54 @@ castsWait = map spent [1, early, late] == [1, 1, 2]
     spent n = length [ () | g <- take n (drop 1 (iterate (step world 0.05 noInput { inCast = True }) start)), gCast g == Just 0 ]
     early = floor (castCooldown / 0.05) - 1
     late = ceiling (castCooldown / 0.05) + 3
+
+-- | With Frostbind in hand.
+frosty :: Game -> Game
+frosty g = g { gPlayer = (gPlayer g) { plSpell = Frostbind } }
+
+frozen :: Mob -> Bool
+frozen m = case mbState m of Frozen _ -> True; _ -> False
+
+frostHolds, frostInterrupts, frostBrittle, spellsSwitch :: Bool
+-- A ghoul walks up, is caught, stands still unhurt, and then comes on.
+frostHolds = length held > 50 && length held < 90 && same (map (\m -> (mbX m, mbZ m, mbAnim m, mbHealth m)) held)
+    && any ((== Hunting) . mbState) thawed && any ((> 0) . gHurt) after'
+    && all ((== 0) . gHurt) (takeWhile (any frozen . cryptMobs) (dropWhile (not . any frozen . cryptMobs) gs))
+  where
+    gs = waiting 400 (step world 0.05 noInput { inCast = True } (frosty (facing LGhoul 3)))
+    held = filter frozen (concatMap cryptMobs gs)
+    after' = dropWhile (any frozen . cryptMobs) (dropWhile (not . any frozen . cryptMobs) gs)
+    thawed = concatMap cryptMobs (take 2 after')
+    same xs = and (zipWith (==) xs (drop 1 xs))
+frostInterrupts = harmless (struckIn 0.3 False start) && not (harmed (chilled (struckIn 0.1 False start)))
+    && still (chilled (onRoad 9 [(LWolf, 0, 4, Hunting)]))
+    && raises rite && not (raises (chilled rite))
+  where
+    -- Cast in time at a ghoul drawing back.
+    harmless g = not (harmed (step world 0.05 noInput { inCast = True } (frosty g))) && harmed g
+    harmed g = any ((> 0) . gHurt) (waiting 30 g)
+    chilled g = g { gMobs = M.map (map (\m -> if mbState m == Dead then m else m { mbState = Frozen 3 })) (gMobs g) }
+    raises g = any ((> 1) . length . filter ((/= Dead) . mbState) . cryptMobs) (take 60 (iterate (step world 0.05 noInput) g))
+    still g = let at h = [ (mbX m, mbZ m) | m <- mobsOf LWolf h ] in at (waiting 40 g !! 39) == at g
+    rite = let g = facing LCaller 3; p = gPlayer g
+           in g { gMobs = M.insert Crypt [Mob LCaller (plX p) (plZ p + 2.5) 30 5.9 0 Hunting, Mob LSkeleton (plX p + 0.8) (plZ p + 1.2) 0 0 0 Dead] (gMobs g) }
+frostBrittle = and [ near' 1.5 (dealt w True / dealt w False) | w <- [IronMace, SteelMace, SilverMace] ]
+    && and [ near' 1 (dealt w True / dealt w False) | w <- [IronSword, SilverDagger] ]
+  where
+    near' a b = abs (a - b) < 0.01
+    dealt :: Weapon -> Bool -> Float
+    dealt w cold = let g = armed w (facing LSkeleton 1.5)
+                       g' = g { gMobs = M.map (map (\m -> m { mbHealth = 5000, mbState = if cold then Frozen 999 else Striking 999 })) (gMobs g) }
+                   in sum [ 5000 - mbHealth m | m <- cryptMobs (last (swinging 200 g')) ]
+spellsSwitch = map (plSpell . gPlayer) [start, once, turn once] == [Firebolt, Frostbind, Firebolt]
+    && spent start == 8 && spent once == 12 && map shSpell (gShots (cast once)) == [Frostbind]
+    && null (gShots (cast (poor once))) && length (gShots (cast (poor start))) == 1
+  where
+    turn = step world 0.01 noInput { inSpell = True }
+    once = turn start
+    cast = step world 0.01 noInput { inCast = True }
+    spent g = round (plMagicka (gPlayer g) - plMagicka (gPlayer (cast g))) :: Int
+    poor g = g { gPlayer = (gPlayer g) { plMagicka = 10 }, gMobs = M.fromList [(Wilds, [Mob LGhoul 256 262 9 0 0 Hunting])] }
 
 -- | A ghoul about to land a blow, with the player's back to it or not.
 struckIn :: Float -> Bool -> Game -> Game
@@ -266,7 +322,7 @@ fireBlocked = hurtBy 0.1 == 0 && hurtBy 0.4 > 0.7 * hurtBy 0 && hurtBy 0.4 < hur
     burnt t = drop 1 (scanl (\g k -> step world 0.01 noInput { inGuard = t > 0 && fromIntegral k * 0.01 >= 0.5 - t } g) fired [0 .. 160 :: Int])
     fired = let g = facing LLich 6; p = gPlayer g
             in g { gMobs = M.map (map (\m -> m { mbHealth = 500, mbState = Striking 99 })) (gMobs g)
-                 , gShots = [Shot (plX p) (plY p + 1.3) (plZ p + 0.6 + 8 * 0.505) 0 0 (-8) shotLife False] }
+                 , gShots = [Shot (plX p) (plY p + 1.3) (plZ p + 0.6 + 8 * 0.505) 0 0 (-8) shotLife Firebolt False] }
 
 strokesWork = run False [(True, False, True, 0, 0), (False, False, True, 5, 0), (False, True, False, 0, 0)] == [SwingUp]
     && run False [(True, True, False, 0, 0)] == [SwingUp]
@@ -386,13 +442,19 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard (show start)]
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell]
+    && readSave (strip shot (strip shot (strip spell (show flying)))) == Just flying
     -- Whatever was in hand is kept, beside the sword everyone began with.
     && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } }))) == Just [IronSword, SilverSword]
   where
     guard = "gGuard = Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, "
     noCast = strip "gCast = Nothing, " noGear
-    noTown = strip "gTown = 0, " (show start)
+    spell = "plSpell = Firebolt, "
+    shot = "shSpell = Firebolt, "
+    -- Saved with several bolts in the air.
+    flying = start { gShots = [ Shot 1 2 3 4 5 6 shotLife Firebolt mine | mine <- [True, False] ] }
+    noSpell = strip spell (show start)
+    noTown = strip "gTown = 0, " noSpell
     noPack = strip "plPack = [IronSword], " noTown
     noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
     noGear = strip "plWeapon = IronSword, plArmour = Clothes, " noJobs
@@ -502,6 +564,8 @@ missingCues =
       , ("a mimic", heard noInput 60 (facing LMimic 1.4), [MimicSnarl])
       , ("a gravecaller", heard noInput 200 (facing LCaller 3), [CallerChant])
       , ("a firebolt", heard noInput { inCast = True } 1 empty ++ heard noInput 40 (step world 0.05 noInput { inCast = True } empty), [CastFire, FireBurst])
+      , ("frostbind", heard noInput { inCast = True } 1 (frosty empty) ++ heard noInput 40 (step world 0.05 noInput { inCast = True } (frosty empty)), [CastFrost, FrostBurst])
+      , ("a creature breaking free", heard noInput 2 (facing LRat 5) { gMobs = M.map (map (\m -> m { mbState = Frozen 0.05 })) (gMobs (facing LRat 5)) }, [FrostBurst])
       , ("a held block", heard noInput { inGuard = True } 60 (facing LRat 1.5), [Clang])
       , ("a timed block", heard noInput { inGuard = True } 4 (struckIn 0.1 False start), [Parry])
       , ("drinking", heard noInput { inDrink = True } 1 start, [Drink])

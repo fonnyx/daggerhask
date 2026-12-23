@@ -4,7 +4,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), spellName, spellCost, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
@@ -48,6 +48,10 @@ level w Crypt = wCrypt w
 data Armour = Clothes | Leather | Chain | Plate
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
+-- | What the casting hand can throw.
+data Spell = Firebolt | Frostbind
+  deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
 data Player = Player
   { plX, plY, plZ, plYaw, plPitch, plVelY, plBob :: !Float
   , plHealth, plMaxHealth, plFatigue, plMaxFatigue, plMagicka, plMaxMagicka :: !Float
@@ -55,19 +59,20 @@ data Player = Player
   , plWeapon :: !Weapon    -- ^ the one in hand
   , plPack :: [Weapon]     -- ^ weapons owned, oldest first; see 'carried'
   , plArmour :: !Armour
+  , plSpell :: !Spell      -- ^ the one that casting throws
   , plBlade, plAthletics, plDestruction :: !Float  -- ^ skills, rising with use
   } deriving (Eq, Show, Read)
 
--- | Seconds left of drawing back for a blow, of recovering from one, or of
--- being off balance after the player turned one aside.
-data MobState = Calm | Hunting | Winding !Float | Striking !Float | Reeling !Float | Dead
+-- | Seconds left of drawing back for a blow, of recovering from one, of being
+-- off balance after the player turned one aside, or of being held in ice.
+data MobState = Calm | Hunting | Winding !Float | Striking !Float | Reeling !Float | Frozen !Float | Dead
   deriving (Eq, Show, Read)
 
 data Mob = Mob
   { mbLook :: !Look, mbX, mbZ, mbHealth, mbAnim, mbYaw :: !Float, mbState :: !MobState }
   deriving (Eq, Show, Read)
 
-data Shot = Shot { shX, shY, shZ, shDX, shDY, shDZ, shLife :: !Float, shMine :: !Bool }
+data Shot = Shot { shX, shY, shZ, shDX, shDY, shDZ, shLife :: !Float, shSpell :: !Spell, shMine :: !Bool }
   deriving (Eq, Show, Read)
 
 data Item = Item { itLoot :: !Loot, itX, itZ :: !Float } deriving (Eq, Show, Read)
@@ -126,6 +131,7 @@ data Input = Input
   { inForward, inStrafe :: !Float      -- ^ -1..1
   , inTurn, inLook :: !Float           -- ^ radians this step
   , inRun, inJump, inUse, inCast, inDrink :: !Bool
+  , inSpell :: !Bool                   -- ^ change to the next spell
   , inSwing :: Maybe SwingDir
   , inGuard :: !Bool                   -- ^ held, not just pressed
   , inSheet, inInventory, inMap, inBack :: !Bool
@@ -135,7 +141,7 @@ data Input = Input
   }
 
 noInput :: Input
-noInput = Input 0 0 0 0 False False False False False Nothing False False False False False Nothing False Nothing
+noInput = Input 0 0 0 0 False False False False False False Nothing False False False False False Nothing False Nothing
 
 -- | What the button for swinging has done since it was pressed.
 data Drag = Drag
@@ -176,7 +182,7 @@ newGame world seed = Game
   { gSeed = seed, gArea = Wilds
   , gPlayer = Player { plX = x, plY = lvFloor (wWilds world) x z, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
                      , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
-                     , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plBlade = 32, plAthletics = 25, plDestruction = 28 }
+                     , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plBlade = 32, plAthletics = 25, plDestruction = 28 }
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
@@ -206,16 +212,19 @@ readSave s0 = readMaybe (foldl upgrade s0
   , ("gGuard = ", "Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, ", "gCast = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
+  , ("plSpell = ", "Firebolt, ", "plBlade = ")
+  , ("shSpell = ", "Firebolt, ", "shMine = ")
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
   , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
   where
-    -- If a field is missing, put it and its value in front of the next field.
+    -- If a field is missing, put it and its value in front of the next field,
+    -- everywhere that one appears.
     upgrade s (field, value, next)
       | field `isInfixOf` s = s
       | otherwise = insert s
       where
-        insert t | next `isPrefixOf` t = field ++ value ++ t
+        insert t | next `isPrefixOf` t = field ++ value ++ next ++ insert (drop (length next) t)
         insert (c : t) = c : insert t
         insert [] = []
 
@@ -312,13 +321,15 @@ weakness t l = case (l, t) of
   _ -> 1
 
 -- | A weapon's multiplier against a creature, and what the player notices.
-weaponBite :: Weapon -> Look -> (Float, Maybe String)
-weaponBite w l
+weaponBite :: Weapon -> Mob -> (Float, Maybe String)
+weaponBite w m
   | l == LWraith && material /= Silver = (0.3 * weak, Just ("Your " ++ kind ++ " passes through it like smoke."))
+  | Frozen _ <- mbState m, damageType w == Bludgeoning = (1.5 * weak, Just ("The ice cracks under your " ++ kind ++ "."))
   | weak < 1 = (weak, Just (if l `elem` [LSkeleton, LLich, LCaller] then "Your " ++ kind ++ " glances off the bone." else "Your " ++ kind ++ " does it little harm."))
   | weak > 1 = (weak, Just (if damageType w == Bludgeoning then "Bones crack under your " ++ kind ++ "." else "Your " ++ kind ++ " bites deep."))
   | otherwise = (1, Nothing)
   where
+    l = mbLook m
     (k, material) = weaponMake w
     kind = map toLower (show k)
     weak = weakness (damageType w) l
@@ -876,15 +887,30 @@ castTime = 0.5
 castCooldown :: Float
 castCooldown = 1
 
+spellName :: Spell -> String
+spellName = show
+
+-- | Magicka used by a casting.
+spellCost :: Spell -> Float
+spellCost s = case s of Firebolt -> 8; Frostbind -> 12
+
+-- | Seconds that Frostbind holds a creature, growing with skill.
+frostTime :: Player -> Float
+frostTime p = 3 + plDestruction p / 50
+
 magic :: World -> Input -> Game -> Game
-magic world inp g = drink (cast g)
+magic world inp g0 = drink (cast g)
   where
+    g | inSpell inp = say (spellName next ++ " readied.") (onPlayer (\q -> q { plSpell = next }) g0)
+      | otherwise = g0
+    next = let s = plSpell (gPlayer g0) in if s == maxBound then minBound else succ s
     p = gPlayer g
+    spell = plSpell p
     cast h | not (inCast inp) || gCast h /= Nothing = h
-           | plMagicka p < 8 = say "You do not have enough magicka." h
+           | plMagicka p < spellCost spell = say "You do not have enough magicka." h
            | otherwise = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
-               (onPlayer (\q -> q { plMagicka = plMagicka q - 8 }) h { gShots = bolt : gShots h, gCast = Just 0 })
-    bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife True
+               (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost spell }) h { gShots = bolt : gShots h, gCast = Just 0 })
+    bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
       where k = 13 / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
     lv = level world (gArea g)
     (sy, cy, sp, cp) = (sin (plYaw p), cos (plYaw p), sin (plPitch p), cos (plPitch p))
@@ -940,7 +966,7 @@ swinging world dt inp g = case gSwing g of
             (r1, h1) = roll h; (r2, h2) = roll h1
             (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, 1)
             chance = (plBlade p + 35 + accuracy - armourOf (mbLook m)) / 100
-            (bite, feel) = weaponBite (plWeapon p) (mbLook m)
+            (bite, feel) = weaponBite (plWeapon p) m
             (least, spread) = baseDamage
             dmg = (least + spread * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150) * bite
         in if r1 < chance
@@ -1064,6 +1090,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
   where
     act g (i, m0)
       | mbState m0 == Dead || d > 60 = g
+      | Frozen t <- mbState m0 = put m0 { mbState = if t > dt then Frozen (t - dt) else Hunting } g
       | l == LWolf && not (wolvesBold g) = put (flee m { mbState = Calm }) g
       | hostile l = hunt
       | otherwise = wander
@@ -1121,7 +1148,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
           Reeling t
             | t > dt -> put (if t > reelTime - 0.25 then (walk (toPlayer + pi) 1 m) { mbYaw = mbYaw m } else m) { mbState = Reeling (t - dt) } g
             | otherwise -> put m { mbState = Hunting } g
-          Dead -> g
+          _ -> g  -- the frozen and the dead were dealt with above
         block = guardAgainst (mbX m) (mbZ m) g
         -- A wraith's touch drains magicka.
         sap | l == LWraith = say "The wraith's touch drains your magicka." . onPlayer (\q -> q { plMagicka = max 0 (plMagicka q - 12) })
@@ -1140,7 +1167,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
         raise j h = say "The gravecaller raises the dead!"
           (setMobs [ if k == j then o { mbState = Hunting, mbHealth = 0.5 * maxHealthOf (mbLook o) } else o | (k, o) <- zip [0 ..] (mobsHere h) ] h)
         hex = let k = 8 / max 0.1 d; y = lvFloor lv (mbX m) (mbZ m) + 1.5
-              in Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife False
+              in Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife Firebolt False
         wander
           | l == LElder || gArea g == Crypt || d < 3 = put m { mbAnim = 0 } g
           | otherwise =
@@ -1174,9 +1201,11 @@ moveShots world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
     lv = level world (gArea g0)
     go g s
       | shLife s <= 0 || stopsBolt world g x y z = g
-      | shMine s, i : _ <- struckAt lv g x y z = damageMob i dmg g'
+      | shMine s, i : _ <- struckAt lv g x y z = case shSpell s of
+          Firebolt -> damageMob i dmg g'
+          Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
       | not (shMine s), distTo p x z < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
-          TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife True : gShots g })
+          TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife (shSpell s) True : gShots g })
           HeldBlock -> takeOnGuard 0.8 burn g'  -- steel does little against flames
           Unguarded -> hurtPlayer burn g'
       | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }

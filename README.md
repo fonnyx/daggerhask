@@ -38,7 +38,8 @@ sees files that have been `git add`ed.
 | Hold right button | Block with your weapon |
 | E | Talk, open, enter |
 | 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
-| Q, H | Firebolt (once a second at most), healing potion (magicka refills quickly when nothing is hunting you) |
+| Q, R | Cast the readied spell, change to the other one |
+| H | Drink a healing potion |
 | Tab, I, M | Character sheet, inventory, local map |
 | T | Travel map: W A S D or arrows to choose, E to set out |
 | F5, F9 | Quicksave, quickload |
@@ -78,6 +79,18 @@ come in iron, steel and silver, and share one skill.
 | Longsword | Slashing | Balanced | Ghouls | Skeletons, mimics |
 | Mace | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers | Ghouls |
 | Dagger | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers |
+
+## Spells
+
+You know both spells from the start, and they share the Destruction skill. The
+mark beside the gauges shows which is readied, and dims when you lack the magicka
+for it. You can cast once a second at most. Magicka refills quickly when nothing
+is hunting you, and barely at all when something is.
+
+| Spell | Magicka | Effect |
+| --- | --- | --- |
+| Firebolt | 8 | Burns whatever it hits, harder with skill |
+| Frostbind | 12 | Does no harm, but freezes a creature for 3 to 5 seconds, longer with skill. It stops a blow or a gravecaller's rite. Maces do half as much again to anything frozen |
 
 ## Blocking
 
