@@ -11,10 +11,10 @@ import qualified Data.Vector.Unboxed as U
 import Daggerhask.Noise (ffloor, hash)
 
 data Sound
-  = StepStone | StepDirt | StepWood | Swing | Clang | Parry | HitFlesh | HitBone | HitIron | Grunt | Groan
+  = StepStone | StepDirt | StepWood | StepWater | Swing | Clang | Parry | HitFlesh | HitBone | HitIron | Grunt | Groan
   | RatSqueak | BoneRattle | GhoulMoan | LichWhisper
   | WolfGrowl | WolfHowl | WraithSigh | MimicSnarl | CallerChant | IronGroan
-  | DoorCreak | DoorThud | BarsRise | StoneGrind | LeverClunk | TrapClick | SpikesRise | Landing | Gate
+  | DoorCreak | DoorThud | BarsRise | StoneGrind | LeverClunk | TrapClick | SpikesRise | Landing | WaterDrains | Gate
   | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink | CastSight | CastRecall | SpellDrunk
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
   | BedDay | BedNight | BedCrypt | BedHearth   -- ^ looping ambience
@@ -117,6 +117,7 @@ synth s = case s of
   StepStone -> finish 0.8 (mix [shape (decay 0.07) (lowpass 700 (lowpass 1400 (white 1 0.14))), gain 0.4 (knock 170 0.08), after 0.045 (gain 0.08 (shape (decay 0.05) (highpass 900 (white 2 0.08))))])
   StepDirt -> finish 0.7 (mix [shape (swell 0.02 0.16) (highpass 300 (lowpass 1000 (lowpass 1800 (white 3 0.17)))), gain 0.2 (knock 130 0.1)])
   StepWood -> finish 0.75 (mix [gain 0.9 (knock 105 0.12), gain 0.35 (knock 240 0.07), gain 0.9 (shape (decay 0.05) (lowpass 900 (white 4 0.1)))])
+  StepWater -> finish 0.7 (mix [shape (swell 0.02 0.2) (sweep 62 0.22 500 1300), after 0.05 (gain 0.5 (tone 0.09 (\t -> swell 0.02 0.08 t * sin (2 * pi * (420 * t + 1500 * t * t))))), after 0.11 (gain 0.35 (tone 0.07 (\t -> swell 0.02 0.06 t * sin (2 * pi * (640 * t + 2200 * t * t)))))])
   Swing -> finish 0.7 (shape (swell 0.12 0.3) (sweep 4 0.3 500 1700))
   Clang -> finish 0.85 (mix [gain 0.7 (knock 190 0.12), gain 0.35 (bell 640 0.22), gain 1.2 (shape (decay 0.05) (lowpass 2400 (white 8 0.1)))])
   Parry -> finish 0.85 (mix [gain 0.5 (bell 1480 0.9), gain 0.35 (bell 2230 0.7), gain 0.2 (bell 3710 0.4), gain 0.8 (shape (decay 0.03) (highpass 1500 (white 9 0.08)))])
@@ -148,6 +149,9 @@ synth s = case s of
   TrapClick -> finish 0.7 (mix [gain 0.5 (knock 210 0.06), gain 0.5 (resonate 1700 120 (shape (decay 0.015) (white 58 0.08))), after 0.07 (gain 0.4 (knock 130 0.12))])
   SpikesRise -> finish 0.85 (mix [gain 0.7 (shape (swell 0.02 0.22) (highpass 1800 (sweep 59 0.24 1800 4200))), after 0.05 (gain 0.35 (bell 1650 0.5)), after 0.06 (gain 0.25 (bell 2380 0.4)), after 0.05 (gain 0.5 (knock 150 0.12))])
   Landing -> finish 0.95 (mix [gain 0.8 (knock 85 0.25), gain 1.6 (shape (decay 0.12) (lowpass 700 (white 60 0.2))), after 0.04 (gain 0.3 (shape (decay 0.06) (lowpass 1500 (white 61 0.1))))])
+  -- A rush that sinks and thins, and a gurgle at the end.
+  WaterDrains -> finish 0.8 (echo 0.19 0.35 4 (mix ([gain 1.2 (shape (swell 0.3 2) (lowpass 900 (white 63 2))), gain 0.6 (shape (swell 0.4 2) (sweep 64 2 900 300)), gain 0.3 (knock 90 0.4)]
+    ++ [ after (1.2 + 0.11 * i) (gain 0.3 (tone 0.1 (\t -> swell 0.03 0.09 t * sin (2 * pi * ((230 + 170 * hash 65 k 0) * t + 900 * t * t))))) | k <- [0 .. 7], let i = fromIntegral k ])))
   Gate -> finish 0.95 (echo 0.19 0.45 5 (mix [gain 0.35 creak, after 0.55 (gain 0.8 (knock 88 0.6)), after 0.55 (gain 2 $ shape (decay 0.25) (lowpass 600 (white 17 0.4)))]))
   CastFire -> finish 0.8 (mix [shape (swell 0.07 0.55) (sweep 18 0.55 350 1500), gain 0.35 (shape (swell 0.05 0.5) (lowpass 260 (white 19 0.5))), gain 0.05 (tone 0.4 (\t -> swell 0.05 0.4 t * sin (2 * pi * (700 * t + 900 * t * t))))])
   FireBurst -> finish 0.95 (mix [gain 0.4 (knock 95 0.4), gain 2 $ shape (decay 0.5) (lowpass 750 (white 20 0.7)), gain 0.25 (shape (\t -> decay 0.6 t * (if hash 24 (ffloor (t * 400)) 0 > 0.8 then 1 else 0.1)) (highpass 1800 (white 25 0.7)))])

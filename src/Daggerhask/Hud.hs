@@ -279,8 +279,8 @@ automap world fr g up = do
   when (lvStoreys lv > 1) $ drawCentered fr 191 dimText "[W S] Up or down a level"
   when (gArea g == Crypt) $ forM_ (zip [0 ..] (foldr (:) [] (lvDoors lv))) $ \(i, d) -> do
     let di = ffloor (dX d / lvCell lv); dj = ffloor (dZ d / lvCell lv)
-    when (S.member (di, dj, storey) (gSeen g) && on (dX d, dY d, dZ d) && known g i d) $
-      fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else case dMake d of Portcullis -> col Sky 9; _ -> col Red 8)
+    when (S.member (di, dj, storey) (gSeen g) && on (dX d, dY d, dZ d) && known g i d && not (dry i d)) $
+      fillRect fr (161 + (di - cx) * px) (104 - (dj - cz) * px) (px - 2) (px - 2) (if doorOpenness g i > 0.5 then col Brown 9 else case dMake d of Portcullis -> col Sky 9; Flood _ -> col Blue 11; _ -> col Red 8)
   when (gArea g == Crypt) $ forM_ (lvLevers lv) $ \l -> do
     let li = ffloor (leX l / lvCell lv); lj = ffloor (leZ l / lvCell lv)
     when (S.member (li, lj, storey) (gSeen g) && on (leX l, leY l, leZ l)) $
@@ -301,6 +301,8 @@ automap world fr g up = do
     putPx fr (162 + round (sin (plYaw p) * t)) (105 - round (cos (plYaw p) * t)) (col Fire (if up == 0 then 14 else 7))
   fillRect fr 161 104 3 3 (col Grey (if up == 0 then 15 else 8))
   where
+    -- Nothing is left to see once a dip is drained.
+    dry i d = case dMake d of Flood _ -> doorOpenness g i > 0.5; _ -> False
     p = gPlayer g
     lv = level world (gArea g)
     storey = lvStorey lv (plX p, plY p, plZ p) + up

@@ -1,6 +1,6 @@
 -- | Static level data shared by the overworld and the dungeon.
 module Daggerhask.World
-  ( Area (..), Place, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), DoorMake (..), Lever (..), Trap (..), TrapMake (..), Loot (..)
+  ( Area (..), Place, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), DoorMake (..), floodDepth, Lever (..), Trap (..), TrapMake (..), Loot (..)
   , Vtx (..), Tri (..), Chunk (..), quad, mkChunk, mkChunks
   ) where
 
@@ -48,9 +48,14 @@ data Portal = Portal { ptX :: !Float, ptY :: Float, ptZ :: !Float, ptService :: 
 -- | Something filling a passage until it is opened. 'dSpansX' ones run along x.
 data Door = Door { dX, dY, dZ, dHalf, dHeight :: !Float, dSpansX :: !Bool, dMake :: !DoorMake }
 
+-- | How far the water of a 'Flood' goes down.
+floodDepth :: Float
+floodDepth = 1
+
 data DoorMake
   = Hinged
   | Portcullis  -- ^ can be seen and shot through, and opens only to its lever
+  | Flood [Tri]  -- ^ water too deep to wade, as wide as it is long, which drains away for a lever; its surface when full
   | Secret !Int [Tri]  -- ^ made of the wall it is part of, and opens towards higher coordinates (1) or lower ones (-1)
 
 -- | On a wall, over a place on the floor. It opens one door, for good.
@@ -84,6 +89,8 @@ data Level = Level
   , lvDoors :: V.Vector Door
   , lvLevers :: [Lever]
   , lvTraps :: V.Vector Trap
+  , lvWater :: Place -> Maybe (Float, Maybe Int)
+    -- ^ how high the water stands where someone is, and the 'Flood' it drains away with
   , lvHidden :: (Int, Int, Int) -> Maybe Int   -- ^ the secret door that a cell is behind: x, z and storey
   , lvSpawns :: [(Look, Place)]         -- ^ creatures there at the start of the game
   , lvLoot :: [(Loot, Place)]

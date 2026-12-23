@@ -56,6 +56,7 @@ cuesBetween world old new
         pan = 0.85 * min 1 (d / 1.5) * sin (atan2 dx dz - plYaw q)
 
     footstep = case gArea new of
+      Crypt | waterOver world new (playerAt q) > 0.1 -> StepWater
       Wilds -> StepDirt
       Indoors | roomUse new /= Just Temple -> StepWood
       _ -> StepStone
@@ -88,7 +89,7 @@ cuesBetween world old new
       [ at (headAt (dX d, dY d, dZ d)) s loud (vary i)
       | (i, DoorState o' opening') <- M.toList (gDoors new), Just d <- [lvDoors lv V.!? i]
       , let was = M.findWithDefault (DoorState 0 False) i (gDoors old), let DoorState o opening = was
-      , (s, loud) <- [ case dMake d of Hinged -> (DoorCreak, 0.7); Portcullis -> (BarsRise, 2); Secret _ _ -> (StoneGrind, 0.8) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
+      , (s, loud) <- [ case dMake d of Hinged -> (DoorCreak, 0.7); Portcullis -> (BarsRise, 2); Flood _ -> (WaterDrains, 2); Secret _ _ -> (StoneGrind, 0.8) | opening' /= opening ] ++ [ (DoorThud, 0.8) | o > 0 && o' == 0 ] ]
 
     levers = concat [ at (leX l, leY l + 1.2, leZ l) LeverClunk 0.7 1 | l <- lvLevers lv, M.member (leDoor l) (gDoors new), M.notMember (leDoor l) (gDoors old) ]
 

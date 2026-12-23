@@ -94,6 +94,8 @@ scenes world seed =
   , ("spike-plate", trapped' Spikes M.empty), ("spikes", trapped' Spikes (M.fromList (zip [0 .. 9] (repeat 0.4)))), ("spikes-sight", let g = trapped' Spikes M.empty in g { gPlayer = (gPlayer g) { plSight = True } })
   , ("face", trapped' (Spitter 0 0 0 True) M.empty), ("face-lit", trapped' (Spitter 0 0 0 True) (M.fromList (zip [0 .. 9] (repeat 0.15))))
   , ("crypt-map-traps", let g = trapped' Spikes M.empty in g { gScreen = Automap 0, gSeen = S.fromList [ (x, z, k) | x <- [0 .. 40], z <- [0 .. 40], k <- [0 .. 3] ], gTraps = M.fromList (zip [0 .. 9] (repeat rearm)) })
+  , ("pool", pooled), ("flood", flooded 0), ("flood-draining", flooded 0.5), ("flood-drained", flooded 1)
+  , ("crypt-map-water", (flooded 0) { gScreen = Automap 0, gSeen = S.fromList [ (x, z, k) | x <- [0 .. 40], z <- [0 .. 40], k <- [0 .. 3] ], gDoors = M.empty })
   , ("crypt-map-found", crypt { gScreen = Automap 0, gSeen = gSeen explored, gDoors = allAt 1 })
   , ("crypt-map-below", crypt { gScreen = Automap (-1), gSeen = gSeen explored })
   , ("crypt-map", crypt { gScreen = Automap 0, gSeen = gSeen explored })
@@ -183,6 +185,16 @@ scenes world seed =
           (Spitter {}, Spitter x _ z _) -> let d = sqrt ((x - tpX t) ^ (2 :: Int) + (z - tpZ t) ^ (2 :: Int)) in [ ((x - tpX t) / d, (z - tpZ t) / d, -0.12) | d < 9 ]
           _ -> []
       , let h = job { gArea = Crypt, gTraps = ts, gPlayer = (gPlayer job) { plX = tpX t - 2.2 * ox, plY = tpY t, plZ = tpZ t - 2.2 * oz, plYaw = atan2 ox oz, plPitch = tilt } } ]
+    jobCrypts = [ (w, job { gArea = Crypt }) | n <- [0 .. 30], let job = playing { gQuest = Rewarded, gJobsOffered = n, gJob = Just (jobOnOffer playing { gQuest = Rewarded, gJobsOffered = n }) }, let w = worldFor world job ]
+    -- Before a dip full of water, and at the edge of a pool.
+    flooded o = head' crypt
+      [ iterate (step w 0.01 noInput) g { gDoors = if o > 0 then allAt' w o else M.empty, gPlayer = (gPlayer g) { plX = dX d - 4.6 * ox, plY = dY d + floodDepth, plZ = dZ d - 4.6 * oz, plYaw = atan2 ox oz, plPitch = -0.25 } } !! 2
+      | (w, g) <- jobCrypts, d <- V.toList (lvDoors (wCrypt w)), Flood _ <- [dMake d], let (ox, oz) = if dSpansX d then (0, 1) else (1, 0) , not (lvSolid (wCrypt w) (dX d - 4.6 * ox) (dY d + 2) (dZ d - 4.6 * oz)) ]
+    pooled = head' crypt
+      [ iterate (step w 0.01 noInput) g { gItems = M.insert Crypt [Item (LootGold 5) (px + 3) (py - 0.42) pz] (gItems g), gPlayer = (gPlayer g) { plX = px - 3.5, plY = py + 0.2, plZ = pz, plYaw = pi / 2, plPitch = -0.2 } } !! 20
+      | (w, g) <- jobCrypts, (py, ns) <- plPools (cryptPlan (wSpec w)), length ns > 20, (x, z, _) <- ns
+      , let (px, pz) = ((fromIntegral x + 0.5) * cellSize, (fromIntegral z + 0.5) * cellSize)
+      , and [ not (lvSolid (wCrypt w) (px + i) (py + 0.5) pz) | i <- [-4.5, -3 .. 6] ] ]
     allAt' w o = M.fromList [ (i, DoorState o True) | i <- [0 .. V.length (lvDoors (wCrypt w)) - 1] ]
     -- Places above a hall with a drop into it.
     tall c = cRoom c >= 0 && cCeil c - cFloor c > 5.5

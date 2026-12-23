@@ -61,6 +61,7 @@ data Tex
   | THeath | TMarsh | TSnow | TWater | TThatch
   | TBoards | TCarpet | TLinen | TGoods | TBottles | TRack | TGlass  -- ^ indoors
   | TPlate | TSpikePlate  -- ^ floors that set off traps
+  | TMurk  -- ^ water underground
   | TBars | TSpikes  -- ^ with holes in them
   deriving (Eq, Show, Enum, Bounded)
 
@@ -102,6 +103,7 @@ paint t x y = case t of
   TSlate        -> shingle Sky 3.6 x y
   TDoor         -> planks x y
   TBars         -> bars x y
+  TMurk         -> let ripple = tile 62 5 x ((y * 2) `mod` 64) in col Teal (1.6 + 4.6 * ripple + (if ripple > 0.64 then 2.4 else 0) + 0.8 * grain 88 x y)
   TPlate
     | out > 17 -> paint TFlagstone x y
     | out > 16 -> col Stone 1

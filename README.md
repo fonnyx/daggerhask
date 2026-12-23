@@ -94,11 +94,17 @@ and dark squares are a drop into a hall below. Once you have what you came for,
 the compass leads you to the stairs and then to the way out. Loading a game saved
 by an earlier version lays its crypt out afresh, but keeps your progress.
 
-Most crypts have a portcullis across the way, and those of three or four levels
-often have two. Nobody can lift one or blink past it, but you can see, shoot
-and be shot at through the bars. Somewhere on your side of it is a lever that
+Most crypts have a portcullis or deep water across the way, and those of three or four
+levels often have two such barriers. Nobody can lift a portcullis or blink past it, but
+you can see, shoot and be shot at through the bars. Somewhere on your side of it is a lever that
 raises it for good, and tells you which way it lies. On the map shut bars are blue,
 and a lever is pale blue until it is pulled.
+
+Some passages dip under water that is too deep to cross or blink over, though you can
+see and shoot across it. It drains away for a lever, just as bars go up for theirs.
+Until then the map marks it in dark blue. Some rooms have shallow pools, blue on
+the map, that anyone can wade through at about half speed; wraiths drift over them. Gold
+and bodies float.
 
 Some corridors have a plate in the floor that sets off a trap: spikes, if it is full of
 holes, or fire from a stone face on the wall at the end of the corridor. You cannot

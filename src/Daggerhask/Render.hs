@@ -92,8 +92,8 @@ renderView assets world fr time g = do
     SLamp _ -> billboard (SLamp (flicker (x + 3 * z))) x y z w h 1.3
     _ -> billboard s x y z w h (case gArea g of Wilds -> 0.95; Crypt -> 0.6; Indoors -> 0.85)
   forM_ (M.findWithDefault [] (gArea g) (gItems g)) $ \(Item l x y z) -> case l of
-    LootGold _ -> billboard SGold x y z 0.7 0.7 0.9
-    LootPotion -> billboard SPotion x y z 0.6 0.6 0.9
+    LootGold _ -> billboard SGold x (afloat (x, y, z)) z 0.7 0.7 0.9
+    LootPotion -> billboard SPotion x (afloat (x, y, z)) z 0.6 0.6 0.9
     LootRelic -> billboard SRelic x (y + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
   forM_ (M.findWithDefault [] (gArea g) (gMobs g)) drawMob
   -- Bolts kindle small in the hand and swell to full size as they leave it.
@@ -160,6 +160,11 @@ renderView assets world fr time g = do
         let up = 0.92 * doorOpenness g i
             far = if dSpansX d then (hx + len, hz) else (hx, hz + len)
         in panelAt (up * 64) (V.unsafeIndex textures (fromEnum TBars)) (hx, hz) far (dY d + up * dHeight d) (dY d + dHeight d) 0.85
+      Flood ts | sunk < floodDepth -> forM_ ts $ \(Tri t v0 v1 v2) ->
+                   let low (Vtx x y z u v l) = toCam cam x (y - sunk) z u v l
+                   in drawTri fr shade (V.unsafeIndex textures (fromEnum t)) (low v0) (low v1) (low v2)
+               | otherwise -> pure ()
+        where sunk = floodDepth * doorOpenness g i
       -- True Sight picks out the ones still hidden.
       Secret into ts -> forM_ ts $ \(Tri t v0 v1 v2) ->
         let glow = if plSight p && M.notMember i (gDoors g) then 0.5 + 0.2 * sin (time * 4) else 0
@@ -197,6 +202,9 @@ renderView assets world fr time g = do
       let (ox, oz) = if leSpansX l then (0.3, 0) else (0, 0.3)
       in quadAt (art assets (SLever (M.member (leDoor l) (gDoors g)))) (leX l - ox, leZ l - oz) (leX l + ox, leZ l + oz) (leY l + 0.7) (leY l + 1.9) 1.1
 
+    -- Things in water float, or they could not be seen.
+    afloat q@(_, y, _) = y + max 0 (waterOver world g q - 0.12)
+
     drawMob m
       -- A waiting mimic looks like any other gold, but for the odd blink.
       | l == LMimic && mbState m == Calm = billboard (SLure lure) (mbX m) ground (mbZ m) 0.7 0.7 (if lure == 2 then 1.4 else 0.9)
@@ -210,7 +218,7 @@ renderView assets world fr time g = do
         lure | revealed g m = 2
              | fracOf (time / 4 + mbX m) < 0.09 = 1
              | otherwise = 0
-        ground = mbY m
+        ground = if mbState m == Dead || l == LMimic && mbState m == Calm then afloat (mobAt m) else mbY m
         hover = if l == LWraith && mbState m /= Dead then 0.12 + 0.08 * sin (mbAnim m * 2) else 0
         rat = l `elem` [LRat, LMimic]
         (w, h) | mbState m == Dead = if rat then (1.1, 1.1) else (2, 0.5)

@@ -3,7 +3,8 @@
 -- some loops), and stairs go down from every storey to the next. Some rooms are
 -- halls, open to the storey above, whose passages cross them on bridges.
 -- Portcullises shut off some of the way, with levers on the near side, and small
--- vaults lie behind secret doors.
+-- vaults lie behind secret doors. Water lies in some of the lower rooms, and in
+-- dips in the way that are as good as shut until a lever drains them.
 module Daggerhask.Dungeon
   ( CryptSpec (..), Goal (..), Node, Cell (..), Chamber (..), Plan (..), Barrier (..), Vault (..), plan, cryptPlan, storeysFor, buildCrypt, buildPlan
   , cellSize, flightRise, reachable, nextTo, nodeAt
@@ -49,12 +50,14 @@ data Plan = Plan
   , plRooms :: [(Int, Chamber)]
   , plBarriers :: [Barrier]   -- ^ in an order that they can be opened in
   , plVaults :: [Vault]
+  , plPools :: [(Float, [Node])]   -- ^ shallow ones: the height of the water and the cells it covers
   , plTraps :: [Node]   -- ^ corridor cells fit for one, well apart, the likeliest first
   }
 
--- | A corridor cell with a portcullis, and the cell with its lever, which is on
--- the wall that way. No part of the crypt beyond it can be got to otherwise.
-data Barrier = Barrier { baNode, baLever :: !Node, baSide :: !(Int, Int) } deriving (Eq, Show)
+-- | A corridor cell with a portcullis, or with deep water in a dip in the floor,
+-- and the cell with its lever, which is on the wall that way. No part of the
+-- crypt beyond it can be got to otherwise.
+data Barrier = Barrier { baNode, baLever :: !Node, baSide :: !(Int, Int), baFlooded :: !Bool } deriving (Eq, Show)
 
 -- | The cell behind a secret door, the way into the wall there, and every cell
 -- that is hidden, that one included.
@@ -164,7 +167,7 @@ landings (Run (x, z, k) (dx, dz)) = ((x - dx, z - dz, k), (x + flights * dx, z +
 
 attempt :: Int -> Int -> Maybe Plan
 attempt seed storeys
-  | M.size dist == M.size cells && gateShut && M.findWithDefault 0 boss dist >= 20 = Just (Plan cells start boss (M.toList rooms) barriers vaults traps)
+  | M.size dist == M.size cells && gateShut && M.findWithDefault 0 boss dist >= 20 = Just (Plan dipped start boss (M.toList rooms) barriers vaults pools traps)
   | otherwise = Nothing
   where
     rnd n k i = hashI n (seed * 31 + k) i 7
@@ -289,16 +292,16 @@ attempt seed storeys
             go seen (n : ns) = let new = filter (`S.notMember` seen) (M.findWithDefault [] n ways) in go (foldr S.insert seen new) (new ++ ns)
 
     -- The first portcullis is on the only way to the goal, or failing that to
-    -- some other room, and deeper crypts have a second beyond it.
+    -- some other room, and deeper crypts have a second well beyond it.
     barriers = case [ b | goal' <- boss : take 4 (sortOn (\n -> hashNode 20 n) [ node i | i <- M.keys rooms, i > 0, node i /= boss ]), b <- cuts (wayTo goal') goal' ] of
       [] -> []
       (one, near) : _ -> lever near [ n | n <- S.toList near ] one ++ take 1
-        [ b | storeys >= 3, S.notMember boss near, (two, near') <- cuts (drop 1 (dropWhile (/= one) (wayTo boss))) boss, b <- take 1 (lever near' (S.toList (near' S.\\ S.insert one near)) two) ]
+        [ b | storeys >= 3, S.notMember boss near, (two, near') <- cuts (drop 1 (dropWhile (/= one) (wayTo boss))) boss, away one two > 5, b <- take 1 (lever near' (S.toList (near' S.\\ S.insert one near)) two) ]
     wayTo n = go [n] where go ns@(m : _) | m /= start, q : _ <- [ q | q <- onFoot M.! m, dist M.! q == dist M.! m - 1 ] = go (q : ns)
                            go ns = ns
     -- Cells on a way that shut off its end, with what is left open.
     cuts ns to =
-      [ (n, near) | n <- sortOn (hashNode 21) (mapMaybe middling (runsOf ns)), let near = flood touching (S.singleton n), S.notMember to near
+      [ (n, near) | n <- sortOn (hashNode 21) (mapMaybe (\run -> maybe (middling run) Just (middling (filter wet run))) (runsOf ns)), let near = flood touching (S.singleton n), S.notMember to near
       , S.size (flood onFoot (S.singleton n)) == S.size near, length (nub [ i | q <- S.toList near, let i = cRoom (cells M.! q), i >= 0, i < M.size rooms ]) >= 2 ]
     runsOf ns = case break gateable ns of (_, []) -> []; (_, q) -> let (run, more) = span gateable q in run : runsOf more
     middling run = listToMaybe (drop (hashNode' 22 run `mod` max 1 (length run)) run)
@@ -309,16 +312,39 @@ attempt seed storeys
       (Just c, Just [(x1, z1, _), (x2, z2, _)]) -> cRoom c < 0 && cStairs c == Nothing && cCeil c - cFloor c < 3.1 && n /= start && n `notElem` map vaDoor vaults
                                                      && length (onFoot M.! n) == 2 && (x1 + x2, z1 + z2) == (2 * x, 2 * z)
       _ -> False
+    -- Could the floor go down here, a step at a time, and hold water? That takes
+    -- three level corridor cells in a row with level ground at both ends, and
+    -- solid rock beside and below.
+    wet n = hashNode 25 n < 0.6 && case touching M.! n of
+      [p, q] -> and [ plainly m | m <- [p, q] ] && and [ shutAt cells (b - 1.4) (b - 0.1) c | (x, z, _) <- [n, p, q], c <- (x, z) : around (x, z) ]
+      _ -> False
+      where b = cFloor (cells M.! n)
+            plainly m = let c = cells M.! m; ms = touching M.! m
+                        in cRoom c < 0 && cStairs c == Nothing && length ms == 2 && all ((== b) . cFloor . (cells M.!)) (m : ms) && m /= start && m `notElem` map vaDoor vaults
+    dipped = foldr (\(n, d) -> M.adjust (\c -> c { cFloor = cFloor c - d }) n) cells
+      (concat [ (baNode b, floodDepth) : [ (m, floodDepth / 2) | m <- touching M.! baNode b ] | b <- barriers, baFlooded b ])
+
+    -- Some rooms stand a little under water, up to where the floor rises.
+    pools = take storeys [ pool | (i, ns) <- sortOn (hash (seed * 31 + 26) 0 . fst) (M.toList cellsOf), i > 0, i /= cRoom (cells M.! boss), hash (seed * 31 + 27) i 0 < 0.28
+                                , let low = minimum (map (cFloor . (cells M.!)) ns), Just pool <- [filled (low + 0.42) (take 1 [ n | n <- ns, cFloor (cells M.! n) == low ])] ]
+    filled level ns = let wide = spill (S.fromList ns) ns in if S.size wide >= 6 && S.notMember start wide && and [ fine n (cells M.! n) && held wide n | n <- S.toList wide ] then Just (level, S.toList wide) else Nothing
+      where
+        spill seen [] = seen
+        spill seen (n : more) = let new = [ q | q <- touching M.! n, S.notMember q seen, cFloor (cells M.! q) < level ] in spill (foldr S.insert seen new) (new ++ more)
+        -- Not even a crack for it to run out through.
+        held wide n@(x, z, _) = and [ S.member q wide || cFloor c >= level || cCeil c <= cFloor (cells M.! n) | (dx, dz) <- around (0, 0), (q, c) <- column cells (x + dx, z + dz) ]
+        fine n c = cFloor c >= level - 0.45 && cStairs c == Nothing && cRoom c < M.size rooms && n `notElem` map vaDoor vaults && all ((> 2) . away n) (map baNode barriers)
+
     -- The lever is somewhere among some of the open cells, or else among them
     -- all, on a wall of a room that is not the first if there is another.
-    lever near some n = take 1 [ Barrier n q o | qs <- [some, S.toList near], (q, o) <- sortOn (\(q, _) -> (cRoom (cells M.! q) == 0, hashNode 23 q)) (walls qs) ]
+    lever near some n = take 1 [ Barrier n q o (wet n) | qs <- [some, S.toList near], (q, o) <- sortOn (\(q, _) -> (cRoom (cells M.! q) == 0, hashNode 23 q)) (walls qs) ]
     walls qs = [ (q, o) | q@(x, z, _) <- qs, let c = cells M.! q, cRoom c >= 0, cRoom c < M.size rooms, q /= boss, q /= gateOf (rooms M.! 0)
                         , o <- take 1 [ (dx, dz) | (dx, dz) <- around (0, 0), shutAt cells (cFloor c) (cFloor c + 2.2) (x + dx, z + dz) ] ]
 
     -- There is no way round one, only over it, but there is room to see it
     -- coming: none are near the start, or at the foot or top of stairs.
     traps = spread [ n | n <- sortOn (hashNode 24) (filter gateable (M.keys cells)), M.findWithDefault 0 n dist >= 6, all ((> 2) . away n) fixtures ]
-    fixtures = map baNode barriers ++ map vaDoor vaults ++ [ n | (n, c) <- M.toList cells, cStairs c /= Nothing ] ++ map (snd . landings) stairs
+    fixtures = map baNode barriers ++ concatMap snd pools ++ map vaDoor vaults ++ [ n | (n, c) <- M.toList cells, cStairs c /= Nothing ] ++ map (snd . landings) stairs
     away (x, z, k) (x', z', k') = if k == k' then apart (x, z) (x', z') else 1000
     spread ns = case ns of n : more -> n : spread (filter ((>= 5) . away n) more); [] -> []
 
@@ -351,6 +377,7 @@ buildPlan (CryptSpec seed tier goal) pl = Level
   , lvLevers = [ Lever (mid x + 1.22 * fromIntegral ox) (cFloor c) (mid z + 1.22 * fromIntegral oz) (ox == 0) i
                | (i, b) <- zip [length hinged ..] (plBarriers pl), let (x, z, _) = baLever b, let (ox, oz) = baSide b, Just c <- [M.lookup (baLever b) cells] ]
   , lvTraps = V.fromList (map snd trapped)
+  , lvWater = \q -> M.lookup (nodeAt cells q) water
   , lvHidden = (`M.lookup` hidden)
   , lvSpawns = spawns
   , lvLoot = loot
@@ -360,6 +387,7 @@ buildPlan (CryptSpec seed tier goal) pl = Level
   , lvStorey = \q -> let (_, _, k) = nodeAt cells q in k
   , lvMapCell = \k x z -> case (M.lookup (x, z, k) cells, M.lookup (x, z, k - 1) cells) of
       (Just c, _) | isJust (cStairs c) -> flight c k
+                  | Just (_, Nothing) <- M.lookup (x, z, k) water -> col Blue 8
                   | cRoom c < 0 -> col Tan 8
                   | otherwise -> col Tan (12 + cFloor c - M.findWithDefault 0 k highest)
       (_, Just c) | isJust (cStairs c) -> flight c (k - 1)
@@ -370,7 +398,7 @@ buildPlan (CryptSpec seed tier goal) pl = Level
   }
   where
     cells = plCells pl
-    chunks = V.toList (mkChunks (4 * cellSize) (concatMap cellTris (M.toList cells) ++ gate))
+    chunks = V.toList (mkChunks (4 * cellSize) (concatMap cellTris (M.toList cells) ++ gate ++ concat [ surface top [n] | (top, ns) <- plPools pl, n <- ns ]))
     props = [ Prop (STorch 0) x (y - 0.5) z 0.5 1 | (x, y, z) <- torches ]
     -- Stairs are paler the higher they are.
     flight c k = col Bone (6 + 3 * (cFloor c - M.findWithDefault 0 k highest + 1.5) / flightRise)
@@ -512,8 +540,16 @@ buildPlan (CryptSpec seed tier goal) pl = Level
             v y = 64 - (y - cFloor c) * 25.6
 
     doors = hinged ++ bars ++ secrets
-    bars = [ Door (mid x) (cFloor c) (mid z) (cellSize / 2) (cCeil c - cFloor c) (solidBy c (x + 1, z)) Portcullis
+    bars = [ Door (mid x) (cFloor c) (mid z) (cellSize / 2) (cCeil c - cFloor c) (solidBy c (x + 1, z)) (if baFlooded b then Flood (surface (brim c) (n : links M.! n)) else Portcullis)
            | b <- plBarriers pl, let n@(x, z, _) = baNode b, Just c <- [M.lookup n cells] ]
+    -- A dip is full nearly to the top.
+    brim c = cFloor c + floodDepth - 0.08
+    water = M.fromList ([ (n, (top, Nothing)) | (top, ns) <- plPools pl, n <- ns ]
+      ++ [ (m, (brim c, Just i)) | (i, b) <- zip [length hinged ..] (plBarriers pl), baFlooded b, Just c <- [M.lookup (baNode b) cells], m <- baNode b : links M.! baNode b ])
+    surface top ns = concat
+      [ quad TMurk (at 0 0) (at 1 0) (at 1 1) (at 0 1)
+      | (x, z, _) <- ns, let at i j = let a = fromIntegral (x + i) * cellSize; b = fromIntegral (z + j) * cellSize
+                                      in Vtx a top b (fromIntegral (64 * i)) (fromIntegral (64 * j)) (lightAt (a + (mid x - a) * 0.08) (top + 0.1) (b + (mid z - b) * 0.08)) ]
     -- Flush with the wall, or as good as.
     secrets =
       [ Door (mid x - s * fromIntegral dx) (cFloor h) (mid z - s * fromIntegral dz) (cellSize / 2) (roof - cFloor h) (dx == 0)
