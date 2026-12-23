@@ -5,7 +5,7 @@ module Daggerhask.Game
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
-  , Guard (..), guardRest, guardWindow
+  , Guard (..), guardRest, guardWindow, Flow (..), noFlow, followPace, followWindow, committed
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, readSave, step, castTime, castCooldown, shotLife
   , doorOpenness, eyeHeight, charLevel, isNight, inDanger, sightline, blockedAt, hostile, fracOf, wolfRetreat, choices, focusName, questLine
   ) where
@@ -94,6 +94,18 @@ data Guard = Guard
   , gdJolt :: !Float      -- ^ from the last blow it met: 1 if held, 2 if perfectly timed, fading
   } deriving (Eq, Show, Read)
 
+-- | How one swing leads to the next. A dragged swing that comes soon after
+-- another, in a different direction, follows on from it and is quicker.
+data Flow = Flow
+  { flDir :: Maybe SwingDir   -- ^ direction of the latest swing, if it was dragged
+  , flLeft :: !Float          -- ^ seconds left after it in which another can follow on
+  , flQuick :: !Bool          -- ^ whether it followed on itself
+  , flNext :: Maybe SwingDir  -- ^ lined up to start as soon as it ends
+  } deriving (Eq, Show, Read)
+
+noFlow :: Flow
+noFlow = Flow Nothing 0 False Nothing
+
 -- | Openness (0..1) and whether it is heading open.
 data DoorState = DoorState !Float !Bool deriving (Eq, Show, Read)
 
@@ -125,7 +137,8 @@ data Game = Game
   , gItems :: M.Map Area [Item]
   , gDoors :: M.Map Int DoorState
   , gShots :: [Shot]
-  , gSwing :: Maybe (SwingDir, Float)  -- ^ direction and seconds elapsed
+  , gSwing :: Maybe (SwingDir, Float)  -- ^ direction and seconds elapsed, which pass faster in a quick one
+  , gFlow :: !Flow
   , gGuard :: !Guard
   , gCast :: Maybe Float               -- ^ seconds since a spell was cast, until the next can be
   , gLog :: [(Float, String)]          -- ^ seconds left on screen, message
@@ -149,6 +162,7 @@ data Input = Input
   , inSpell :: !Bool                   -- ^ change to the next spell
   , inBlink, inBlinkHeld :: !Bool      -- ^ just pressed, and still down
   , inSwing :: Maybe SwingDir
+  , inAimed :: !Bool                   -- ^ whether that direction was dragged, not picked at random
   , inGuard :: !Bool                   -- ^ held, not just pressed
   , inSheet, inInventory, inMap, inBack :: !Bool
   , inChoice :: Maybe Int              -- ^ a number key: a menu option, or a weapon to ready
@@ -157,7 +171,7 @@ data Input = Input
   }
 
 noInput :: Input
-noInput = Input 0 0 0 0 False False False False False False False False Nothing False False False False False Nothing False Nothing
+noInput = Input 0 0 0 0 False False False False False False False False Nothing False False False False False False Nothing False Nothing
 
 -- | What the button for swinging has done since it was pressed.
 data Drag = Drag
@@ -171,22 +185,24 @@ noDrag = Drag Nothing 0 0 False
 
 -- | Turn the swing button into strokes. Dragging the mouse while it is down
 -- strikes in that direction, as often as the weapon allows; letting go
--- without having dragged strikes in the direction given.
-strokes :: Float -> SwingDir -> Bool -> (Bool, Bool, Bool) -> (Float, Float) -> Drag -> (Drag, Maybe SwingDir)
-strokes dt anyDir midSwing (pressed, released, down) (mx, my) d0
+-- without having dragged strikes in the direction given. The result also says
+-- whether the stroke was dragged. While the player is committed to a swing,
+-- movement counts for nothing.
+strokes :: Float -> SwingDir -> Bool -> (Bool, Bool, Bool) -> (Float, Float) -> Drag -> (Drag, Maybe (SwingDir, Bool))
+strokes dt anyDir busy (pressed, released, down) (mx, my) d0
   | drHeld d == Nothing = (noDrag, Nothing)
-  | released || not down = (noDrag, if released && not (drStruck d) then Just (maybe anyDir id dragged) else dragged)
+  | released || not down = (noDrag, if released && not (drStruck d) then Just (maybe (anyDir, False) id dragged) else dragged)
   | dragged /= Nothing = (d { drX = 0, drY = 0, drStruck = True }, dragged)
   | otherwise = (d, Nothing)
   where
-    d | midSwing = held { drX = 0, drY = 0 }
+    d | busy = held { drX = 0, drY = 0 }
       | otherwise = held { drX = drX held + mx, drY = drY held + my }
     held | pressed && drHeld d0 == Nothing = noDrag { drHeld = Just 0 }
          | otherwise = d0 { drHeld = (+ dt) <$> drHeld d0 }
     dragged
       | max (abs (drX d)) (abs (drY d)) < 45 = Nothing
-      | abs (drX d) > abs (drY d) = Just (if drX d < 0 then SwingLeft else SwingRight)
-      | otherwise = Just (if drY d > 0 then SwingDown else SwingUp)
+      | abs (drX d) > abs (drY d) = Just (if drX d < 0 then SwingLeft else SwingRight, True)
+      | otherwise = Just (if drY d > 0 then SwingDown else SwingUp, True)
 
 -- | Does the mouse still turn the view? It does through a quick click, so
 -- that clicking while turning is smooth, but not through a drag.
@@ -201,7 +217,7 @@ newGame world seed = Game
                      , plGold = 20, plPotions = 1, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plSight = False, plBlade = 32, plAthletics = 25, plDestruction = 28 }
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
-  , gDoors = M.empty, gShots = [], gSwing = Nothing, gGuard = Guard Nothing 0 0
+  , gDoors = M.empty, gShots = [], gSwing = Nothing, gFlow = noFlow, gGuard = Guard Nothing 0 0
   , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gRolls = 0
   }
@@ -226,6 +242,7 @@ readSave :: String -> Maybe Game
 readSave s0 = readMaybe (foldl upgrade (unready s0)
   [ ("gCast = ", "Nothing, ", "gLog = ")
   , ("gGuard = ", "Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, ", "gCast = ")
+  , ("gFlow = ", "Flow {flDir = Nothing, flLeft = 0.0, flQuick = False, flNext = Nothing}, ", "gGuard = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
   , ("plSpell = ", "Firebolt, ", "plBlade = ")
@@ -396,7 +413,7 @@ carried p = plPack p ++ [ plWeapon p | plWeapon p `notElem` plPack p ]
 -- | Take a weapon in hand, adding it to the pack if it is new. Any swing of
 -- the last one is abandoned.
 wield :: Weapon -> Game -> Game
-wield w g = onPlayer (\p -> p { plWeapon = w, plPack = carried p ++ [ w | w `notElem` carried p ] }) g { gSwing = Nothing }
+wield w g = onPlayer (\p -> p { plWeapon = w, plPack = carried p ++ [ w | w `notElem` carried p ] }) g { gSwing = Nothing, gFlow = noFlow }
 
 -- | Switch to the weapon with some number, if there is one.
 ready :: Int -> Game -> Game
@@ -1130,36 +1147,79 @@ swingTime w = case fst (weaponMake w) of Sword -> 0.42; Mace -> 0.54; Dagger -> 
 impactTime :: Weapon -> Float
 impactTime w = swingTime w * 0.476
 
+-- | The share of its usual time that a swing takes when it follows on from one
+-- in another direction. Much nearer 1, and it would be better to repeat the
+-- hardest blow than to vary them.
+followPace :: Float
+followPace = 0.8
+
+-- | Seconds after a swing ends in which another can follow on from it.
+followWindow :: Float
+followWindow = 0.5
+
+-- | Metres within which a swing lands. A thrust upwards goes further.
+reachOf :: SwingDir -> Float
+reachOf d = if d == SwingUp then 3.2 else 2.7
+
+-- | The share of a sideways swing's damage felt by all but the nearest of
+-- those it sweeps through.
+sweepShare :: Float
+sweepShare = 0.6
+
+-- | Is the player too early in a swing to line up the next? They can once it
+-- has landed, unless they are holding the button to block as well.
+committed :: Bool -> Game -> Bool
+committed blocking g = case gSwing g of
+  Just (_, t) -> blocking || t < impactTime (plWeapon (gPlayer g))
+  Nothing -> False
+
 fight :: World -> Float -> Input -> Game -> Game
 fight world dt inp g0 = let g = swinging world dt inp g0 in g { gGuard = guarding dt inp g }
 
 swinging :: World -> Float -> Input -> Game -> Game
 swinging world dt inp g = case gSwing g of
-  Nothing | Just d <- inSwing inp, plFatigue (gPlayer g) >= 2 ->
-              onPlayer (\q -> q { plFatigue = plFatigue q - 2 }) g { gSwing = Just (d, 0) }
-          | otherwise -> g
+  Nothing | Just d <- inSwing inp -> begin (inAimed inp) d rested
+          | otherwise -> rested
   Just (d, t)
     | t < impactTime (plWeapon p) && t' >= impactTime (plWeapon p) -> strike d next
     | otherwise -> next
     where
-      t' = t + dt
-      next = g { gSwing = if t' >= swingTime (plWeapon p) then Nothing else Just (d, t') }
+      t' = t + dt / (if flQuick (gFlow g) then followPace else 1)
+      next | t' < swingTime (plWeapon p) = g { gSwing = Just (d, t'), gFlow = flow }
+           | Just n <- flNext flow = begin True n g { gSwing = Nothing, gFlow = flow }
+           | otherwise = g { gSwing = Nothing, gFlow = flow }
+      -- Going on the same way is taken for the end of the last drag, and
+      -- blocking calls off whatever was lined up.
+      flow | inGuard inp = (gFlow g) { flNext = Nothing }
+           | Just n <- inSwing inp, inAimed inp, n /= d, not (committed False g) = (gFlow g) { flNext = Just n }
+           | otherwise = gFlow g
   where
     p = gPlayer g
-    strike d h = case partition inReach (zip [0 :: Int ..] (mobsHere h)) of
-      ([], _) -> h
-      (hits, _) ->
-        let (i, m) = minimumBy (comparing (\(_, q) -> distTo p (mbX q) (mbZ q))) hits
-            (r1, h1) = roll h; (r2, h2) = roll h1
-            (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, 1)
-            chance = (plBlade p + 35 + accuracy - armourOf (mbLook m)) / 100
-            (bite, feel) = weaponBite (plWeapon p) m
-            (least, spread) = baseDamage
-            dmg = (least + spread * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150) * bite
-        in if r1 < chance
-             then practise plBlade (\v q -> q { plBlade = v }) 0.9 (damageMob i dmg (maybe id say feel h2))
-             else say "You miss." (practise plBlade (\v q -> q { plBlade = v }) 0.2 (rouse i h2))
-    inReach (_, m) = mbState m /= Dead && hostile (mbLook m) && distTo p (mbX m) (mbZ m) < 2.7
+    rested = g { gFlow = (gFlow g) { flLeft = max 0 (flLeft (gFlow g) - dt) } }
+    begin aimed d h
+      | plFatigue (gPlayer h) < 2 = h { gFlow = noFlow }
+      | otherwise = onPlayer (\q -> q { plFatigue = plFatigue q - 2 })
+          h { gSwing = Just (d, 0), gFlow = Flow (if aimed then Just d else Nothing) followWindow (aimed && follows) Nothing }
+      where follows = flLeft (gFlow h) > 0 && maybe False (/= d) (flDir (gFlow h))
+    -- A sideways swing goes on through everything in reach, and any other
+    -- stops at the nearest.
+    strike d h = case sortOn (\(_, m) -> distTo p (mbX m) (mbZ m)) (filter (inReach d) (zip [0 :: Int ..] (mobsHere h))) of
+      [] -> h
+      nearest : others ->
+        let (landed, h') = foldl (hit d) (False, h) ((nearest, True) : [ (o, False) | d `elem` [SwingLeft, SwingRight], o <- others ])
+            learn = practise plBlade (\v q -> q { plBlade = v })
+        in if landed then learn 0.9 h' else say "You miss." (learn 0.2 h')
+    hit d (landed, h) ((i, m), first)
+      | r1 < chance = (True, damageMob i dmg (maybe id say (if first then feel else Nothing) h2))
+      | otherwise = (landed, rouse i h2)
+      where
+        (r1, h1) = roll h; (r2, h2) = roll h1
+        (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, if first then 1 else sweepShare)
+        chance = (plBlade p + 35 + accuracy - armourOf (mbLook m)) / 100
+        (bite, feel) = weaponBite (plWeapon p) m
+        (least, spread) = baseDamage
+        dmg = (least + spread * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150) * bite
+    inReach d (_, m) = mbState m /= Dead && hostile (mbLook m) && distTo p (mbX m) (mbZ m) < reachOf d
       && angleOff p (mbX m) (mbZ m) < 0.65 && sightline world g (plX p, plZ p) (mbX m, mbZ m)
     rouse i h = setMobs [ if j == i && mbState m == Calm then m { mbState = Hunting } else m | (j, m) <- zip [0 ..] (mobsHere h) ] h
 

@@ -35,7 +35,7 @@ sees files that have been `git add`ed.
 | Shift, F | Run, jump |
 | Space | Blink the way you are moving, or forwards. Hold it to keep blinking |
 | Left click | Swing, when you let go |
-| Hold left button and drag | Swing in that direction: down hits hardest, up is most accurate |
+| Hold left button and drag | Swing in that direction; see [Swinging](#swinging) |
 | Hold right button | Block with your weapon |
 | E | Talk, open, enter |
 | 1 to 9 | Ready a weapon, or choose from a shop or tavern menu |
@@ -88,6 +88,21 @@ come in iron, steel and silver, and share one skill.
 | Longsword | Slashing | Balanced | Ghouls | Skeletons, mimics, ironbound |
 | Mace | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers, ironbound | Ghouls |
 | Dagger | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers, ironbound |
+
+## Swinging
+
+A plain click swings in a random direction. Hold the button and drag to choose:
+
+| Drag | Good for |
+| --- | --- |
+| Down | Hits hardest, but misses more |
+| Left or right | Sweeps through everything in reach. All but the nearest take 0.6 of the damage |
+| Up | A thrust, which reaches 3.2 m instead of 2.7 m and misses less, but does less harm |
+
+A drag in a different direction from the last, within half a second of that swing
+ending, follows on and takes a fifth less time. You can make it as soon as the first swing has
+landed, and it starts when that one ends. Clicks never follow on, nor does
+repeating a direction. Raising your guard calls off a swing you have lined up.
 
 ## Spells
 

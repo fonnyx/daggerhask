@@ -61,7 +61,8 @@ cuesBetween world old new
     ran = plFatigue q < plFatigue p
     body = when' (ffloor (plBob p / pi) /= ffloor (plBob q / pi)) (here footstep (if ran then 0.42 else 0.28))
       ++ when' (plVelY p < -3 && plVelY q == 0) (here footstep 0.6)
-      ++ when' (gSwing new /= Nothing && gSwing old == Nothing) (here Swing 0.5)
+      -- One swing can start in the very step that another ends.
+      ++ when' (maybe False (\(_, t) -> maybe True ((> t) . snd) (gSwing old)) (gSwing new)) (Cue Swing 0.5 0 (vary 0 * (if flQuick (gFlow new) then 1.15 else 1)))
       ++ when' (jolted > gdJolt (gGuard old)) (if jolted > 1 then here Parry 0.8 else here Clang 0.7)
       ++ when' (plHealth q < plHealth p && gScreen new /= Slain) (here Grunt 0.6)
       ++ when' (gScreen new == Slain && gScreen old /= Slain) (Cue Groan 0.9 0 1)

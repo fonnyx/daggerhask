@@ -222,8 +222,9 @@ update ref dt events pressed = do
       playing = gScreen g == Playing
       left motion = or [ True | SDL.MouseButtonEvent e <- events, SDL.mouseButtonEventMotion e == motion, SDL.mouseButtonEventButton e == SDL.ButtonLeft ]
       randomStroke = toEnum (gRolls g `mod` 4)
+      blocking = buttons SDL.ButtonRight
       (drag, stroke)
-        | playing = strokes dt randomStroke (gSwing g /= Nothing) (left SDL.Pressed, left SDL.Released, buttons SDL.ButtonLeft) (mx, my) (ssDrag s)
+        | playing = strokes dt randomStroke (committed blocking g) (left SDL.Pressed, left SDL.Released, buttons SDL.ButtonLeft) (mx, my) (ssDrag s)
         | otherwise = (noDrag, Nothing)
       look = if steering drag then 0.0026 else 0
       input = Input
@@ -232,7 +233,7 @@ update ref dt events pressed = do
         , inLook = -my * look + axis SDL.ScancodeUp SDL.ScancodeDown * 1.4 * dt
         , inRun = held SDL.ScancodeLShift || held SDL.ScancodeRShift, inJump = hit SDL.ScancodeF, inBlink = hit SDL.ScancodeSpace, inBlinkHeld = held SDL.ScancodeSpace
         , inUse = hit SDL.ScancodeE, inCast = hit SDL.ScancodeQ, inDrink = hit SDL.ScancodeH, inSpell = hit SDL.ScancodeR
-        , inSwing = stroke, inGuard = buttons SDL.ButtonRight
+        , inSwing = fst <$> stroke, inAimed = maybe False snd stroke, inGuard = blocking
         , inSheet = hit SDL.ScancodeTab, inInventory = hit SDL.ScancodeI, inMap = hit SDL.ScancodeM, inBack = hit SDL.ScancodeEscape
         , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ]
         , inTravel = hit SDL.ScancodeT

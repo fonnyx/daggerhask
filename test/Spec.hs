@@ -75,6 +75,10 @@ tests =
     , ("blocking: tapping quickly never times a block", tappingFails)
     , ("blocking: a timed block sends fire back, a held one barely helps", fireBlocked)
     , ("swinging: clicks and drags make the right strokes", strokesWork)
+    , ("swinging: a drag soon after another, in a new direction, is quicker", followsQuicken)
+    , ("swinging: the next drag can be lined up once a swing has landed", followsQueue)
+    , ("swinging: sideways hits everything in reach, other ways only the nearest", sweepsWork)
+    , ("swinging: a thrust reaches further", thrustReaches)
     , ("wolves: a pack comes at night, away from the village", wolvesCome)
     , ("wolves: they lunge one at a time, and do bite", wolvesTakeTurns)
     , ("wolves: they leave at dawn and near the village", wolvesLeave)
@@ -491,11 +495,11 @@ fireBlocked = hurtBy 0.1 == 0 && hurtBy 0.4 > 0.7 * hurtBy 0 && hurtBy 0.4 < hur
             in g { gMobs = M.map (map (\m -> m { mbHealth = 500, mbState = Striking 99 })) (gMobs g)
                  , gShots = [Shot (plX p) (plY p + 1.3) (plZ p + 0.6 + 8 * 0.505) 0 0 (-8) shotLife Firebolt False] }
 
-strokesWork = run False [(True, False, True, 0, 0), (False, False, True, 5, 0), (False, True, False, 0, 0)] == [SwingUp]
-    && run False [(True, True, False, 0, 0)] == [SwingUp]
+strokesWork = run False [(True, False, True, 0, 0), (False, False, True, 5, 0), (False, True, False, 0, 0)] == [(SwingUp, False)]
+    && run False [(True, True, False, 0, 0)] == [(SwingUp, False)]
     && [ run False [(True, False, True, 0, 0), (False, False, True, x / 2, y / 2), (False, False, True, x / 2, y / 2), (False, True, False, 0, 0)] | (x, y) <- [(60, 9), (-60, 9), (9, 60), (9, -60)] ]
-       == [[SwingRight], [SwingLeft], [SwingDown], [SwingUp]]
-    -- Moving the mouse with the button up, or in mid-swing, does nothing.
+       == [ [(d, True)] | d <- [SwingRight, SwingLeft, SwingDown, SwingUp] ]
+    -- Moving the mouse with the button up, or early in a swing, does nothing.
     && run False [(False, False, False, 90, 0)] == [] && run True [(True, False, True, 0, 0), (False, False, True, 90, 0)] == []
     && steering noDrag && not (steering (fst (strokes 0.2 SwingUp False (False, False, True) (0, 0) (fst (strokes 0.2 SwingUp False (True, False, True) (0, 0) noDrag)))))
   where
@@ -503,6 +507,56 @@ strokesWork = run False [(True, False, True, 0, 0), (False, False, True, 5, 0), 
       where
         go _ [] = []
         go d ((p, r, h, x, y) : es) = let (d', s) = strokes 0.02 SwingUp mid (p, r, h) (x, y) d in maybe id (:) s (go d' es)
+
+-- | A step in which the player drags in some direction, or clicks and happens
+-- to swing that way.
+dragging, clicking :: SwingDir -> Input
+dragging d = noInput { inSwing = Just d, inAimed = True }
+clicking d = noInput { inSwing = Just d }
+
+followsQuicken, followsQueue, sweepsWork, thrustReaches :: Bool
+followsQuicken = and [ near' (followPace * swingTime w) (second w 0.1 (dragging SwingDown) (dragging d)) | w <- [IronSword, IronMace, IronDagger], d <- [SwingUp, SwingLeft, SwingRight] ]
+    && and [ near' (swingTime IronSword) (second IronSword pause a b)
+           | (pause, a, b) <- [ (0.1, dragging SwingDown, dragging SwingDown), (0.1, dragging SwingDown, clicking SwingUp), (0.1, clicking SwingDown, dragging SwingUp)
+                              , (followWindow + 0.05, dragging SwingDown, dragging SwingUp) ] ]
+  where
+    near' a b = abs (a - b) < 0.025
+    -- Seconds the second of two swings takes, after a pause between them.
+    second :: Weapon -> Float -> Input -> Input -> Float
+    second w pause a b = lasting (step world 0.01 b (iterate still (finished (step world 0.01 a (armed w start))) !! round (pause / 0.01)))
+    lasting g = 0.01 * fromIntegral (length (takeWhile ((/= Nothing) . gSwing) (iterate still g)))
+    finished = until ((== Nothing) . gSwing) still
+    still = step world 0.01 noInput
+
+followsQueue = directions (dragging SwingLeft) 30 == [SwingDown, SwingLeft]
+    -- Not before it lands, nor the same way again, nor by a click.
+    && directions (dragging SwingLeft) 10 == [SwingDown] && directions (dragging SwingDown) 30 == [SwingDown] && directions (clicking SwingLeft) 30 == [SwingDown]
+    -- Blocking calls it off.
+    && take 1 (dirs (states (dragging SwingLeft) 30 noInput { inGuard = True })) == [SwingDown] && length (dirs (states (dragging SwingLeft) 30 noInput { inGuard = True })) == 1
+    -- Each is heard, though there is no gap between them.
+    && length [ () | gs <- [states (dragging SwingLeft) 30 noInput], (a, b) <- zip gs (drop 1 gs), c <- cuesBetween world a b, cuSound c == Swing ] == 2
+  where
+    directions i n = dirs (states i n noInput)
+    -- Some input a number of steps into a swing down, and another ever after.
+    states i n rest = scanl (flip (step world 0.01)) start (dragging SwingDown : replicate n noInput ++ [i] ++ replicate 100 rest)
+    dirs gs = [ d | (d, _) : _ <- runs [ sw | Just sw <- map gSwing gs ] ]
+    runs [] = []
+    runs (x : xs) = let (a, b) = span ((== fst x) . fst) xs in (x : a) : runs b
+
+-- | How much one swing costs each of some creatures at offsets from the
+-- player, on average over many rolls of the dice.
+swingCosts :: SwingDir -> [(Float, Float)] -> [Float]
+swingCosts d spots = [ sum xs / 100 | i <- [0 .. length spots - 1], let xs = map (!! i) results ]
+  where
+    results = [ map ((500 -) . mbHealth) (cryptMobs (iterate (step world 0.05 noInput) (step world 0.05 (dragging d) g { gRolls = k }) !! 12)) | k <- [0 .. 99] ]
+    g = let h = facing LRat 1; p = gPlayer h
+        in h { gMobs = M.insert Crypt [ Mob LRat (plX p + x) (plZ p + z) 500 0 0 False [] (Striking 999) | (x, z) <- spots ] (gMobs h) }
+
+sweepsWork = and [ one > two && two > 0.4 * one && two < 0.8 * one && three > 0 && behind == 0 | d <- [SwingLeft, SwingRight], [two, one, three, behind] <- [swingCosts d spots] ]
+    && and [ one > 0 && all (== 0) [two, three, behind] | d <- [SwingUp, SwingDown], [two, one, three, behind] <- [swingCosts d spots] ]
+  where spots = [(-0.7, 1.5), (0, 1.2), (0.7, 1.5), (0, -1)]
+
+thrustReaches = [ d | d <- [minBound .. maxBound], swingCosts d [(0, 3)] > [0] ] == [SwingUp] && swingCosts SwingUp [(0, 3.4)] == [0]
 
 -- | A stretch of road north of the village, at some hour, with some creatures
 -- at offsets from the player.
@@ -700,7 +754,7 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip mark (show start), strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell]
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip mark (show start), strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell, strip flow (show start), strip flow (strip guard noCast)]
     -- Saved with creatures about, before any could be charged,
     -- and before they looked for ways round things.
     && and [ old /= show g && older /= old && readSave old == Just g && readSave older == Just g
@@ -712,6 +766,7 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip ma
     && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } }))) == Just [IronSword, SilverSword]
   where
     guard = "gGuard = Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, "
+    flow = "gFlow = Flow {flDir = Nothing, flLeft = 0.0, flQuick = False, flNext = Nothing}, "
     noCast = strip "gCast = Nothing, " noGear
     flash = "gBlink = 0.0, "
     spell = "plSpell = Firebolt, "
