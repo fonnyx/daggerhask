@@ -13,6 +13,7 @@ import Text.Read (readMaybe)
 
 import Daggerhask.Dungeon (buildCrypt)
 import Daggerhask.Game.Creatures
+import Daggerhask.Game.Gear
 import Daggerhask.Game.Setting
 import Daggerhask.Game.State
 import Daggerhask.World
@@ -55,15 +56,19 @@ relaid g
            , gMark = if fmap mkArea (gMark g) == Just Crypt then Nothing else gMark g }
 
 -- | Parse a saved game, filling in fields that older versions did not have.
+-- Blink was once a spell to be readied like the others.
 readSave :: String -> Maybe Game
-readSave s0 = relaid . (if flat then grounded else id) <$> readMaybe (foldl upgrade (unready (if single then unseen s0 else s0))
+readSave s0 = relaid . (if flat then grounded else id) . (if unsplit then onPlayer split else id) <$> readMaybe (foldl upgrade (swap "plBlade = " "plSlashing = " (swap "plSpell = Blink" "plSpell = Firebolt" (if single then unseen s0 else s0)))
   [ ("gCast = ", "Nothing, ", "gLog = ")
   , ("gGuard = ", "Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, ", "gCast = ")
   , ("gFlow = ", "Flow {flDir = Nothing, flLeft = 0.0, flQuick = False, flNext = Nothing}, ", "gGuard = ")
-  , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plBlade = ")
+  , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plSlashing = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
-  , ("plSpell = ", "Firebolt, ", "plBlade = ")
-  , ("plSight = ", "False, ", "plBlade = ")
+  , ("plSpell = ", "Firebolt, ", "plSlashing = ")
+  , ("plSight = ", "False, ", "plSlashing = ")
+  , ("plBludgeoning = ", "32.0, ", "plAthletics = ")
+  , ("plStabbing = ", "32.0, ", "plAthletics = ")
+  , ("plMysticism = ", "28.0, ", "plDestruction = ")
   , ("shSpell = ", "Firebolt, ", "shMine = ")
   , ("gBlink = ", "0.0, ", "gQuest = ")
   , ("gMark = ", "Nothing, ", "gQuest = ")
@@ -89,11 +94,16 @@ readSave s0 = relaid . (if flat then grounded else id) <$> readMaybe (foldl upgr
     unseen (c : t) = c : unseen t
     unseen [] = []
     seen = "gSeen = "
-    -- Blink was once a spell to be readied like the others.
-    unready s | blinking `isPrefixOf` s = "plSpell = Firebolt" ++ drop (length blinking) s
-    unready (c : t) = c : unready t
-    unready [] = []
-    blinking = "plSpell = Blink"
+    -- One skill once served for every weapon. It goes to the kind in hand, and
+    -- the others start afresh, so that nobody's level changes.
+    unsplit = "plBlade = " `isInfixOf` s0
+    split p = case damageType (plWeapon p) of
+      Slashing -> p
+      Bludgeoning -> p { plSlashing = plBludgeoning p, plBludgeoning = plSlashing p }
+      Piercing -> p { plSlashing = plStabbing p, plStabbing = plSlashing p }
+    swap old new s | old `isPrefixOf` s = new ++ swap old new (drop (length old) s)
+    swap old new (c : t) = c : swap old new t
+    swap _ _ [] = []
     -- If a field is missing, put it and its value in front of the next field,
     -- everywhere that one appears.
     upgrade s (field, value, next)

@@ -134,13 +134,14 @@ from then on the vault is on your map.
 
 You keep every weapon you buy. The inventory numbers them, and the same number
 readies one there or in the middle of a fight, though not in mid-swing. All
-come in iron, steel and silver, and share one skill.
+come in iron, steel and silver. Each kind has its own skill, which only improves by
+using it.
 
-| Weapon | Damage | Handling | Good against | Poor against |
-| --- | --- | --- | --- | --- |
-| Longsword | Slashing | Balanced | Ghouls | Skeletons, mimics, ironbound |
-| Mace | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers, ironbound | Ghouls |
-| Dagger | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers, ironbound |
+| Weapon | Skill | Damage | Handling | Good against | Poor against |
+| --- | --- | --- | --- | --- | --- |
+| Longsword | Slashing | Slashing | Balanced | Ghouls | Skeletons, mimics, ironbound |
+| Mace | Bludgeoning | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers, ironbound | Ghouls |
+| Dagger | Stabbing | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers, ironbound |
 
 ## Swinging
 
@@ -159,20 +160,20 @@ repeating a direction. Raising your guard calls off a swing you have lined up.
 
 ## Spells
 
-You know every spell from the start, and they share the Destruction skill. Bolts
-improve it only by hitting an enemy. The first mark beside the gauges shows which
+You know every spell from the start. Bolts use the Destruction skill, and improve
+it only by hitting an enemy. The rest improve Mysticism. The first mark beside the gauges shows which
 is readied, and dims when you lack the magicka for it. The second is for Blink,
 which has a key of its own, and also dims until you can blink again. You can cast
 once a second at most, and blink once a second besides. Magicka refills quickly
 when nothing is hunting you, and barely at all when something is.
 
-| Spell | Magicka | Effect |
-| --- | --- | --- |
-| Firebolt | 8 | Burns whatever it hits, harder with skill |
-| Frostbind | 12 | Does no harm, but freezes a creature for 3 to 5 seconds, longer with skill. It stops a blow or a gravecaller's rite. Maces do half as much again to anything frozen |
-| Blink | 8 | Jumps you up to 6 m the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors, bars or deep water. It improves your skill only while something is hunting you |
-| True Sight | 15 | Marks every living creature within 30 m on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow, and shows secret doors and traps. It lasts until you cast it again, and keeps hold of its magicka until then |
-| Recall | 20 | Sets a mark where you stand. Cast it again to go back there from anywhere, at once, or to move the mark. You cannot go back with enemies about, and a mark in a crypt fades when you take another job |
+| Spell | Skill | Magicka | Effect |
+| --- | --- | --- | --- |
+| Firebolt | Destruction | 8 | Burns whatever it hits, harder with skill |
+| Frostbind | Destruction | 12 | Does no harm, but freezes a creature for 3 to 5 seconds, longer with skill. It stops a blow or a gravecaller's rite. Maces do half as much again to anything frozen |
+| Blink | Mysticism | 8 | Jumps you up to 6 m, or 9 m with full skill, the way you are moving, or forwards if you are standing still. It passes creatures and goes round trees, but not through walls, closed doors, bars or deep water. It improves your skill only while something is hunting you |
+| True Sight | Mysticism | 15 | Marks every living creature within 30 m, or 60 m with full skill, on the local map, through walls: foes in violet, others in teal. Gives mimics away with a teal glow, and shows secret doors and traps. It lasts until you cast it again, and keeps hold of its magicka until then |
+| Recall | Mysticism | 20, falling to 10 with full skill | Sets a mark where you stand. Cast it again to go back there from anywhere, at once, or to move the mark. You cannot go back with enemies about, and a mark in a crypt fades when you take another job |
 
 ## Blocking
 

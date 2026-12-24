@@ -1,6 +1,6 @@
 -- | Weapons and armour: what they are called, cost and do.
 module Daggerhask.Game.Gear
-  ( DamageType (..), damageType, weakness, weaponBite, weaponPower, baseDamage, weaponStats, carried, wield, ready
+  ( DamageType (..), damageType, weaponSkill, practiseWeapon, weakness, weaponBite, weaponPower, baseDamage, weaponStats, carried, wield, ready
   , armourLets, weaponName, armourName, weaponPrice, armourPrice
   ) where
 
@@ -14,6 +14,16 @@ data DamageType = Slashing | Bludgeoning | Piercing deriving (Eq, Show, Enum, Bo
 
 damageType :: Weapon -> DamageType
 damageType w = case fst (weaponMake w) of Sword -> Slashing; Mace -> Bludgeoning; Dagger -> Piercing
+
+-- | How skilled the player is with a weapon. Each type of damage has a skill.
+weaponSkill :: Weapon -> Player -> Float
+weaponSkill w = case damageType w of Slashing -> plSlashing; Bludgeoning -> plBludgeoning; Piercing -> plStabbing
+
+practiseWeapon :: Weapon -> Float -> Game -> Game
+practiseWeapon w = practise (weaponSkill w) $ case damageType w of
+  Slashing -> \v p -> p { plSlashing = v }
+  Bludgeoning -> \v p -> p { plBludgeoning = v }
+  Piercing -> \v p -> p { plStabbing = v }
 
 -- | How much of a type of damage a creature feels: above 1 it is vulnerable.
 weakness :: DamageType -> Look -> Float

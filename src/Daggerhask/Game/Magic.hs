@@ -34,19 +34,27 @@ castCooldown = 1
 spellName :: Spell -> String
 spellName s = case s of TrueSight -> "True Sight"; _ -> show s
 
--- | Magicka used by a casting.
-spellCost :: Spell -> Float
-spellCost s = case s of Firebolt -> 8; Frostbind -> 12; TrueSight -> 15; Recall -> 20
+-- | How far the player has come in mysticism, from 0 on setting out to 1.
+mastery :: Player -> Float
+mastery p = max 0 ((plMysticism p - 28) / 72)
+
+-- | Magicka used by a casting. Recall gets cheaper with skill.
+spellCost :: Player -> Spell -> Float
+spellCost p s = case s of Firebolt -> 8; Frostbind -> 12; TrueSight -> 15; Recall -> 20 - 10 * mastery p
 
 -- | The most magicka the player can have now. True Sight keeps hold of what it
 -- cost for as long as it lasts, or the quick refill would make it free.
 magickaCap :: Player -> Float
-magickaCap p = plMaxMagicka p - (if plSight p then spellCost TrueSight else 0)
+magickaCap p = plMaxMagicka p - (if plSight p then spellCost p TrueSight else 0)
 
 -- | Does True Sight show the player this creature? It reaches through walls
--- and disguises, for thirty metres.
+-- and disguises, as far as 'sightReach'.
 revealed :: Game -> Mob -> Bool
-revealed g m = plSight p && mbState m /= Dead && distTo p (mobAt m) < 30 where p = gPlayer g
+revealed g m = plSight p && mbState m /= Dead && distTo p (mobAt m) < sightReach p where p = gPlayer g
+
+-- | How far True Sight shows creatures, in metres, growing with skill.
+sightReach :: Player -> Float
+sightReach p = 30 + 30 * mastery p
 
 -- | Does this creature soak up spells? An ironbound does, unless its visor is
 -- open: while it reels from a blow turned aside, or is caught in ice then.
@@ -69,9 +77,10 @@ blinkCooldown = 1
 blinkFlash :: Game -> Float
 blinkFlash g = max 0 (1 - 4 * (blinkCooldown - gBlink g))
 
--- | How far a blink goes, in metres, if nothing is in the way.
-blinkReach :: Float
-blinkReach = 6
+-- | How far a blink goes, in metres, if nothing is in the way. It grows with
+-- skill.
+blinkReach :: Player -> Float
+blinkReach p = 6 + 3 * mastery p
 
 -- | Where a blink the way the player is moving, or else forwards, would end.
 -- It passes creatures, but goes round or stops at whatever a walker would.
@@ -79,9 +88,9 @@ blinkTo :: World -> Input -> Game -> (Float, Float, Float)
 blinkTo world inp g = iterate stride (plX p, plY p, plZ p) !! strides
   where
     p = gPlayer g
-    strides = 40 :: Int
+    strides = ceiling (blinkReach p / 0.15) :: Int
     (f, s) = if abs (inForward inp) + abs (inStrafe inp) < 0.01 then (1, 0) else (inForward inp, inStrafe inp)
-    k = blinkReach / fromIntegral strides / sqrt (f * f + s * s)
+    k = blinkReach p / fromIntegral strides / sqrt (f * f + s * s)
     (sy, cy) = (sin (plYaw p), cos (plYaw p))
     along = ((sy * f + cy * s) * k, (cy * f - sy * s) * k)
     -- Follow the ground, but leave ledges level and fall afterwards.
@@ -104,19 +113,21 @@ blink world inp g
     refuse s = if inBlink inp then say s g else g
     -- Dodging teaches something. Hurrying along an empty road does not, or it
     -- would be the quickest way to gain levels.
-    learn | inDanger world g = study
+    learn | inDanger world g = studyMysticism
           | otherwise = id
     (x, y, z) = blinkTo world inp g
 
--- | Learn from a spell well used.
-study :: Game -> Game
-study = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+-- | Learn from a spell well used. Bolts are destruction, and the rest are
+-- mysticism.
+studyDestruction, studyMysticism :: Game -> Game
+studyDestruction = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+studyMysticism = practise plMysticism (\v q -> q { plMysticism = v }) 0.8
 
 -- | Pay for a spell and learn from it. Bolts teach nothing until they hit
 -- something; see 'moveShots'.
 spend :: Spell -> Game -> Game
-spend s g = (if s `elem` [Firebolt, Frostbind] then id else study)
-  (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost s }) g { gCast = Just 0 })
+spend s g = (if s `elem` [Firebolt, Frostbind] then id else studyMysticism)
+  (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost q s }) g { gCast = Just 0 })
 
 setMark :: Game -> Game
 setMark g = say ("You set your mark: " ++ placeName g ++ ".") g { gMark = Just (Mark (gArea g) (plX p) (plY p) (plZ p) (plYaw p) (placeName g)) }
@@ -147,7 +158,7 @@ magic world inp g0 = drink (cast g)
     spell = plSpell p
     cast h | not (inCast inp) || gCast h /= Nothing = h
            | spell == TrueSight, plSight p = say "Your sight returns to normal." (onPlayer (\q -> q { plSight = False }) h { gCast = Just 0 })
-           | plMagicka p < spellCost spell = say "You do not have enough magicka." h
+           | plMagicka p < spellCost p spell = say "You do not have enough magicka." h
            | spell == Recall, Just k <- gMark h = h { gScreen = Talk "Recall" ("You feel the pull of your mark: " ++ mkName k ++ ".") (Just MarkMenu) }
            | otherwise = work (spend spell h)
     work h = case spell of
@@ -187,9 +198,9 @@ flight world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
     go g s
       | shLife s <= 0 || stopsBolt world g x y z = g
       | shMine s, i : _ <- struckAt g x y z, any warded (take 1 (drop i (mobsHere g))) =
-          study $ say "The ironbound drinks your spell."
+          studyDestruction $ say "The ironbound drinks your spell."
             (setMobs [ if j == i then m { mbCharged = True, mbState = if mbState m == Calm then Hunting else mbState m } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g)
-      | shMine s, i : _ <- struckAt g x y z = study $ case shSpell s of
+      | shMine s, i : _ <- struckAt g x y z = studyDestruction $ case shSpell s of
           Firebolt -> damageMob i dmg g'
           Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
           _ -> g  -- the others are not thrown

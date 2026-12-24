@@ -132,7 +132,7 @@ swinging world dt inp g = case gSwing g of
       [] -> h
       nearest : others ->
         let (landed, h') = foldl (hit d) (False, h) ((nearest, True) : [ (o, False) | d `elem` [SwingLeft, SwingRight], o <- others ])
-            learn = practise plBlade (\v q -> q { plBlade = v })
+            learn = practiseWeapon (plWeapon p)
         in if landed then learn 0.9 h' else say "You miss." (learn 0.2 h')
     hit d (landed, h) ((i, m), first)
       | r1 < chance = (True, damageMob i dmg (maybe id say (if first then feel else Nothing) h2))
@@ -140,10 +140,11 @@ swinging world dt inp g = case gSwing g of
       where
         (r1, h1) = roll h; (r2, h2) = roll h1
         (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, if first then 1 else sweepShare)
-        chance = (plBlade p + 35 + accuracy - crArmour (creature (mbLook m))) / 100
+        chance = (skill + 35 + accuracy - crArmour (creature (mbLook m))) / 100
         (bite, feel) = weaponBite (plWeapon p) m
         (least, spread) = baseDamage
-        dmg = (least + spread * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150) * bite
+        dmg = (least + spread * r2) * power * weaponPower (plWeapon p) * (1 + skill / 150) * bite
+        skill = weaponSkill (plWeapon p) p
     inReach d (_, m) = mbState m /= Dead && hostile (mbLook m) && distTo p (mobAt m) < reachOf d
       && angleOff p (mbX m) (mbZ m) < 0.65 && sightline world g (headAt (playerAt p)) (headAt (mobAt m))
     rouse i h = setMobs [ if j == i && mbState m == Calm then m { mbState = Hunting } else m | (j, m) <- zip [0 ..] (mobsHere h) ] h

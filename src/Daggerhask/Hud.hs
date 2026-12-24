@@ -102,7 +102,7 @@ drawHud world fr g = case gScreen g of
         fillRect fr 26 (screenH - 56) 6 (round (48 * (1 - magickaCap p / plMaxMagicka p))) (col Teal 6)
         spellMark 35 165 False (spellIcon TrueSight)
       -- The readied spell, dim when there is not enough magicka for it.
-      spellMark 35 180 (plMagicka p < spellCost (plSpell p) && not (plSpell p == TrueSight && plSight p)) (spellIcon (plSpell p))
+      spellMark 35 180 (plMagicka p < spellCost p (plSpell p) && not (plSpell p == TrueSight && plSight p)) (spellIcon (plSpell p))
       -- Likewise for blinking, which must also wait between uses.
       spellMark 50 180 (plMagicka p < blinkCost || gBlink g > 0) blinkIcon
     blinkIcon = (Violet, ["         ", "1   3    ", " 1   4   ", "  2   4  ", "   3   4 ", "  2   4  ", " 1   4   ", "1   3    ", "         "])
@@ -189,12 +189,12 @@ bevel fr x y w h = do
 sheet :: Frame -> Game -> IO ()
 sheet fr g = do
   dimRect fr 0 0 screenW screenH 14
-  panel fr 50 22 220 156
-  drawCentered fr 32 gold ("Wanderer, level " ++ show (charLevel p))
+  panel fr 50 8 220 184
+  drawCentered fr 17 gold ("Wanderer, level " ++ show (charLevel p))
   forM_ (zip [0 ..] rows) $ \(i, (k, v)) -> unless (null k) $ do
-    drawTextShadow fr 66 (44 + i * 9) dimText k
-    drawTextShadow fr 160 (44 + i * 9) parchment v
-  forM_ (zip [0 ..] (wrapText 190 (questLine g))) $ \(i, l) -> drawTextShadow fr 66 (155 + i * 10) gold l
+    drawTextShadow fr 66 (29 + i * 9) dimText k
+    drawTextShadow fr 160 (29 + i * 9) parchment v
+  forM_ (zip [0 ..] (wrapText 190 (questLine g))) $ \(i, l) -> drawTextShadow fr 66 (168 + i * 10) gold l
   where
     p = gPlayer g
     of' a b = show (ceiling a :: Int) ++ " / " ++ show (round b :: Int)
@@ -202,7 +202,8 @@ sheet fr g = do
     minutes = floor (gClock g) :: Int
     two n = (if n < 10 then "0" else "") ++ show n
     rows = [ ("Health", of' (plHealth p) (plMaxHealth p)), ("Fatigue", of' (plFatigue p) (plMaxFatigue p)), ("Magicka", of' (plMagicka p) (magickaCap p))
-           , ("Weapon skill", pct (plBlade p)), ("Athletics", pct (plAthletics p)), ("Destruction", pct (plDestruction p))
+           , ("Slashing", pct (plSlashing p)), ("Bludgeoning", pct (plBludgeoning p)), ("Stabbing", pct (plStabbing p))
+           , ("Athletics", pct (plAthletics p)), ("Destruction", pct (plDestruction p)), ("Mysticism", pct (plMysticism p))
            , ("Weapon", weaponName (plWeapon p)), ("Armour", armourName (plArmour p)), ("Spell", spellName (plSpell p))
            , ("Gold", show (plGold p)), ("Healing potions", show (plPotions p))
            , ("Time", "Day " ++ show (minutes `div` 1440 + 1) ++ ", " ++ two (minutes `div` 60 `mod` 24) ++ ":" ++ two (minutes `mod` 60)) ]

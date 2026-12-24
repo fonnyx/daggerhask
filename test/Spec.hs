@@ -102,6 +102,9 @@ tests =
     , ("blink: holding the key repeats it, and waits quietly when it cannot", blinkRepeats)
     , ("blink: teaches only while something is hunting the player", blinkTeaches)
     , ("casting: bolts teach only by hitting a living enemy", boltsTeach)
+    , ("skills: bolts teach destruction, and every other spell mysticism", spellsTeach)
+    , ("skills: mysticism sends blinks and sight further, and makes recall cheaper", mysticismHelps)
+    , ("skills: each kind of weapon teaches and uses its own", weaponsTeach)
     , ("true sight: shows nearby living creatures, while it lasts", sightShows)
     , ("true sight: holds back magicka until cast again", sightHolds)
     , ("recall: goes back to a mark, whatever kind of place it is in", recallReturns)
@@ -140,6 +143,7 @@ tests =
     , ("casting: the hand appears, then goes away", castShows)
     , ("textures: shrunken copies match the original, keep its brightness and have no holes", copiesMatch)
     , ("saves: games saved by older versions still load", oldSaveLoads)
+    , ("saves: a single weapon skill goes to the weapon in hand, and the level stays the same", splitSavesLoad)
     , ("saves: creatures and loot saved without heights are put on the ground", flatSavesLoad)
     , ("saves: crypts laid out by older versions are begun again", cryptsBegunAgain)
     , ("heights: nothing is picked up, hit, met or used from another storey", storeysKeepApart)
@@ -421,7 +425,65 @@ blinkRepeats = blinks road == 4 && far (last road) > 24
     far = near (plX (gPlayer calm), plZ (gPlayer calm))
 
 blinkTeaches = learnt [] == 0 && learnt [(LGhoul, 0, -9, Dead)] == 0 && learnt [(LGhoul, 0, -9, Hunting)] > 0
-  where learnt ms = let g = onRoad 9 ms; g' = blink 1 0 g in if gBlink g' > 0 then plDestruction (gPlayer g') - plDestruction (gPlayer g) else -1
+  where learnt ms = let g = onRoad 9 ms; g' = blink 1 0 g in if gBlink g' > 0 then plMysticism (gPlayer g') - plMysticism (gPlayer g) else -1
+
+spellsTeach, mysticismHelps, weaponsTeach, splitSavesLoad :: Bool
+mysticismHelps = and
+  [ abs (near (256, 345) (blink 1 0 (skilled (onRoad 9 []))) - far) < 0.15
+    && [ d | d <- [29, 31, 44, 46, 59, 61], let h = seeing d, any (revealed h) (cryptMobs h) ] == [ d | d <- [29, 31, 44, 46, 59, 61], d < sight' ]
+    && abs (40 - plMagicka (gPlayer (marking calm)) - cost) < 0.01
+    -- Just enough magicka will do, and any less will not.
+    && [ gMark (step world 0.01 noInput { inCast = True } (holding (cost + e))) /= Nothing | e <- [-0.5, 0.5] ] == [False, True]
+    -- However far a blink goes, a shut door still stops it.
+    && plMagicka (gPlayer (blink 1 0 shut)) == plMagicka (gPlayer shut)
+  | (skill, far, sight', cost) <- [(28, 6, 30, 20), (64, 7.5, 45, 15), (100, 9, 60, 10)]
+  , let skilled g = g { gPlayer = (gPlayer g) { plMysticism = skill } }, let calm = skilled start { gMobs = M.empty }
+  , let holding m = calm { gMobs = hunter, gPlayer = (gPlayer calm) { plSpell = Recall, plMagicka = m } }
+  , let seeing d = let g = facing LGhoul d in skilled g { gPlayer = (gPlayer g) { plSight = True } }
+  , let shut = skilled (shutIn 0.7) ]
+  where
+    -- Keeps the magicka from trickling back quickly.
+    hunter = let p = gPlayer start in M.fromList [(Wilds, [mobOn (wWilds world) LGhoul (plX p) (plZ p + 9) 20 0 (Frozen 99)])]
+    -- In the crypt, facing its first door from so far away.
+    shutIn gap = case foldr (:) [] (lvDoors (wCrypt world)) of
+      d : _ -> let (ox, oz) = if dSpansX d then (0, 1) else (1, 0)
+               in start { gArea = Crypt, gMobs = M.empty, gDoors = M.fromList [(0, DoorState 0 False)], gPlayer = (gPlayer start) { plX = dX d - ox * gap, plZ = dZ d - oz * gap, plY = dY d, plYaw = atan2 ox oz } }
+      [] -> start
+spellsTeach = [ improved (cast s) | s <- [Firebolt, Frostbind, TrueSight, Recall] ] == [["Destruction"], ["Destruction"], ["Mysticism"], ["Mysticism"]]
+    && improved (blink 1 0 (onRoad 9 [(LGhoul, 0, -9, Hunting)])) == ["Mysticism"]
+  where cast s = let g = facing LGhoul 3 in iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } g { gPlayer = (gPlayer g) { plSpell = s } }) !! 10
+
+weaponsTeach = and
+  [ improved (swung w id) == [fst (skills !! k)]
+    -- Mastery of it makes every blow harder, and mastery of the others does nothing.
+    && harm (swung w (master k)) > harm (swung w id)
+    && and [ harm (swung w (master j)) == harm (swung w id) | j <- [0 .. 2], j /= k ]
+  | (k, w) <- [(0, SteelSword), (1, IronMace), (2, SilverDagger)] ]
+  where
+    master k p = case k :: Int of 0 -> p { plSlashing = 100 }; 1 -> p { plBludgeoning = 100 }; _ -> p { plStabbing = 100 }
+    swung w f = let g = facing LGhoul 1.5 in last (swinging 200 g { gPlayer = f (gPlayer g) { plWeapon = w }, gMobs = M.map (map (\m -> m { mbHealth = 500, mbState = Striking 999 })) (gMobs g) })
+    harm g = sum [ 500 - mbHealth m | m <- cryptMobs g ]
+
+-- | Which skills are higher than everyone starts with.
+improved :: Game -> [String]
+improved g = [ name | (name, skill) <- skills, skill (gPlayer g) > skill (gPlayer start) ]
+
+skills :: [(String, Player -> Float)]
+skills = [("Slashing", plSlashing), ("Bludgeoning", plBludgeoning), ("Stabbing", plStabbing), ("Athletics", plAthletics), ("Destruction", plDestruction), ("Mysticism", plMysticism)]
+
+splitSavesLoad = and
+  [ fmap (\g -> (map (($ gPlayer g) . snd) skills, charLevel (gPlayer g))) (readSave old) == Just (now, 6)
+  | (w, now) <- [(SteelSword, [65.5, 32, 32, 31, 47.5, 28]), (SilverMace, [32, 65.5, 32, 31, 47.5, 28]), (IronDagger, [32, 32, 65.5, 31, 47.5, 28])]
+  , let old = oneSkill (show start { gPlayer = (gPlayer start) { plWeapon = w, plSlashing = 65.5, plAthletics = 31, plDestruction = 47.5 } }) ]
+
+-- | As a game was saved when one skill served for every weapon, and another
+-- for every spell.
+oneSkill :: String -> String
+oneSkill t | Just r <- after "plSlashing = " = "plBlade = " ++ oneSkill r
+           | or [ take (length f) t == f | f <- ["plBludgeoning = ", "plStabbing = ", "plMysticism = "] ] = oneSkill (drop 2 (dropWhile (/= ',') t))
+           | c : r <- t = c : oneSkill r
+           | otherwise = []
+  where after f = if take (length f) t == f then Just (drop (length f) t) else Nothing
 
 boltsTeach = and
   [ taught s [] == [0] && taught s [(LGhoul, 0, 5, Dead)] == [0] && taught s [(LGhoul, 6, 5, Striking 99)] == [0]
@@ -957,7 +1019,7 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip mark (show start), strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell, strip flow (show start), strip flow (strip guard noCast)]
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMap (\s -> [s, oneSkill s]) [strip mark (show start), strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell, strip flow (show start), strip flow (strip guard noCast)])
     -- Saved with creatures about, before any could be charged,
     -- and before they looked for ways round things.
     && and [ old /= show g && older /= old && readSave old == Just g && readSave older == Just g

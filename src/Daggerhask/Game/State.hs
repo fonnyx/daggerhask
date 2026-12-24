@@ -43,7 +43,8 @@ data Player = Player
   , plArmour :: !Armour
   , plSpell :: !Spell      -- ^ the one that casting uses
   , plSight :: !Bool       -- ^ whether True Sight is on
-  , plBlade, plAthletics, plDestruction :: !Float  -- ^ skills, rising with use
+  , plSlashing, plBludgeoning, plStabbing :: !Float  -- ^ skills, rising with use; see 'weaponSkill'
+  , plAthletics, plMysticism, plDestruction :: !Float
   } deriving (Eq, Show, Read)
 
 -- | Seconds left of drawing back for a blow, of recovering from one, of being
@@ -155,8 +156,10 @@ data Input = Input
 noInput :: Input
 noInput = Input 0 0 0 0 False False False False False False False False Nothing False False False False False False Nothing False Nothing
 
+-- | One level for every ten points gained, in whichever skills, since setting
+-- out; see 'newGame'.
 charLevel :: Player -> Int
-charLevel p = 1 + max 0 (floor ((plBlade p + plAthletics p + plDestruction p - 85) / 10))
+charLevel p = 1 + max 0 (floor ((sum (map ($ p) [plSlashing, plBludgeoning, plStabbing, plAthletics, plMysticism, plDestruction]) - 177) / 10))
 
 isNight :: Game -> Bool
 isNight = nightAt . gClock
