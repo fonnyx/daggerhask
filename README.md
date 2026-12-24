@@ -64,6 +64,11 @@ dodger steps back from blows instead.
 | -, = | Volume down, up |
 | Esc | Close menu, or ask whether to quit |
 
+A healing potion gives 30 health over ten seconds, so drink before you are in trouble.
+The dark part above the red in the health gauge is what is still to come. Another potion drunk
+meanwhile works after the first, not faster. Nothing else heals you in a
+crypt but gaining a level.
+
 ## The province
 
 Harrowmere is in the middle of a province 8 km across, with 36 other hamlets,

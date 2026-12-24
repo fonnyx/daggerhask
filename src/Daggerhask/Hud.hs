@@ -95,6 +95,9 @@ drawHud world fr g = case gScreen g of
         putPx fr (164 + round (r * cos a)) (132 + round (r * sin a + 14 * age * age)) (col (if k < 2 then Bone else Gold) (15 - 2 * fromIntegral k))
     gauges = do
       gauge 8 Red (plHealth p / plMaxHealth p)
+      -- What potions have still to give, on top of it.
+      let mark h = max 0 (min 48 (round (48 * h / plMaxHealth p))); now = mark (plHealth p); soon = mark (plHealth p + plHealing p)
+      fillRect fr 8 (screenH - 8 - soon) 6 (soon - now) (col Red 4)
       gauge 17 Leaf (plFatigue p / plMaxFatigue p)
       gauge 26 Blue (plMagicka p / plMaxMagicka p)
       -- What True Sight is holding back, and a mark while it lasts.

@@ -53,6 +53,7 @@ scenes world seed =
   , ("inventory", carrying [IronSword, IronMace, SteelMace, SilverDagger] playing { gScreen = Inventory })
   , ("inventory-full", carrying [minBound .. maxBound] playing { gScreen = Inventory })
   , ("weapon-rack", step world 0.01 noInput { inChoice = Just 2 } (served shopDay))
+  , ("healing", step world 0.01 noInput { inDrink = True } crypt { gPlayer = (gPlayer crypt) { plHealth = 15 } })
   , ("iron-mace", equip IronMace Clothes crypt)
   , ("steel-mace", equip SteelMace Leather crypt)
   , ("silver-mace", equip SilverMace Plate crypt)

@@ -151,7 +151,7 @@ choices s g = case s of
       | plGold (gPlayer h) >= n = act (onPlayer (\p -> p { plGold = plGold p - n }) h)
       | otherwise = say "You cannot afford that." h
     sleepTill hour s h = say s (peopled (onPlayer refresh h { gClock = nextTime (hour * 60) (gClock h) }))
-    refresh p = p { plHealth = plMaxHealth p, plFatigue = plMaxFatigue p, plMagicka = magickaCap p }
+    refresh p = p { plHealth = plMaxHealth p, plHealing = 0, plFatigue = plMaxFatigue p, plMagicka = magickaCap p }
     nextTime m t = fromIntegral (floor ((t - m) / 1440) + 1 :: Int) * 1440 + m
 
 talkTo :: Look -> Game -> Game

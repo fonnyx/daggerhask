@@ -1,6 +1,6 @@
 -- | Spells, and whatever flies through the air.
 module Daggerhask.Game.Magic
-  ( shotLife, castTime, castCooldown, spellName, spellCost, magickaCap, revealed, warded, blinkCost, blinkFlash
+  ( shotLife, castTime, castCooldown, spellName, spellCost, magickaCap, potionStrength, healingPace, revealed, warded, blinkCost, blinkFlash
   , blink, spend, setMark, recall, magic, moveShots
   ) where
 
@@ -185,7 +185,14 @@ magic world inp g0 = drink (cast g)
       [] -> 30
     drink h | not (inDrink inp) = h
             | plPotions p < 1 = say "You have no potions." h
-            | otherwise = say "You drink a healing potion." (onPlayer (\q -> q { plPotions = plPotions q - 1, plHealth = min (plMaxHealth q) (plHealth q + 30) }) h)
+            | otherwise = say "You drink a healing potion." (onPlayer (\q -> q { plPotions = plPotions q - 1, plHealing = plHealing q + potionStrength }) h)
+
+-- | The health that a potion gives, and how much of it comes each second. One
+-- drunk on top of another works after it, and no faster, so that potions help
+-- those who see trouble coming more than those already in it.
+potionStrength, healingPace :: Float
+potionStrength = 30
+healingPace = 3
 
 -- | In steps short enough that nothing thin is skipped over.
 moveShots :: World -> Float -> Game -> Game

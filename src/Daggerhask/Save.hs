@@ -64,6 +64,7 @@ readSave s0 = relaid . (if flat then grounded else id) . (if unsplit then onPlay
   , ("gFlow = ", "Flow {flDir = Nothing, flLeft = 0.0, flQuick = False, flNext = Nothing}, ", "gGuard = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plSlashing = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
+  , ("plHealing = ", "0.0, ", "plWeapon = ")
   , ("plSpell = ", "Firebolt, ", "plSlashing = ")
   , ("plSight = ", "False, ", "plSlashing = ")
   , ("plBludgeoning = ", "32.0, ", "plAthletics = ")

@@ -143,6 +143,7 @@ tests =
     , ("magicka: refills quickly in safety, slowly when hunted", magickaWorks)
     , ("casting: the hand appears, then goes away", castShows)
     , ("textures: shrunken copies match the original, keep its brightness and have no holes", copiesMatch)
+    , ("potions: heal over time, and no faster for drinking more", potionsHeal)
     , ("saves: games saved by older versions still load", oldSaveLoads)
     , ("saves: a single weapon skill goes to the weapon in hand, and the level stays the same", splitSavesLoad)
     , ("saves: creatures and loot saved without heights are put on the ground", flatSavesLoad)
@@ -1029,7 +1030,7 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMap (\s -> [s, oneSkill s]) [strip mark (show start), strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell, strip flow (show start), strip flow (strip guard noCast)])
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMap (\s -> [s, oneSkill s]) [strip mark (show start), strip healing (show start), strip healing noCast, strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell, strip flow (show start), strip flow (strip guard noCast)])
     -- Saved with creatures about, before any could be charged,
     -- and before they looked for ways round things.
     && and [ old /= show g && older /= old && readSave old == Just g && readSave older == Just g
@@ -1048,6 +1049,7 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMa
     shot = "shSpell = Firebolt, "
     -- Saved with several bolts in the air.
     flying = start { gShots = [ Shot 1 2 3 4 5 6 shotLife Firebolt mine | mine <- [True, False] ] }
+    healing = "plHealing = 0.0, "
     eyes = "plSight = False, "
     mark = "gMark = Nothing, "
     noSpell = strip spell (strip eyes (strip flash (strip mark (show start))))
@@ -1560,6 +1562,21 @@ gearHelps = and [ increasing [ dealt w | m <- [Iron, Steel, Silver], w <- [minBo
     dealt w = sum [ 500 - mbHealth m | m <- cryptMobs (run noInput { inSwing = Just SwingUp } 200 (tough (wearing w Clothes (facing LGhoul 1.5)))) ]
     taken a = let g = wearing IronSword a (facing LRat 1.5); sturdy = g { gPlayer = (gPlayer g) { plHealth = 900, plMaxHealth = 900 } }
               in 900 - plHealth (gPlayer (run noInput 200 sturdy))
+-- | Drink some potions at once, and wait.
+potionsHeal :: Bool
+potionsHeal = gained 1 0.1 < 2 && about (potionStrength / 2) (gained 1 (whole / 2)) && about potionStrength (gained 1 (whole + 1)) && about potionStrength (gained 1 (3 * whole))
+    && about (gained 1 (whole / 2)) (gained 3 (whole / 2)) && about (3 * potionStrength) (gained 3 (3 * whole + 1))
+    -- Never past the brim, and nothing is left over after a night's sleep.
+    && plHealth (gPlayer (after 3 (3 * whole) 180)) == 200 && plHealing (gPlayer slept) == 0 && plHealing (gPlayer (after 1 0.1 20)) > 0
+  where
+    whole = potionStrength / healingPace
+    about a b = abs (a - b) < 1
+    gained n t = plHealth (gPlayer (after n t 20)) - 20
+    after :: Int -> Float -> Float -> Game
+    after n t h = iterate (step world 0.05 noInput) (iterate (step world 0.001 noInput { inDrink = True }) (hurt h) !! n) !! round (t / 0.05)
+    hurt h = start { gMobs = M.empty, gPlayer = (gPlayer start) { plHealth = h, plMaxHealth = 200, plPotions = 3 } }
+    slept = step world 0.01 noInput { inChoice = Just 1 } (after 3 0.1 20) { gScreen = Talk "" "" (Just Tavern) }
+
 restWorks = plGold p == 12 && plHealth p == plMaxHealth p && gClock g == 1440 + 420
   where
     g = step world 0.01 noInput { inChoice = Just 1 } hurt { gScreen = Talk "" "" (Just Tavern) }

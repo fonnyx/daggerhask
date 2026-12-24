@@ -1,43 +1,49 @@
 # Balance report, 24 December 2026
 
 From 120 careers of the story and twelve jobs: eight seeds, five builds and three talents.
-The game has had one change of balance, slower growth of skills. "Before" is the same
-careers without it, whose tables are in this file's history. Those also have a fourth talent, the novice,
-who seldom blocked. It has been retired for playing worse than people do, and is left out of every figure here.
+"Before" is the same careers with potions that healed at once, whose tables are in this file's history.
 
 ## What changed
 
-- A hit with a weapon teaches a fifth of what it did, a miss likewise, and a bolt about a third.
-- Skills slow down more as they rise: a lesson is worth half as much at 32 as at nothing, and a tenth at 75.
+1. **Skills grow slowly.** A hit with a weapon teaches a fifth of what it first did, a bolt about a third, and skills slow down more
+   as they rise. Swords reach 40 in the story and 78 after twelve jobs. They used to be at 100 by the third.
+2. **Potions heal over time.** One gives 30 health over ten seconds, not at once, and another drunk meanwhile waits its turn.
+   The bots now drink earlier, at 60% of their health in a fight, and rest while a potion works.
 
 |  | Before | Now |
 | --- | ---: | ---: |
-| Swords' skill after the story, 4 jobs and 12 jobs | 72, 100, 100 | 40, 53, 78 |
-| Level after 12 jobs, median | 11 | 6 |
-| Deaths in the story | 3 of 123 | 7 of 127 |
-| Deaths at jobs | 4 of 1,086 | 2 of 1,082 |
-| Bars of health lost in the story | 0.53 | 1.21 |
-| Bars of health lost in a job of danger 5 | 0.30 | 0.98 |
-| Potions drunk in a job of danger 5 | 0.29 | 1.88 |
-| Gold after 12 jobs, median | 10,939 | 8,091 |
+| Deaths in the story | 7 of 127 | 11 of 131 |
+| Deaths at first tries, danger 1 to 3 | 0 of 354 | 1 of 353 |
+| Deaths at first tries, danger 4 to 7 | 1 of 475 | 37 of 477 |
+| Deaths at first tries, danger 8 to 10 | 1 of 251 | 22 of 250 |
+| Potions drunk in a job, danger 4 to 7 | 2.04 | 1.75 |
+| Potions drunk in a job, danger 8 to 10 | 3.73 | 3.25 |
+
+First tries are the fairer count, as a bot that dies tries the same job again, up to five times. Twelve
+jobs killed one five times.
+
+How fast potions work was chosen from these, over 3 seeds for jobs and 16 for the story. All of them had the
+same bots, so the first row shows what drinking earlier does by itself.
+
+| 30 health in | Story, all tries | Danger 1 to 3 | Danger 4 to 7 | Danger 8 to 10 |
+| --- | ---: | ---: | ---: | ---: |
+| an instant | 46 of 286 | 0 of 134 | 0 of 174 | 4 of 102 |
+| 5 seconds | 26 of 266 | 0 of 134 | 7 of 180 | 20 of 116 |
+| **10 seconds** | 43 of 282 | 0 of 134 | 13 of 187 | 34 of 126 |
+| 20 seconds | 69 of 306 | 1 of 134 | 15 of 190 | 35 of 130 |
 
 ## What it shows
 
-1. **Growth lasts.** Skills still rise at the twelfth job, and danger rises with them: the median career
-   reaches danger 9 there, not danger 10 at the ninth.
-2. **The story is hard for anyone who blocks with a sword or mace.** Over 16 seeds, the steady died in 8 of 23 tries at
-   it with swords and 10 of 26 in the mace build, which plays it with a sword too. All other bots together died in 4 of
-   212. This is on purpose.
-3. **After the story, hardly anything kills.** Jobs cost two to four times the health that they did at danger 4 to 7, but
-   bots drink more potions and live: 2 deaths in 1,082 tries, one at danger 6 and one at danger 8.
-4. **Potions are the likely reason**, though no run has gone without them. They cost 15, work at once and can be drunk one after another. Bots drink about
-   two in each job of danger 4 to 7, and four at danger 8 and 9.
-5. **Stepping back still beats blocking.** A dodger loses 0.50 bars in a job and a steady blocker 1.33.
-   No dodger has died in 360 jobs.
-6. **Danger outruns whoever learns everything.** It follows level, and level counts every skill. It has killed no
-   all-rounder at a job so far, but they face the highest danger with the lowest skills.
-7. **Gear still runs out early.** Everyone has silver and plate by the fourth job, and gold piles up after that.
-8. **Skeletons, ghouls and ironbound do four fifths of the harm.** Rats and gravecallers hardly matter.
+1. **Jobs can kill now.** From danger 4 up, a first try kills about one bot in twelve, where it was one in 360. Danger 1 to 3 is still
+   safe, to learn in.
+2. **The risk climbs with danger, up to 9.** Counting every try, 3% end in death at danger 4, 15% at 5, 21% at 7 and 26% at 9. It drops
+   to 5% at 10, which only mages and all-rounders reached.
+3. **Stepping back is by far the safest way to fight.** Dodgers died in 2 of 360 first tries, the steady in 30 and
+   the expert in 28. Timing blocks better hardly helps to stay alive.
+4. **Magic is safer than steel.** From danger 4 up, first tries killed 6 of 153 mages and 5 of 144 all-rounders, but 48 of 430 of the rest.
+5. **Gear still runs out early.** Everyone has silver and plate by the fourth job, and gold piles up after that, to
+   about 8,100 after twelve.
+6. **Ghouls, skeletons and ironbound do nearly all of the killing.**
 
 ## Bugs that the bots found
 
@@ -55,108 +61,109 @@ Both are fixed, and have tests. The fixes alone changed neither the health lost 
 - They hardly ever run, so athletics is not tested. They never look for vaults, use Recall or turn on True Sight.
 - No career led to a fen crypt.
 - Maces cost too much for a new player's purse, so those bots play the story with a sword.
+- They stand and fight while a potion works. People can back off and let it, and so may die less.
 
 ## Careers
 
-120 careers, 1569 attempts, 1082 of them at jobs with crypts and 127 at the story. 0 got lost, and 0 gave up. Bots had to be freed from walls 0 times.
+120 careers, 1691 attempts, 1200 of them at jobs with crypts and 131 at the story. 0 got lost, and 0 gave up. Bots had to be freed from walls 0 times.
 
 #### Deaths at jobs, by bot
 
 |  | Swords | Maces | Daggers | Mage | AllRound |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Steady | 0.0% of 72 | 1.4% of 73 | 0.0% of 72 | 0.0% of 72 | 0.0% of 72 |
-| Expert | 0.0% of 72 | 1.4% of 73 | 0.0% of 72 | 0.0% of 72 | 0.0% of 72 |
-| Dodger | 0.0% of 72 | 0.0% of 72 | 0.0% of 72 | 0.0% of 72 | 0.0% of 72 |
+| Steady | 23.1% of 91 | 25.5% of 94 | 16.5% of 85 | 10.1% of 79 | 5.3% of 76 |
+| Expert | 13.4% of 82 | 19.3% of 88 | 25.0% of 92 | 7.8% of 77 | 2.7% of 74 |
+| Dodger | 0.0% of 72 | 1.4% of 73 | 0.0% of 72 | 1.4% of 73 | 0.0% of 72 |
 
 #### Deaths in the story
 
 |  | Swords | Maces | Daggers | Mage | AllRound |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Steady | 20.0% of 10 | 27.3% of 11 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 |
-| Expert | 11.1% of 9 | 0.0% of 8 | 11.1% of 9 | 0.0% of 8 | 0.0% of 8 |
+| Steady | 20.0% of 10 | 27.3% of 11 | 20.0% of 10 | 0.0% of 8 | 11.1% of 9 |
+| Expert | 20.0% of 10 | 11.1% of 9 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 |
 | Dodger | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 |
 
 #### Health lost in each job, in full bars
 
 |  | Swords | Maces | Daggers | Mage | AllRound |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Steady | 1.68 | 1.86 | 1.46 | 0.74 | 0.89 |
-| Expert | 1.28 | 1.52 | 1.25 | 0.48 | 0.49 |
-| Dodger | 0.49 | 0.58 | 0.53 | 0.48 | 0.41 |
+| Steady | 1.59 | 1.73 | 1.48 | 0.79 | 0.90 |
+| Expert | 0.92 | 1.14 | 1.05 | 0.44 | 0.47 |
+| Dodger | 0.53 | 0.60 | 0.50 | 0.50 | 0.44 |
 
 #### Deaths by danger
 
 | Danger | Steady | Expert | Dodger | Bars lost | Minutes | Kills | Potions drunk |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 11.1% of 45 | 4.8% of 42 | 0.0% of 40 | 1.21 | 7.1 | 31 | 1.69 |
-| 1 | 0.0% of 37 | 0.0% of 38 | 0.0% of 37 | 0.55 | 5.7 | 31 | 0.75 |
-| 2 | 0.0% of 42 | 0.0% of 42 | 0.0% of 43 | 0.46 | 5.9 | 32 | 0.61 |
-| 3 | 0.0% of 39 | 0.0% of 38 | 0.0% of 38 | 0.45 | 5.9 | 32 | 0.57 |
-| 4 | 0.0% of 42 | 0.0% of 41 | 0.0% of 42 | 0.95 | 7.9 | 47 | 1.78 |
-| 5 | 0.0% of 33 | 0.0% of 36 | 0.0% of 35 | 0.98 | 7.2 | 43 | 1.88 |
-| 6 | 0.0% of 41 | 2.4% of 41 | 0.0% of 41 | 1.06 | 7.6 | 45 | 2.17 |
-| 7 | 0.0% of 42 | 0.0% of 42 | 0.0% of 40 | 1.08 | 7.5 | 45 | 2.28 |
-| 8 | 2.4% of 42 | 0.0% of 39 | 0.0% of 41 | 1.71 | 10.2 | 64 | 4.19 |
-| 9 | 0.0% of 17 | 0.0% of 18 | 0.0% of 19 | 1.51 | 11.5 | 64 | 3.98 |
-| 10 | 0.0% of 26 | 0.0% of 26 | 0.0% of 24 | 0.97 | 12.8 | 63 | 2.80 |
+| 0 | 16.7% of 48 | 7.0% of 43 | 0.0% of 40 | 1.24 | 7.2 | 31 | 1.86 |
+| 1 | 0.0% of 37 | 0.0% of 38 | 0.0% of 37 | 0.56 | 5.8 | 31 | 0.93 |
+| 2 | 0.0% of 43 | 0.0% of 42 | 0.0% of 42 | 0.48 | 6.0 | 32 | 0.73 |
+| 3 | 2.6% of 39 | 0.0% of 38 | 0.0% of 38 | 0.46 | 6.0 | 32 | 0.67 |
+| 4 | 4.4% of 45 | 4.7% of 43 | 0.0% of 42 | 0.95 | 7.9 | 46 | 1.82 |
+| 5 | 20.9% of 43 | 18.2% of 44 | 2.8% of 36 | 0.90 | 6.7 | 39 | 1.62 |
+| 6 | 28.6% of 56 | 16.7% of 48 | 0.0% of 42 | 0.90 | 6.8 | 40 | 1.58 |
+| 7 | 30.4% of 56 | 27.3% of 55 | 0.0% of 39 | 1.02 | 6.4 | 39 | 1.95 |
+| 8 | 26.4% of 53 | 30.4% of 56 | 2.4% of 42 | 1.53 | 9.5 | 59 | 3.52 |
+| 9 | 36.0% of 25 | 34.8% of 23 | 0.0% of 18 | 1.38 | 9.8 | 55 | 3.32 |
+| 10 | 10.7% of 28 | 3.8% of 26 | 0.0% of 26 | 0.90 | 12.1 | 61 | 2.69 |
 
 #### Careers, job by job (medians)
 
 | After job | Level | Danger | Gold | Best gear owned | Slashing (Swords) | Bludgeoning (Maces) | Stabbing (Daggers) | Athletics | Mysticism (Mage) | Destruction (Mage) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 1 | 0 | 507 | 0.0% | 40 | 32 | 44 | 25 | 31 | 35 |
-| 1 | 2 | 1 | 413 | 0.0% | 44 | 38 | 50 | 25 | 32 | 42 |
+| 0 | 1 | 0 | 490 | 0.0% | 40 | 32 | 44 | 25 | 31 | 35 |
+| 1 | 2 | 1 | 416 | 0.0% | 44 | 37 | 50 | 25 | 32 | 42 |
 | 2 | 2 | 2 | 632 | 51.7% | 48 | 41 | 55 | 25 | 33 | 45 |
-| 3 | 3 | 2 | 836 | 87.5% | 50 | 44 | 57 | 25 | 36 | 49 |
-| 4 | 3 | 3 | 1424 | 100.0% | 53 | 48 | 62 | 25 | 38 | 52 |
-| 5 | 4 | 4 | 1886 | 100.0% | 60 | 54 | 69 | 25 | 43 | 58 |
-| 6 | 4 | 5 | 2552 | 100.0% | 62 | 57 | 71 | 25 | 45 | 61 |
-| 7 | 5 | 5 | 3395 | 100.0% | 64 | 59 | 74 | 25 | 49 | 65 |
+| 3 | 3 | 2 | 836 | 87.5% | 50 | 44 | 59 | 25 | 36 | 49 |
+| 4 | 3 | 3 | 1405 | 100.0% | 53 | 48 | 62 | 25 | 38 | 52 |
+| 5 | 4 | 4 | 1908 | 100.0% | 60 | 54 | 68 | 25 | 43 | 58 |
+| 6 | 4 | 5 | 2530 | 100.0% | 62 | 57 | 71 | 25 | 44 | 61 |
+| 7 | 5 | 5 | 3387 | 100.0% | 65 | 59 | 74 | 25 | 49 | 65 |
 | 8 | 5 | 6 | 4065 | 100.0% | 68 | 63 | 77 | 25 | 52 | 68 |
-| 9 | 5 | 7 | 5105 | 100.0% | 71 | 67 | 80 | 25 | 57 | 73 |
-| 10 | 6 | 7 | 6217 | 100.0% | 73 | 69 | 82 | 26 | 60 | 77 |
-| 11 | 6 | 8 | 7148 | 100.0% | 76 | 71 | 84 | 26 | 65 | 80 |
-| 12 | 6 | 9 | 8091 | 100.0% | 78 | 74 | 87 | 26 | 68 | 81 |
+| 9 | 5 | 7 | 5096 | 100.0% | 71 | 67 | 80 | 25 | 57 | 73 |
+| 10 | 6 | 7 | 6221 | 100.0% | 73 | 68 | 82 | 26 | 60 | 77 |
+| 11 | 6 | 8 | 7142 | 100.0% | 76 | 71 | 85 | 26 | 64 | 80 |
+| 12 | 6 | 9 | 8116 | 100.0% | 78 | 74 | 87 | 26 | 67 | 81 |
 
 #### What hurts, at jobs
 
 |  | Share of harm | Killing blows |
 | --- | ---: | ---: |
-| skeletal warrior | 31.0% | 0 |
-| ghoul | 25.3% | 1 |
-| ironbound | 24.1% | 0 |
-| wraith | 4.3% | 0 |
-| spikes | 3.9% | 1 |
-| mimic | 2.9% | 0 |
-| giant rat | 2.4% | 0 |
-| Veldrane the Unburied | 2.1% | 0 |
-| a sorcerer's fire | 2.1% | 0 |
-| a fire trap | 1.6% | 0 |
+| skeletal warrior | 31.5% | 37 |
+| ghoul | 24.8% | 57 |
+| ironbound | 24.5% | 28 |
+| wraith | 4.5% | 7 |
+| spikes | 3.7% | 0 |
+| mimic | 3.0% | 0 |
+| giant rat | 2.3% | 0 |
+| a sorcerer's fire | 1.8% | 0 |
+| Veldrane the Unburied | 1.8% | 3 |
+| a fire trap | 1.5% | 0 |
 | a fall | 0.4% | 0 |
 | something else | 0.1% | 0 |
-| gravecaller | 0.0% | 0 |
+| wolf | 0.0% | 0 |
 
 #### Jobs by land
 
 |  | Deaths | Bars lost | Minutes |
 | --- | ---: | ---: | ---: |
-| Barrow | 0.0% of 165 | 1.19 | 9.6 |
-| Mine | 0.6% of 347 | 1.11 | 7.8 |
-| Ossuary | 0.0% of 480 | 0.82 | 7.5 |
-| Rootbound | 0.0% of 90 | 0.57 | 6.7 |
+| Barrow | 13.2% of 189 | 1.17 | 8.9 |
+| Mine | 15.9% of 402 | 0.96 | 7.2 |
+| Ossuary | 8.1% of 518 | 0.84 | 7.2 |
+| Rootbound | 1.1% of 91 | 0.53 | 6.7 |
 
 #### Jobs by goal
 
 |  | Deaths | Bars lost | Minutes |
 | --- | ---: | ---: | ---: |
-| fetch | 0.0% of 360 | 0.91 | 7.1 |
-| rescue | 0.6% of 362 | 1.02 | 9.5 |
-| slay dead sorcerer | 0.0% of 33 | 0.85 | 6.5 |
-| slay ghoul | 0.0% of 60 | 0.61 | 6.8 |
-| slay gravecaller | 0.0% of 30 | 0.91 | 6.4 |
-| slay ironbound | 0.0% of 15 | 1.15 | 8.5 |
-| slay skeletal warrior | 0.0% of 135 | 1.02 | 7.8 |
-| slay wraith | 0.0% of 87 | 0.87 | 5.9 |
+| fetch | 10.3% of 397 | 0.84 | 6.7 |
+| rescue | 12.1% of 404 | 0.96 | 8.8 |
+| slay dead sorcerer | 10.8% of 37 | 0.91 | 6.1 |
+| slay ghoul | 10.4% of 67 | 0.75 | 6.4 |
+| slay gravecaller | 0.0% of 30 | 0.78 | 6.5 |
+| slay ironbound | 6.2% of 16 | 1.10 | 8.2 |
+| slay skeletal warrior | 14.8% of 155 | 1.09 | 7.7 |
+| slay wraith | 7.4% of 94 | 0.79 | 5.8 |
 
 ## Duels
 

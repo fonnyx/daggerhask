@@ -120,7 +120,7 @@ harmDone :: Game -> Game -> (Float, String)
 harmDone g g' = (max 0 (plHealth p + healed + grown - plHealth p'), who)
   where
     p = gPlayer g; p' = gPlayer g'
-    healed = if plPotions p' < plPotions p then min 30 (plMaxHealth p - plHealth p) else 0
+    healed = min (plMaxHealth p - plHealth p) (min (plHealing p) (tick * healingPace))
     grown = plMaxHealth p' - plMaxHealth p
     -- Only what was said in this step has all of its time left.
     new = [ s | (t, s) <- gLog g', t >= 5 ]
@@ -211,7 +211,7 @@ decide :: Bot -> World -> Plan -> Mind -> Game -> (Mind, Input)
 decide bot w pl mind0 g
   | gScreen g /= Playing = (mind0, noInput { inUse = True })
   | Right r <- fighting = r
-  | not (inDanger w g), plPotions p > 0, plHealth p < 0.55 * plMaxHealth p = (mind, noInput { inDrink = True })
+  | not (inDanger w g), plPotions p > 0, plHealth p + plHealing p < 0.55 * plMaxHealth p = (mind, noInput { inDrink = True })
   | not (inDanger w g), weary = (mind, noInput)
   | otherwise = pursue bot w pl g (choose w pl g mind)
   where
@@ -221,8 +221,8 @@ decide bot w pl mind0 g
     fighting = combat bot w (pathTo pl ready 14) (Just (pathTo pl ready 1000 exitGate)) ready g
     mind = either id fst fighting
     -- Out of potions and badly hurt: better to come back another day.
-    ready = looked { miHome = miHome looked || finished g || plPotions p == 0 && plHealth p < 0.35 * plMaxHealth p }
-    weary = plFatigue p < 0.4 * plMaxFatigue p || plMagicka p < 0.95 * magickaCap p && btBuild bot `elem` [Mage, AllRound]
+    ready = looked { miHome = miHome looked || finished g || plPotions p == 0 && plHealth p + plHealing p < 0.35 * plMaxHealth p }
+    weary = plHealing p > 0 && plHealth p < 0.9 * plMaxHealth p || plFatigue p < 0.4 * plMaxFatigue p || plMagicka p < 0.95 * magickaCap p && btBuild bot `elem` [Mage, AllRound]
 
 -- | Decide where to go, if that is not settled.
 choose :: World -> Plan -> Game -> Mind -> Mind
@@ -307,7 +307,9 @@ bearingTo p (x, z) = wrapped (atan2 (x - plX p) (z - plZ p) - plYaw p)
 combat :: Bot -> World -> (Place -> Maybe (Float, Float)) -> Maybe (Maybe (Float, Float)) -> Mind -> Game -> Either Mind (Mind, Input)
 combat bot w way escape mind0 g
   | null foes && null fire = Left mind
-  | plHealth p < 0.42 * plMaxHealth p && plPotions p > 0 = Right (mind, noInput { inDrink = True })
+  -- Potions take their time, so it drinks well before it has to, and the next
+  -- one as the last runs out.
+  | plHealth p < 0.6 * plMaxHealth p && plHealing p < 1.5 * healingPace && plPotions p > 0 = Right (mind, noInput { inDrink = True })
   | Just (Just t) <- escape, plHealth p < 0.25 * plMaxHealth p, plPotions p == 0, (_, _, d) : _ <- foes, d < 12 =
       Right (mind { miHome = True }, (toward t) { inRun = True, inBlink = d < 3 && gBlink g <= 0 && plMagicka p >= blinkCost })
   | (_, q) : _ <- sortOn fst (blows ++ flames) = Right (mind, noInput { inGuard = True, inTurn = turn q })

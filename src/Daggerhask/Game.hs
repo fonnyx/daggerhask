@@ -4,7 +4,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, potionStrength, healingPace, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow, Flow (..), noFlow, followPace, followWindow, committed
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, themeAt, airOf, mobsIn, step, castTime, castCooldown, shotLife
   , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, casting, chanting, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, Creature (..), Body (..), creature, riteTime, reelTime, wolfRetreat, wolvesBold, choices, focusName, questLine
@@ -70,7 +70,9 @@ tick world dt g = onPlayer rest g
   , gCast = case gCast g of Just t | t + dt < castCooldown -> Just (t + dt); _ -> Nothing
   , gLog = [ (t - dt, s) | (t, s) <- gLog g, t > dt ] }
   where
-    rest p = p { plMagicka = min (magickaCap p) (plMagicka p + dt * magickaRate p) }
+    rest p = p { plMagicka = min (magickaCap p) (plMagicka p + dt * magickaRate p)
+               , plHealth = min (plMaxHealth p) (plHealth p + dose p), plHealing = plHealing p - dose p }
+    dose p = min (plHealing p) (dt * healingPace)
     -- A trickle in a fight; from empty to full in ten seconds otherwise.
     magickaRate p = if inDanger world g then 0.5 else plMaxMagicka p / 10
 

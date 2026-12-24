@@ -38,6 +38,7 @@ data Player = Player
   { plX, plY, plZ, plYaw, plPitch, plVelY, plBob :: !Float
   , plHealth, plMaxHealth, plFatigue, plMaxFatigue, plMagicka, plMaxMagicka :: !Float
   , plGold, plPotions :: !Int
+  , plHealing :: !Float    -- ^ health still to come from potions already drunk
   , plWeapon :: !Weapon    -- ^ the one in hand
   , plPack :: [Weapon]     -- ^ weapons owned, oldest first; see 'carried'
   , plArmour :: !Armour
