@@ -4,7 +4,7 @@ The beginnings of a Daggerfall-like first-person RPG in Haskell. A software
 renderer draws textured, fogged polygons and billboard sprites into a 320x200,
 256-colour framebuffer, shown at 4:3. SDL2 only opens the window, reads input
 and plays the mixed audio. Textures, sprites, sounds and maps are generated in code, all but the
-skeleton warrior and the giant rat, which are [rendered in Blender](#creatures-from-blender); no Daggerfall assets are used.
+skeleton warrior, the giant rat and the ghoul, which are [rendered in Blender](#creatures-from-blender); no Daggerfall assets are used.
 
 ## Run
 
@@ -209,7 +209,7 @@ opens doors or pulls levers, though it will go round by another way if there is 
 
 ## Creatures from Blender
 
-`art/skeleton.py` and `art/rat.py` each model, rig and animate a creature in Blender, with
+`art/skeleton.py`, `art/rat.py` and `art/ghoul.py` each model, rig and animate a creature in Blender, with
 the tools they share in `art/studio.py`. `art/sheet.py` renders it to a `.tga` beside the
 script in the game's palette, with a row for each motion. To change one, edit its script
 and run this, with `blender` as the path to Blender 5:

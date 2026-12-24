@@ -11,13 +11,13 @@ import sys
 
 import bpy
 import numpy as np
-from mathutils import Euler, Matrix, Quaternion, Vector
+from mathutils import Matrix, Quaternion, Vector
 
 # Blender does not look beside the script by itself.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import studio
-from studio import MOTIONS, SIDES, V, box, curve, ellipsoid, frame_of, loft, sided, two_bones
+from studio import MOTIONS, SIDES, V, box, curve, ellipsoid, frame_of, loft, sided
 
 
 def shaft(a, b, mid, top, bottom, bow=V(0, 0, 0)):
@@ -185,61 +185,23 @@ def hand(w, s, grip):
 REST = {name: (parent, head, tail) for name, parent, head, tail in bones()}
 
 
-class Pose:
-    """Where the body, hands and feet are; the limbs are worked out from that.
-    Angles are degrees (nod forward, lean to the viewer's right, turn), hands and
-    ankles are places, blade is the way that the sword points, and flat turns the flat of it
-    to face some way (0 leaves it to the forearm)."""
+class Pose(studio.Upright):
+    """blade is the way that the sword points, and flat turns the flat of it to
+    face some way (0 leaves it to the forearm)."""
+    rest = REST
+    start = dict(
+        hips=(0, 0, -.035), hips_turn=(0, 0, 0), spine=(4, 0, 0), chest=(6, 0, 0), neck=(2, 0, 0), head=(-4, 0, 0), jaw=(4, 0, 0),
+        hand_l=(.36, -.2, 1.03), hand_r=(-.31, -.13, .93), blade=(.2, -.22, .95), flat=(0, 0, 0), elbow_l=(.75, .8, -.2), elbow_r=(-.7, .8, -.1),
+        foot_l=(.15, .07, .1), foot_r=(-.14, -.08, .1), toe_l=(0, 0, 14), toe_r=(0, 0, -10), knee_l=(.16, -1, 0), knee_r=(-.14, -1, 0))
 
-    def __init__(self, **kw):
-        self.at = dict(
-            hips=V(0, 0, -.035), hips_turn=V(0, 0, 0), spine=V(4, 0, 0), chest=V(6, 0, 0), neck=V(2, 0, 0), head=V(-4, 0, 0), jaw=V(4, 0, 0),
-            hand_l=V(.36, -.2, 1.03), hand_r=V(-.31, -.13, .93), blade=V(.2, -.22, .95), flat=V(0, 0, 0), elbow_l=V(.75, .8, -.2), elbow_r=V(-.7, .8, -.1),
-            foot_l=V(.15, .07, .1), foot_r=V(-.14, -.08, .1), toe_l=V(0, 0, 14), toe_r=V(0, 0, -10), knee_l=V(.16, -1, 0), knee_r=V(-.14, -1, 0))
-        self.at.update({k: V(*v) for k, v in kw.items()})
-
-    def but(self, **kw):
-        p = Pose()
-        p.at = {**self.at, **{k: V(*v) for k, v in kw.items()}}
-        return p
-
-    def to(self, other, t):
-        p = Pose()
-        p.at = {k: a.lerp(other.at[k], t) for k, a in self.at.items()}
-        return p
+    def grip(self, n, elbow, wrist, moves):
+        if n == "R":
+            return super().grip(n, elbow, wrist, moves)
+        # The blade says how the hand is turned, and the forearm the rest.
+        return frame_of(self.at["blade"].normalized(), (wrist - elbow).normalized() + self.at["flat"]) @ frame_of(V(0, -1, 0), V(0, 0, -1)).transposed()
 
     def matrices(self):
-        """Every bone's place, as a matrix that moves it there from rest."""
-        g, m = self.at, {}
-        turn = lambda a: Euler([math.radians(-a[0]) * -1, math.radians(a[1]), math.radians(a[2])], 'XYZ').to_matrix().to_4x4()
-        about = lambda p, r: Matrix.Translation(p) @ r @ Matrix.Translation(-p)
-        m["pelvis"] = Matrix.Translation(g["hips"]) @ about(REST["pelvis"][1], turn(g["hips_turn"]))
-        for b, parent in [("spine", "pelvis"), ("chest", "spine"), ("neck", "chest"), ("head", "neck"), ("jaw", "head")]:
-            m[b] = m[parent] @ about(REST[b][1], turn(g[b]))
-
-        def limb(upper, lower, target, towards):
-            a0, b0, c0 = REST[upper][1], REST[lower][1], REST[lower][2]
-            a = m[REST[upper][0]] @ a0
-            b, c = two_bones(a, target, (b0 - a0).length, (c0 - b0).length, towards)
-            hinge0, hinge = (b0 - a0).cross(c0 - a0), (b - a).cross(c - a)
-            for name, p0, q0, p, q in [(upper, a0, b0, a, b), (lower, b0, c0, b, c)]:
-                rot = frame_of(q - p, hinge) @ frame_of(q0 - p0, hinge0).transposed()
-                m[name] = Matrix.Translation(p) @ rot.to_4x4() @ Matrix.Translation(-p0)
-            return b, c
-
-        for n, s in SIDES:
-            k = n.lower()
-            e, w = limb("upperarm." + n, "forearm." + n, g["hand_" + k], g["elbow_" + k])
-            w0 = REST["hand." + n][1]
-            if n == "L":
-                # The blade says how the hand is turned, and the forearm the rest.
-                y, y0 = g["blade"].normalized(), V(0, -1, 0)
-                rot = frame_of(y, (w - e).normalized() + g["flat"]) @ frame_of(y0, V(0, 0, -1)).transposed()
-            else:
-                rot = m["forearm." + n].to_3x3()
-            m["hand." + n] = Matrix.Translation(w) @ rot.to_4x4() @ Matrix.Translation(-w0)
-            _, a = limb("thigh." + n, "shin." + n, g["foot_" + k], g["knee_" + k])
-            m["foot." + n] = Matrix.Translation(a) @ turn(g["toe_" + k]) @ Matrix.Translation(-REST["foot." + n][1])
+        m = super().matrices()
         m["sword"] = m["hand.L"]
         return m
 

@@ -10,15 +10,14 @@ import math
 import os
 import sys
 
-import bpy
 import numpy as np
-from mathutils import Euler, Matrix, Vector
+from mathutils import Matrix
 
 # Blender does not look beside the script by itself.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import studio
-from studio import MOTIONS, SIDES, V, box, curve, ellipsoid, frame_of, loft, sided, two_bones
+from studio import SIDES, V, about, box, ellipsoid, loft, reach, sided, turned
 
 # Ramps for its colours, and what each costs; see sheet.py.
 RAMPS = {"Brown": 0, "Skin": 70, "Red": 200, "Bone": 150, "Tan": 120, "Stone": 200}
@@ -176,53 +175,32 @@ def build_parts(b):
 
 # Motion ----------------------------------------------------------------------
 
-class Pose:
-    """Where everything is. Angles are degrees (nose down, lean to its left, turn
-    to the viewer's right). at, heading and roll place the whole animal, and the
-    rest is seen as it sees itself: paws are places for its heels and wrists. tail
-    has the angle of its root, and curl what each bone of it adds."""
-
-    def __init__(self, **kw):
-        self.at = dict(
-            at=V(0, .06, 0), heading=V(0, 0, 0), roll=V(0, 0, 0), hips=V(0, 0, -.015), hips_turn=V(0, 0, 0), belly=V(0, 0, 0), chest=V(2, 0, 0), neck=V(-16, 0, 0), head=V(-2, 0, 0), jaw=V(0, 0, 0),
-            hind_l=HEEL.copy(), hind_r=sided(HEEL, -1), fore_l=WRIST.copy(), fore_r=sided(WRIST, -1), hind_tilt=V(0, 0, 0), fore_tilt=V(0, 0, 0),
-            tail=V(14, 0, 24), curl=V(6, 0, -13), wave=V(0, 0, 0))
-        self.at.update({k: V(*v) for k, v in kw.items()})
-
-    def but(self, **kw):
-        p = Pose()
-        p.at = {**self.at, **{k: V(*v) for k, v in kw.items()}}
-        return p
-
-    def to(self, other, t):
-        p = Pose()
-        p.at = {k: a.lerp(other.at[k], t) for k, a in self.at.items()}
-        return p
+class Pose(studio.Pose):
+    """Angles are degrees (nose down, lean to its left, turn to the viewer's
+    right). at, heading and roll place the whole animal, and the rest is seen as it
+    sees itself: paws are places for its heels and wrists. tail has the angle of its
+    root, and curl what each bone of it adds."""
+    start = dict(
+        at=(0, .06, 0), heading=(0, 0, 0), roll=(0, 0, 0), hips=(0, 0, -.015), hips_turn=(0, 0, 0), belly=(0, 0, 0), chest=(2, 0, 0), neck=(-16, 0, 0), head=(-2, 0, 0), jaw=(0, 0, 0),
+        hind_l=HEEL, hind_r=sided(HEEL, -1), fore_l=WRIST, fore_r=sided(WRIST, -1), hind_tilt=(0, 0, 0), fore_tilt=(0, 0, 0),
+        tail=(14, 0, 24), curl=(6, 0, -13), wave=(0, 0, 0))
 
     def matrices(self):
         """Every bone's place, as a matrix that moves it there from rest."""
         g, m = self.at, {}
-        turn = lambda a: Euler([math.radians(x) for x in a], 'XYZ').to_matrix().to_4x4()
-        about = lambda p, r: Matrix.Translation(p) @ r @ Matrix.Translation(-p)
-        place = Matrix.Translation(g["at"]) @ turn(g["heading"]) @ about(V(0, .05, .2), turn(g["roll"]))
-        m["hips"] = place @ Matrix.Translation(g["hips"]) @ about(REST["hips"][1], turn(g["hips_turn"]))
+        place = Matrix.Translation(g["at"]) @ turned(g["heading"]) @ about(V(0, .05, .2), turned(g["roll"]))
+        m["hips"] = place @ Matrix.Translation(g["hips"]) @ about(REST["hips"][1], turned(g["hips_turn"]))
         for b in ("belly", "chest", "neck", "head", "jaw"):
-            m[b] = m[REST[b][0]] @ about(REST[b][1], turn(g[b]))
+            m[b] = m[REST[b][0]] @ about(REST[b][1], turned(g[b]))
         for i in range(7):
             # wave is how far it swings to the side, and where in a swing it is.
             swing = g["wave"].x * math.sin(math.radians(g["wave"].y) - i * .8)
             bend = g["tail"] if i == 0 else g["curl"]
-            m[f"tail{i + 1}"] = m[REST[f"tail{i + 1}"][0]] @ about(TAIL[i], turn(bend + V(0, 0, swing)))
+            m[f"tail{i + 1}"] = m[REST[f"tail{i + 1}"][0]] @ about(TAIL[i], turned(bend + V(0, 0, swing)))
 
         def limb(upper, lower, end, target, towards, tilt):
-            a0, b0, c0 = REST[upper][1], REST[lower][1], REST[lower][2]
-            a = m[REST[upper][0]] @ a0
-            b, c = two_bones(a, place @ target, (b0 - a0).length, (c0 - b0).length, place.to_3x3() @ towards)
-            hinge0, hinge = (b0 - a0).cross(c0 - a0), (b - a).cross(c - a)
-            for name, p0, q0, p, q in [(upper, a0, b0, a, b), (lower, b0, c0, b, c)]:
-                rot = frame_of(q - p, hinge) @ frame_of(q0 - p0, hinge0).transposed()
-                m[name] = Matrix.Translation(p) @ rot.to_4x4() @ Matrix.Translation(-p0)
-            m[end] = Matrix.Translation(c) @ place.to_3x3().to_4x4() @ turn(tilt) @ Matrix.Translation(-c0)
+            _, c = reach(REST, m, upper, lower, place @ target, place.to_3x3() @ towards)
+            m[end] = Matrix.Translation(c) @ place.to_3x3().to_4x4() @ turned(tilt) @ Matrix.Translation(-REST[lower][2])
 
         for i, (n, s) in enumerate(SIDES):
             k = n.lower()
@@ -322,30 +300,11 @@ POOL = [0, 0, 0, 0, 0, .6, .85, 1]
 
 
 def animate(scene, b, rig):
-    scene.timeline_markers.clear()
-    frame = 1
-    for (name, count), poses in zip(MOTIONS, [stand, walk, crouch, spring, stagger, fall]):
-        scene.timeline_markers.new(name, frame=frame)
-        made = list(poses())
-        assert len(made) == count, name
-        for i, p in enumerate(made):
-            studio.key_pose(rig, BONES, p.matrices(), frame + i)
-        frame += count
-    scene.frame_start, scene.frame_end = 1, frame - 1
+    end = studio.key_motions(scene, rig, BONES, [stand, walk, crouch, spring, stagger, fall])
     blood = b.mesh("Blood", [ellipsoid(V(0, 0, 0), (.27, .17, .006)), ellipsoid(V(-.2, -.03, 0), (.12, .09, .006)), ellipsoid(V(.16, .05, 0), (.15, .1, .006))], "Blood")
     blood.location = V(-.1, .08, 0)
-    first = frame - len(POOL)
-    for f, share in [(1, 0)] + [(first + i, s) for i, s in enumerate(POOL)]:
-        blood.scale = (max(.01, share), max(.01, share), 1)
-        blood.hide_render = blood.hide_viewport = share == 0
-        for path in ("scale", "hide_render", "hide_viewport"):
-            blood.keyframe_insert(path, frame=f)
-    # The light goes out of its eyes.
-    glow = next(n for n in b.materials["Eye"].node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Emission Strength']
-    lit = glow.default_value
-    for f, share in [(1, 1), (frame - 5, 1), (frame - 4, .3), (frame - 3, 0), (frame - 1, 0)]:
-        glow.default_value = lit * share
-        glow.keyframe_insert("default_value", frame=f)
+    studio.bleed(blood, end, POOL)
+    studio.go_dark(b.materials["Eye"], end)
 
 
 # Scene -----------------------------------------------------------------------

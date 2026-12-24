@@ -792,7 +792,7 @@ framesWhole = and [ tW t == (if a == Rat then 128 else 256) `div` 2 ^ k && tH t 
     -- Cut off at no side but the ground, which it reaches or nearly, unless it is leaping.
     whole leaps t = let w = tW t; at x y = tPix t U.! (y * w + x)
               in and [ at 0 a == 0 && at (w - 1) a == 0 && at a 0 == 0 | a <- [0 .. w - 1] ] && (leaps || or [ at x y /= 0 | x <- [0 .. w - 1], y <- [w - w `div` 7 .. w - 1] ])
-slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat] ]
+slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul] ]
 
 falls :: Game -> Bool
 falls g0 = mbState (first slain) == Dead && ages == sort ages && last ages > 0.8 && last ages < 1.2 && length (filter (== last ages) ages) > 10

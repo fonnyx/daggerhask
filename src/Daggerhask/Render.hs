@@ -242,7 +242,8 @@ renderView assets world fr time g = do
               Striking t -> (Swing, ffloor ((0.5 - t) * 12))
               Reeling t -> (Stagger, length (takeWhile (< reelTime - t) [0.08, 0.35, 0.5, 0.9]))
               Dead -> (Fall, ffloor (mbAnim m * 10))
-              _ -> (Walk, ffloor (mbAnim m * (if a == Rat then 16 else 10)) `mod` motionFrames Walk)
+              _ -> (Walk, ffloor (mbAnim m * pace) `mod` motionFrames Walk)
+            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8  -- frames a second
             -- The first that is not much finer than the screen.
             size = length (takeWhile (> 1.4) (take (actorSizes - 1) (iterate (/ 2) (away * finest / focalY))))
             finest = fromIntegral (tW (art assets (SActor a motion 0 0))) / actorSpan a  -- texels to a metre

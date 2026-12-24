@@ -143,9 +143,10 @@ class Builder:
         return ob
 
 
-def material(name, dark, light, grime, rough, metal=0.0, scale=14.0, under=None, glow=0.0):
+def material(name, dark, light, grime, rough, metal=0.0, scale=14.0, under=None, glow=0.0, stains=()):
     """Mottled between two colours, with grime in the creases. under is a colour for
-    the belly, and the heights (at rest) between which it gives way to the others."""
+    the belly, and the heights (at rest) between which it gives way to the others.
+    stains are blots with ragged edges, each a colour, a place (at rest) and a radius."""
     old = bpy.data.materials.get(name)
     if old:
         bpy.data.materials.remove(old)
@@ -180,9 +181,25 @@ def material(name, dark, light, grime, rough, metal=0.0, scale=14.0, under=None,
         link(part.outputs['Z'], span.inputs['Value'])
         link(span.outputs[0], belly.inputs[0])
         link(ramp.outputs[0], pair[1])
-        link([s for s in belly.outputs if s.type == 'RGBA'][0], colours[1])
+        last = [s for s in belly.outputs if s.type == 'RGBA'][0]
     else:
-        link(ramp.outputs[0], colours[1])
+        last = ramp.outputs[0]
+    for colour, centre, radius in stains:
+        far, ragged, edge, blot = n.new('ShaderNodeVectorMath'), n.new('ShaderNodeMath'), n.new('ShaderNodeMapRange'), n.new('ShaderNodeMix')
+        far.operation, ragged.operation, blot.data_type = 'DISTANCE', 'MULTIPLY_ADD', 'RGBA'
+        far.inputs[1].default_value = centre
+        ragged.inputs[1].default_value = radius * 2
+        edge.inputs['From Min'].default_value, edge.inputs['From Max'].default_value = radius * 2.1, radius * 1.8
+        pair = [s for s in blot.inputs if s.type == 'RGBA']
+        pair[1].default_value = (*colour, 1)
+        link(rest.outputs['Vector'], far.inputs[0])
+        link(noise.outputs[0], ragged.inputs[0])
+        link(far.outputs['Value'], ragged.inputs[2])
+        link(ragged.outputs[0], edge.inputs['Value'])
+        link(edge.outputs[0], blot.inputs[0])
+        link(last, pair[0])
+        last = [s for s in blot.outputs if s.type == 'RGBA'][0]
+    link(last, colours[1])
     if glow:
         bsdf.inputs['Emission Color'].default_value, bsdf.inputs['Emission Strength'].default_value = (*light, 1), glow
     link(ao.outputs['AO'], mix.inputs[0])
@@ -242,6 +259,104 @@ def two_bones(a, target, first, second, towards):
     along = (first ** 2 - second ** 2 + reach ** 2) / (2 * reach)
     out = (towards - u * towards.dot(u)).normalized()
     return a + u * along + out * math.sqrt(max(0, first ** 2 - along ** 2)), a + u * reach
+
+
+def turned(a):
+    """A turn by some degrees about each axis, X first."""
+    return Euler([math.radians(x) for x in a], 'XYZ').to_matrix().to_4x4()
+
+
+def about(p, turn):
+    """A turn about a point."""
+    return Matrix.Translation(p) @ turn @ Matrix.Translation(-p)
+
+
+def reach(rest, moves, upper, lower, target, towards):
+    """Bend a limb of two bones so that its end is at a target, adding both to moves.
+    Returns where its joint and end are."""
+    a0, b0, c0 = rest[upper][1], rest[lower][1], rest[lower][2]
+    a = moves[rest[upper][0]] @ a0
+    b, c = two_bones(a, target, (b0 - a0).length, (c0 - b0).length, towards)
+    hinge0, hinge = (b0 - a0).cross(c0 - a0), (b - a).cross(c - a)
+    for name, p0, q0, p, q in [(upper, a0, b0, a, b), (lower, b0, c0, b, c)]:
+        rot = frame_of(q - p, hinge) @ frame_of(q0 - p0, hinge0).transposed()
+        moves[name] = Matrix.Translation(p) @ rot.to_4x4() @ Matrix.Translation(-p0)
+    return b, c
+
+
+class Pose:
+    """Where everything is, by name, beginning from what start says."""
+    start = {}
+
+    def __init__(self, **kw):
+        self.at = {k: V(*v) for k, v in {**self.start, **kw}.items()}
+
+    def but(self, **kw):
+        return type(self)(**{**self.at, **kw})
+
+    def to(self, other, t):
+        return type(self)(**{k: a.lerp(other.at[k], t) for k, a in self.at.items()})
+
+
+class Upright(Pose):
+    """A creature on two legs. The limbs are worked out from where its body, hands
+    and feet are. Angles are degrees (nod forward, lean to the viewer's right,
+    turn), and hands and ankles are places. rest has the parent, head and tail of
+    each bone."""
+    rest = {}
+
+    def grip(self, n, elbow, wrist, moves):
+        """How the hand on side n is turned: here, as the forearm is."""
+        return moves["forearm." + n].to_3x3()
+
+    def matrices(self):
+        """Every bone's place, as a matrix that moves it there from rest."""
+        g, m, rest = self.at, {}, self.rest
+        m["pelvis"] = Matrix.Translation(g["hips"]) @ about(rest["pelvis"][1], turned(g["hips_turn"]))
+        for b in ("spine", "chest", "neck", "head", "jaw"):
+            m[b] = m[rest[b][0]] @ about(rest[b][1], turned(g[b]))
+        for n, _ in SIDES:
+            k = n.lower()
+            e, w = reach(rest, m, "upperarm." + n, "forearm." + n, g["hand_" + k], g["elbow_" + k])
+            m["hand." + n] = Matrix.Translation(w) @ self.grip(n, e, w, m).to_4x4() @ Matrix.Translation(-rest["hand." + n][1])
+            _, a = reach(rest, m, "thigh." + n, "shin." + n, g["foot_" + k], g["knee_" + k])
+            m["foot." + n] = Matrix.Translation(a) @ turned(g["toe_" + k]) @ Matrix.Translation(-rest["foot." + n][1])
+        return m
+
+
+def key_motions(scene, rig, bones, motions):
+    """Key every frame of some motions, in the order of MOTIONS, each a function
+    that yields poses. Returns the frame after the last."""
+    scene.timeline_markers.clear()
+    frame = 1
+    for (name, count), poses in zip(MOTIONS, motions):
+        scene.timeline_markers.new(name, frame=frame)
+        made = list(poses())
+        assert len(made) == count, name
+        for i, p in enumerate(made):
+            key_pose(rig, bones, p.matrices(), frame + i)
+        frame += count
+    scene.frame_start, scene.frame_end = 1, frame - 1
+    return frame
+
+
+def bleed(blood, end, shares):
+    """Grow a pool of blood over the frames before end, by shares of its full size."""
+    first = end - len(shares)
+    for f, share in [(1, 0)] + [(first + i, s) for i, s in enumerate(shares)]:
+        blood.scale = (max(.01, share), max(.01, share), 1)
+        blood.hide_render = blood.hide_viewport = share == 0
+        for path in ("scale", "hide_render", "hide_viewport"):
+            blood.keyframe_insert(path, frame=f)
+
+
+def go_dark(material, end):
+    """Put out what glows, over the last frames before end."""
+    glow = next(n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Emission Strength']
+    lit = glow.default_value
+    for f, share in [(1, 1), (end - 5, 1), (end - 4, .3), (end - 3, 0), (end - 1, 0)]:
+        glow.default_value = lit * share
+        glow.keyframe_insert("default_value", frame=f)
 
 
 def key_pose(rig, bones, moves, frame):

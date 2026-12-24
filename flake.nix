@@ -11,7 +11,7 @@
       # Only real sources go into the build, so editing docs does not trigger it.
       srcFor = pkgs: pkgs.lib.fileset.toSource {
         root = ./.;
-        fileset = pkgs.lib.fileset.unions [ ./daggerhask.cabal ./app ./src ./test ./art/rat.tga ./art/skeleton.tga ];
+        fileset = pkgs.lib.fileset.unions [ ./daggerhask.cabal ./app ./src ./test (pkgs.lib.fileset.fileFilter (f: f.hasExt "tga") ./art) ];
       };
       packageFor = pkgs:
         pkgs.haskellPackages.callCabal2nix "daggerhask" (srcFor pkgs) { };

@@ -1,6 +1,6 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
--- have the pre-rendered look of mid-90s sprite art. The skeleton warrior
--- and the rat really are rendered beforehand; see "Daggerhask.Sheet".
+-- have the pre-rendered look of mid-90s sprite art. The skeleton warrior,
+-- the rat and the ghoul really are rendered beforehand; see "Daggerhask.Sheet".
 module Daggerhask.Sprites
   ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
   ) where
@@ -56,7 +56,7 @@ allSprites =
 
 -- | Who plays a creature, if it has been rendered. The others are painted here.
 actorOf :: Look -> Maybe Actor
-actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; _ -> Nothing
+actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; _ -> Nothing
 
 -- | How many sizes an actor's frames come in.
 actorSizes :: Int
@@ -261,9 +261,6 @@ mimic f =
 -- | Upright figures: 64x128, feet at the bottom, facing the viewer.
 figure :: Look -> MobFrame -> [Prim]
 figure l f = case l of
-  LGhoul -> legs Moss 4 5 3.6 ++ [Cap Brown 3 32 70 10 32 80 10]
-    ++ [Cap Moss 6 32 42 11 32 66 9, Cap Brown 4 27 46 6 25 66 5, Ell Red 4 37 56 4 6] ++ arms Moss 6 4 3
-    ++ [Cap Moss 6 32 30 4 32 26 4, Ell Moss 7 32 20 8 10, eye Fire 28 18, eye Fire 36 18, Ell Red 2 32 26 4 2.4]
   LLich -> robe Violet 4 ++ arms Violet 5 5 4 ++ skull
     ++ [Glow Teal 10 28.5 19 1.8 1.8, Glow Teal 10 35.5 19 1.8 1.8]
     ++ [ Bar Gold 9 (24 + 4 * fromIntegral i) 12 1.8 (24 + 4 * fromIntegral i) 5 0.4 | i <- [0 .. 4 :: Int] ]
@@ -295,14 +292,15 @@ figure l f = case l of
     ++ map (lowered 27) ([Cap (dress n) 6 32 42 10.5 32 66 9.5] ++ [ Cap (dress (n + 3)) 7 32 43 8.5 32 56 7 | odd n ] ++ headOf (hair n)
       ++ concat [ [Cap (hair n) 5 24 20 3 23 34 2.4, Cap (hair n) 5 40 20 3 41 34 2.4] | odd n ] ++ arms (dress n) 7 3.8 3
       ++ [Cap Brown 7 (hx - 4) (hy - 4) 3.6 (hx - 4) (hy + 2) 3.6, Ell Bone 11 (hx - 4) (hy - 7) 3.6 1.6])
-  LRat -> []  -- shown as 'SActor', like the skeleton
+  -- Shown as 'SActor' instead.
+  LRat -> []
   LSkeleton -> []
+  LGhoul -> []
   LMimic -> mimic f
   LWolf -> wolf f
   where
     s = case f of FWalkA -> 5; FWalkB -> -5; _ -> 0
     hostile = l `elem` monsters
-    eye r x y = Glow r 9 x y 1.7 1.5
     legs r b hi lo =
       [ Cap r b 27 72 hi (26 - s * 0.4) 97 lo, Cap r b (26 - s * 0.4) 97 lo (26 - s) (121 - abs s * 0.6) lo, Ell Brown 3 (25 - s) (123 - abs s * 0.6) 5 3.4
       , Cap r (b + 1) 37 72 hi (38 + s * 0.4) 97 lo, Cap r (b + 1) (38 + s * 0.4) 97 lo (38 + s) 121 lo, Ell Brown 3 (39 + s) 123 5 3.4 ]
@@ -311,14 +309,14 @@ figure l f = case l of
     (hx, hy) = case f of
       _ | LPatron _ <- l -> if f == FWindup then (40, 35) else (46, 60)
       FWindup -> (52, 14); FStrike | hostile -> (40, 62)
-      _ | l == LGhoul -> (46, 50 + s); _ -> (48, 74 - s)
+      _ -> (48, 74 - s)
     arms r b hi lo =
       [ Cap r b 21 42 hi 17 58 lo, Cap r b 17 58 lo lhx lhy lo, Ell handR 7 lhx lhy 3 3.4
       , Cap r (b + 1) 43 42 hi ex ey lo, Cap r (b + 1) ex ey lo hx hy lo, Ell handR 8 hx hy 3 3.4 ]
-    (lhx, lhy) = if l == LGhoul then (20, 48 - s) else (17 - s * 0.4, 74 + s)
+    (lhx, lhy) = (17 - s * 0.4, 74 + s)
     (ex, ey) | LPatron _ <- l = (50, 54)
              | otherwise = if f == FWindup then (52, 32) else (47, 58)
-    handR = case l of LLich -> Bone; LGhoul -> Moss; LWraith -> Bone; LCaller -> Bone; LIronbound -> Grey; _ -> Skin
+    handR = case l of LLich -> Bone; LWraith -> Bone; LCaller -> Bone; LIronbound -> Grey; _ -> Skin
     skull = [ Cap Bone 6 32 28 4 32 30 3.6, Ell Bone 8 32 19 7.6 8.6, Ell Grey 2 28.5 19 2.4 2.6, Ell Grey 2 35.5 19 2.4 2.6
             , Ell Grey 2 32 23.5 1.2 1.6, Bar Grey 4 28 28 0.8 36 28 0.8 ]
     headOf h = [ Cap Skin 6 32 32 4 32 28 4, Ell h 5 32 17 8.4 9.4, Ell Skin 9 32 21 6.6 8.4, Ell h 6 32 12.5 7.2 4
