@@ -7,7 +7,7 @@ module Daggerhask.Game
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow, Flow (..), noFlow, followPace, followWindow, committed
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, themeAt, airOf, mobsIn, readSave, step, castTime, castCooldown, shotLife
-  , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, casting, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, windUp, reelTime, wolfRetreat, wolvesBold, choices, focusName, questLine
+  , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, casting, chanting, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, windUp, riteTime, reelTime, wolfRetreat, wolvesBold, choices, focusName, questLine
   ) where
 
 import Data.Char (toLower, toUpper)
@@ -1628,11 +1628,11 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
                | otherwise -> put m { mbAnim = mbAnim m0 } g
           Hunting
             | l == LWolf && d <= 40 && not myTurn -> put (veer circling m) g
-            | l == LCaller && fracOf (mbAnim m / 6) < dt / 6 && not (null bodies) -> put m { mbState = Winding 0.9 } g
+            | l == LCaller && fracOf (mbAnim m / 6) < dt / 6 && not (null bodies) -> put m { mbState = Winding riteTime } g
             | d < 1.9 && levelWith && sees -> put m { mbState = Winding (windUp l) } g
             | l == LLich && sees && maybe False (\t -> t >= 0 && t < dt) (casting d m) -> put m g { gShots = hex : gShots g }
             | d > (if l == LWolf then 40 else 26) -> put m { mbState = Calm } g
-            | l == LCaller && sees && d < 9 -> put (if d < 5 then flee m else m) g
+            | l == LCaller && sees && d < 9 -> put (if chanting d m then m else flee m) g
             | d < 1.3 -> put m g
             | otherwise -> put chase g
           Winding t
@@ -1711,6 +1711,15 @@ casting d m
   where
     every = 2.6
     t = fracOf (mbAnim m / every) * every
+
+-- | Whether a gravecaller so many metres off keeps its distance, and chants. It
+-- backs away from anyone closer.
+chanting :: Float -> Mob -> Bool
+chanting d m = mbLook m == LCaller && mbState m == Hunting && d >= 5 && d < 9
+
+-- | Seconds a gravecaller takes to raise the dead.
+riteTime :: Float
+riteTime = 0.9
 
 -- | Seconds a creature is off balance after its blow is turned aside.
 reelTime :: Float

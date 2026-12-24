@@ -156,6 +156,7 @@ tests =
     , ("rendered creatures: every frame is there, whole and on the ground, at every size", framesWhole)
     , ("rendered creatures: fall when slain, and then lie still", slainFall)
     , ("lich: raises its staff before it throws fire", castingShown)
+    , ("gravecaller: chants where it stands, and backs away from anyone close", callerShown)
     , ("wolves: are seen from the side they show, going the way they go", gaitShown)
     , ("weapons: skeletons fear maces, ghouls swords and wolves daggers", damageTypesMatter)
     , ("inventory: number keys switch weapons, in the menu and in play", weaponsSwitch)
@@ -782,6 +783,17 @@ callerWorks = raised [spare, caller Hunting, fallen] && raised [spare, fallen, c
     spare = mob LRat 0 0.5 Dead
     raised ms = any (any (\m -> mbLook m == LSkeleton && mbState m /= Dead) . cryptMobs) (waiting 300 g0 { gMobs = M.insert Crypt ms (gMobs g0) })
 
+-- With nobody to raise, its chanting is all that keeps it where it is.
+callerShown :: Bool
+callerShown = length still > 20 && and [ chanting (off a) a && mbX a == mbX b && mbZ a == mbZ b | (a, b) <- still ]
+    && length back > 10 && and [ not (chanting (off a) a) && gait (256, 345) b == Motion.Flee && off b > off a | (a, b) <- back ]
+  where
+    still = moves 7
+    back = takeWhile ((< 4.9) . off . fst) (moves 3)
+    moves d = zip (from d) (drop 1 (from d))
+    from d = [ m | g <- waiting 60 (onRoad 12 [(LCaller, 0, d, Hunting)]), m <- mobsOf LCaller g ]
+    off m = between (mobAt m) (256, mbY m, 345)
+
 framesWhole, slainFall :: Bool
 framesWhole = and [ tW t == (if a == Rat then 128 else 256) `div` 2 ^ k && tH t == tW t && whole (a `elem` [Rat, Wolf] && m == Motion.Swing) t && solid t > 1000 `div` 4 ^ k
                   | (a, m, i) <- frames, k <- [0 .. actorSizes - 1], let t = sprite (SActor a m i k) ]
@@ -795,7 +807,7 @@ framesWhole = and [ tW t == (if a == Rat then 128 else 256) `div` 2 ^ k && tH t 
     -- Cut off at no side but the ground, which it reaches or nearly, unless it is leaping.
     whole leaps t = let w = tW t; at x y = tPix t U.! (y * w + x)
               in and [ at 0 a == 0 && at (w - 1) a == 0 && at a 0 == 0 | a <- [0 .. w - 1] ] && (leaps || or [ at x y /= 0 | x <- [0 .. w - 1], y <- [w - w `div` 7 .. w - 1] ])
-slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich, LWolf, LWraith] ]
+slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich, LWolf, LWraith, LCaller] ]
 
 -- The player stands still and looks north, so east is on the right.
 gaitShown :: Bool

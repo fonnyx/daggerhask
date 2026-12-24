@@ -78,6 +78,8 @@ scenes world seed =
   , ("wraith", withMobs [(LWraith, 0.3, 2.4, Hunting), (LWraith, -1.2, 3.4, Winding 0.2), (LWraith, 1.4, 2.8, Dead)] crypt)
   , ("mimic", lookUp (-0.35) $ withMobs [(LMimic, 0.9, 2.4, Winding 0.2), (LMimic, -0.2, 2.6, Hunting), (LMimic, -1.2, 2.8, Dead)] crypt)
   , ("mimic-hidden", lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) })
+  , ("gravecaller-near", withMobs [(LCaller, 0, 2, Hunting)] crypt), ("gravecaller-calling", withMobs [(LCaller, 0, 2.4, Winding 0.05)] crypt), ("gravecaller-striking", withMobs [(LCaller, 0, 2, Striking 0.4)] crypt), ("gravecaller-reeling", withMobs [(LCaller, 0, 2, Reeling 0.9)] crypt)
+  , ("gravecaller-dying", lookUp (-0.2) (aged [0.25, 0.45, 9] (withMobs [ (LCaller, s, 3.4, Dead) | s <- [-1.7, -0.1, 1.4] ] crypt)))
   , ("gravecaller", withMobs [(LCaller, 0.3, 3, Winding 0.5), (LCaller, -1.1, 3.2, Hunting), (LSkeleton, 1.3, 2.6, Dead)] crypt)
   , ("ironbound", withMobs [(LIronbound, 0.3, 2.6, Hunting), (LIronbound, -1.3, 3, Winding 0.3), (LIronbound, 1.5, 3, Dead)] crypt)
   , ("ironbound-charged", charged (withMobs [(LIronbound, -0.7, 2.4, Hunting), (LIronbound, 0.8, 2.4, Striking 0.4)] crypt))

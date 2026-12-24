@@ -12,7 +12,7 @@ import Daggerhask.Palette
 import Daggerhask.Texture
 
 -- | Creatures that have been rendered.
-data Actor = Warrior | Rat | Ghoul | Lich | Wolf | Wraith
+data Actor = Warrior | Rat | Ghoul | Lich | Wolf | Wraith | Gravecaller
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | What an actor can be doing. Each has a row of its sheet, in the order that
@@ -38,22 +38,24 @@ actorFrame :: Actor -> Motion -> Int -> Texture
 actorFrame a m i = mkTexture n n (\x y -> tPix sheet U.! ((fromEnum row * n + y) * tW sheet + i * n + (if m == PassRight then n - 1 - x else x)))
   where
     row = if m == PassRight then Pass else m
-    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet; Ghoul -> ghoulSheet; Lich -> lichSheet; Wolf -> wolfSheet; Wraith -> wraithSheet
+    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet; Ghoul -> ghoulSheet; Lich -> lichSheet; Wolf -> wolfSheet; Wraith -> wraithSheet; Gravecaller -> gravecallerSheet
     n = tW sheet `div` 8
 
-warriorSheet, ratSheet, ghoulSheet, lichSheet, wolfSheet, wraithSheet :: Texture
+warriorSheet, ratSheet, ghoulSheet, lichSheet, wolfSheet, wraithSheet, gravecallerSheet :: Texture
 warriorSheet = readTGA $(embedFile "art/skeleton.tga")
 ratSheet = readTGA $(embedFile "art/rat.tga")
 ghoulSheet = readTGA $(embedFile "art/ghoul.tga")
 lichSheet = readTGA $(embedFile "art/lich.tga")
 wolfSheet = readTGA $(embedFile "art/wolf.tga")
 wraithSheet = readTGA $(embedFile "art/wraith.tga")
+gravecallerSheet = readTGA $(embedFile "art/gravecaller.tga")
 {-# NOINLINE warriorSheet #-}
 {-# NOINLINE ratSheet #-}
 {-# NOINLINE ghoulSheet #-}
 {-# NOINLINE lichSheet #-}
 {-# NOINLINE wolfSheet #-}
 {-# NOINLINE wraithSheet #-}
+{-# NOINLINE gravecallerSheet #-}
 
 -- | An image from a run-length coded TGA with a colour map of 256, stored from
 -- the top down. Colour 0 is see-through, and each other becomes whatever is

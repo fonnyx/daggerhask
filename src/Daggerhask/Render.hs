@@ -248,20 +248,30 @@ renderView assets world fr time g = do
         acting a = SActor a motion (max 0 (min (motionFrames motion - 1) i)) size
           where
             (motion, i) = case mbState m of
-              _ | Just t <- casting (sqrt ((mbX m - cX cam) ^ (2 :: Int) + (mbZ m - cZ cam) ^ (2 :: Int))) m -> if t < 0 then raised (-t) else swung t
+              _ | Just t <- casting off m -> if t < 0 then raised (-t) else swung t
+              _ | chanting off m -> standing
               -- Wolves that dare not stay are off, and so are those that have bitten.
               Calm | l == LWolf && not (wolvesBold g) -> running
               Striking t | l == LWolf -> if t < wolfRetreat then running else swung (0.4 + wolfRetreat - t)
-              Calm -> (Stand, ffloor (time * 3 + mbX m) `mod` motionFrames Stand)
+              Calm -> standing
               Winding t -> raised t
               Striking t -> swung (0.5 - t)
               Reeling t -> (Stagger, length (takeWhile (< reelTime - t) [0.08, 0.35, 0.5, 0.9]))
               Dead -> (Fall, ffloor (mbAnim m * 10))
               _ -> running
-            running = (if a == Wolf then gait (cX cam, cZ cam) m else Walk, ffloor (mbAnim m * pace) `mod` motionFrames Walk)
-            raised t = (Raise, ffloor ((1 - t / windUp l) * fromIntegral (motionFrames Raise)))
+            off = sqrt ((mbX m - cX cam) ^ (2 :: Int) + (mbZ m - cZ cam) ^ (2 :: Int))
+            standing = (Stand, ffloor (time * 3 + mbX m) `mod` motionFrames Stand)
+            running | a == Wolf = (way, pose)
+                    -- Backing away, with its eyes on the player.
+                    | a == Gravecaller && way /= Walk = (Walk, motionFrames Walk - 1 - pose)
+                    | otherwise = (Walk, pose)
+              where
+                way = gait (cX cam, cZ cam) m
+                pose = ffloor (mbAnim m * pace) `mod` motionFrames Walk
+            -- A gravecaller's blow starts as its rite does, but some way through.
+            raised t = (Raise, ffloor ((1 - t / (if a == Gravecaller then riteTime else windUp l)) * fromIntegral (motionFrames Raise)))
             swung t = (Swing, ffloor (t * 12))
-            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7; Wolf -> 16; Wraith -> 7  -- frames a second
+            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7; Wolf -> 16; Wraith -> 7; Gravecaller -> 7  -- frames a second
             -- The first that is not much finer than the screen.
             size = length (takeWhile (> 1.4) (take (actorSizes - 1) (iterate (/ 2) (away * finest / focalY))))
             finest = fromIntegral (tW (art assets (SActor a motion 0 0))) / actorSpan a  -- texels to a metre
