@@ -41,7 +41,7 @@ cabal run balance -- careers 3 7 careers.txt
 That is 45 careers of seven jobs, one for each seed, build and talent, and takes about
 half a minute on twelve cores. `report JOBS FILE` shows the tables again. Swords, Maces, Daggers, Mage and
 AllRound are builds. Among the talents, the steady and the expert time their blocks, and a
-dodger steps back from blows instead.
+dodger steps back from blows instead, unless something lunges. All of them get out of a crowd if they can.
 
 ## Controls
 

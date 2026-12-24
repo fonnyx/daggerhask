@@ -23,8 +23,8 @@ import Daggerhask.World
 data Build = Swords | Maces | Daggers | Mage | AllRound deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
 -- | How well it plays. The steady and the expert vary their swings and time their
--- blocks, one better than the other. A dodger is as steady, but steps back from
--- blows and never blocks.
+-- blocks, one better than the other. A dodger steps back from blows, and blocks
+-- as the steady do only when something lunges.
 data Talent = Steady | Expert | Dodger deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
 data Bot = Bot { btBuild :: !Build, btTalent :: !Talent } deriving (Eq, Ord, Show)
@@ -314,6 +314,7 @@ combat bot w way escape mind0 g
       Right (mind { miHome = True }, (toward t) { inRun = True, inBlink = d < 3 && gBlink g <= 0 && plMagicka p >= blinkCost })
   | (_, q) : _ <- sortOn fst (blows ++ flames) = Right (mind, noInput { inGuard = True, inTurn = turn q })
   | (_, m, _) : _ <- dodged = Right (mind, noInput { inForward = -1, inTurn = turn (mbX m, mbZ m) })
+  | a : _ <- wayBack = Right (mind, noInput { inForward = cos a, inStrafe = sin a, inRun = plFatigue p > 30, inTurn = maybe 0 (\(_, m, _) -> turn (mbX m, mbZ m)) (listToMaybe foes) })
   | Just n <- better, gSwing g == Nothing = Right (mind, noInput { inChoice = Just n })
   | otherwise = case foes of
       [] -> Left mind
@@ -330,6 +331,14 @@ combat bot w way escape mind0 g
       , mbLook m /= LMimic || mbState m /= Calm || d < 5 && hash (miSeed mind0 + 77) i 1 < wary
       , sightline w g (headAt (playerAt p)) (headAt (mobAt m))
       , d < 2.6 || isJust (way (mobAt m)) || casts && not (warded m) ]
+    -- Nobody stands still among three foes, or lets themselves be hit while a
+    -- potion works. It gets clear of them all if there is a way, still facing
+    -- the nearest, and fights on if there is none.
+    wayBack = [ a | length [ () | d <- now, d < 2.6 ] >= 3 || plHealth p < 0.4 * plMaxHealth p && plHealing p > 0 && or [ d < 4 | d <- take 1 now ]
+                  , (gain, a) <- take 1 (sortOn (negate . fst) [ (after a - minimum now, a) | a <- [0, pi / 4 .. 6], and [ open (plX p + k * sin (plYaw p + a)) (plZ p + k * cos (plYaw p + a)) | k <- [0.5, 1, 1.5] ] ]), gain > 0.6 ]
+    now = [ d | (_, _, d) <- foes ]
+    after a = minimum [ distance p { plX = plX p + 1.5 * sin (plYaw p + a), plZ = plZ p + 1.5 * cos (plYaw p + a) } (mobAt m) | (_, m, _) <- foes ]
+    open x z = not (or [ blockedAt w g (x + i) (plY p) (z + j) | i <- [-0.35, 0.35], j <- [-0.35, 0.35] ])
     -- How often it sees through a mimic.
     wary = if talent == Expert then 0.8 else 0.5
     fire = [ s | s <- gShots g, not (shMine s), closing s > 0 ]
@@ -339,8 +348,11 @@ combat bot w way escape mind0 g
     -- Plan for each blow as it is first seen coming. Nobody reacts at once.
     mind = quiet (foldl' plan' mind0 { miPlans = M.filterWithKey (\i _ -> i `elem` coming) (miPlans mind0) } [ i | i <- coming, M.notMember i (miPlans mind0) ])
     coming = [ i | (i, _, _) <- winding ] ++ [ 1000 | not (null fire) ]
+    lunges m = crLunge (creature (mbLook m)) > 0
+    -- Whether it means to block this one, not step back from it.
+    stands m = talent /= Dodger || lunges m
     plan' m i = let (r, m1) = dice m; (e, m2) = wobble m1
-                in m2 { miPlans = M.insert i (case talent of
+                in m2 { miPlans = M.insert i (case if or [ True | (j, o, _) <- winding, j == i, stands o ] && talent == Dodger then Steady else talent of
                       Steady -> if r < 0.9 then Just (0.08 + 0.1 * e) else Nothing
                       Expert -> if r < 0.97 then Just (0.08 + 0.045 * e) else Nothing
                       Dodger -> if r < 0.9 then Just (max 0.15 (0.23 + 0.04 * e)) else Nothing) (miPlans m2) }
@@ -349,13 +361,13 @@ combat bot w way escape mind0 g
             | otherwise = m
     planned i = fromMaybe Nothing (M.lookup i (miPlans mind))
     -- For a dodger, a plan is how long it takes to see the blow coming.
-    dodged = [ f | talent == Dodger, f@(i, m, _) <- winding, Winding left <- [mbState m], Just after <- [planned i], crWindUp (creature (mbLook m)) - left >= after ]
+    dodged = [ f | f@(i, m, _) <- winding, not (stands m), Winding left <- [mbState m], Just wait <- [planned i], crWindUp (creature (mbLook m)) - left >= wait ]
     react = 0.2
-    blows = [ (left, (mbX m, mbZ m)) | talent /= Dodger, (i, m, _) <- winding, Winding left <- [mbState m], Just lead <- [planned i], left <= min lead (crWindUp (creature (mbLook m)) - react) ]
+    blows = [ (left, (mbX m, mbZ m)) | (i, m, _) <- winding, stands m, Winding left <- [mbState m], Just lead <- [planned i], left <= min lead (crWindUp (creature (mbLook m)) - react) ]
     flames = [ (eta, (shX s, shZ s)) | talent /= Dodger, Just lead <- [planned 1000], s <- fire
              , let eta = sqrt ((shX s - plX p) ^ (2 :: Int) + (shZ s - plZ p) ^ (2 :: Int)) / max 1 (sqrt (shDX s ^ (2 :: Int) + shDZ s ^ (2 :: Int))) - 0.05, eta <= max 0.04 lead ]
     -- Whether a blow would land before a swing is over.
-    pressed = talent `elem` [Steady, Expert] && or [ True | (i, m, _) <- winding, Winding left <- [mbState m], Just lead <- [planned i], left - lead < swingTime (plWeapon p) + 0.03 ]
+    pressed = or [ True | (i, m, _) <- winding, stands m, Winding left <- [mbState m], Just lead <- [planned i], left - lead < swingTime (plWeapon p) + 0.03 ]
 
     better = case foes of
       (_, m, _) : _ | let best = bestWeapon build p m, best /= plWeapon p -> lookup best (zip (carried p) [1 ..])
