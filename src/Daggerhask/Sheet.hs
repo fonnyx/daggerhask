@@ -12,7 +12,7 @@ import Daggerhask.Palette
 import Daggerhask.Texture
 
 -- | Creatures that have been rendered.
-data Actor = Warrior | Rat | Ghoul | Lich | Wolf | Wraith | Gravecaller
+data Actor = Warrior | Rat | Ghoul | Lich | Wolf | Wraith | Gravecaller | Ironbound
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | What an actor can be doing. Each has a row of its sheet, in the order that
@@ -31,17 +31,17 @@ actorMotions a = case a of Wolf -> [minBound .. maxBound]; _ -> [Stand .. Fall]
 
 -- | Metres across and up a frame, with the feet at the bottom.
 actorSpan :: Actor -> Float
-actorSpan a = case a of Rat -> 1.25; _ -> 2.5
+actorSpan a = case a of Rat -> 1.25; Ironbound -> 2.9; _ -> 2.5
 
 -- | One frame of a motion. Sheets have room for eight in a row, all square.
 actorFrame :: Actor -> Motion -> Int -> Texture
 actorFrame a m i = mkTexture n n (\x y -> tPix sheet U.! ((fromEnum row * n + y) * tW sheet + i * n + (if m == PassRight then n - 1 - x else x)))
   where
     row = if m == PassRight then Pass else m
-    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet; Ghoul -> ghoulSheet; Lich -> lichSheet; Wolf -> wolfSheet; Wraith -> wraithSheet; Gravecaller -> gravecallerSheet
+    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet; Ghoul -> ghoulSheet; Lich -> lichSheet; Wolf -> wolfSheet; Wraith -> wraithSheet; Gravecaller -> gravecallerSheet; Ironbound -> ironboundSheet
     n = tW sheet `div` 8
 
-warriorSheet, ratSheet, ghoulSheet, lichSheet, wolfSheet, wraithSheet, gravecallerSheet :: Texture
+warriorSheet, ratSheet, ghoulSheet, lichSheet, wolfSheet, wraithSheet, gravecallerSheet, ironboundSheet :: Texture
 warriorSheet = readTGA $(embedFile "art/skeleton.tga")
 ratSheet = readTGA $(embedFile "art/rat.tga")
 ghoulSheet = readTGA $(embedFile "art/ghoul.tga")
@@ -49,6 +49,7 @@ lichSheet = readTGA $(embedFile "art/lich.tga")
 wolfSheet = readTGA $(embedFile "art/wolf.tga")
 wraithSheet = readTGA $(embedFile "art/wraith.tga")
 gravecallerSheet = readTGA $(embedFile "art/gravecaller.tga")
+ironboundSheet = readTGA $(embedFile "art/ironbound.tga")
 {-# NOINLINE warriorSheet #-}
 {-# NOINLINE ratSheet #-}
 {-# NOINLINE ghoulSheet #-}
@@ -56,6 +57,7 @@ gravecallerSheet = readTGA $(embedFile "art/gravecaller.tga")
 {-# NOINLINE wolfSheet #-}
 {-# NOINLINE wraithSheet #-}
 {-# NOINLINE gravecallerSheet #-}
+{-# NOINLINE ironboundSheet #-}
 
 -- | An image from a run-length coded TGA with a colour map of 256, stored from
 -- the top down. Colour 0 is see-through, and each other becomes whatever is

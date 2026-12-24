@@ -229,10 +229,10 @@ renderView assets world fr time g = do
       | otherwise = billboard look (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.6; _ -> 0.85)
       where
         l = mbLook m
-        look | l == LIronbound, Reeling _ <- mbState m = SAgape frame
-             | l == LIronbound, mbCharged m, mbState m /= Dead = SCharged frame
-             | Just a <- actorOf l = acting a
+        look | Just a <- actorOf l = (if mbCharged m && lively then SCharged else id) (acting a)
              | otherwise = SMob l frame
+        -- Not reeling or frozen either, when there is a fire to see instead.
+        lively = case mbState m of Dead -> False; Reeling _ -> False; Frozen _ -> False; _ -> True
         lure | revealed g m = 2
              | fracOf (time / 4 + mbX m) < 0.09 = 1
              | otherwise = 0
@@ -241,7 +241,6 @@ renderView assets world fr time g = do
         (w, h) | Just a <- actorOf l = (actorSpan a, actorSpan a)
                | l == LMimic = (1.1, 1.1)
                | mbState m == Dead = (2, 0.5)
-               | l == LIronbound = (1.1, 2.2)
                | otherwise = (1, 2)
         -- Frames follow the clock of whatever a creature is doing, so that its
         -- blade or teeth arrive with the blow. Far away, a smaller picture will do.
@@ -258,6 +257,8 @@ renderView assets world fr time g = do
               Striking t -> swung (0.5 - t)
               Reeling t -> (Stagger, length (takeWhile (< reelTime - t) [0.08, 0.35, 0.5, 0.9]))
               Dead -> (Fall, ffloor (mbAnim m * 10))
+              -- With its visor open, or it could not have been frozen.
+              Frozen _ | a == Ironbound -> (Stagger, motionFrames Stagger - 1)
               _ -> running
             off = sqrt ((mbX m - cX cam) ^ (2 :: Int) + (mbZ m - cZ cam) ^ (2 :: Int))
             standing = (Stand, ffloor (time * 3 + mbX m) `mod` motionFrames Stand)
@@ -271,7 +272,7 @@ renderView assets world fr time g = do
             -- A gravecaller's blow starts as its rite does, but some way through.
             raised t = (Raise, ffloor ((1 - t / (if a == Gravecaller then riteTime else windUp l)) * fromIntegral (motionFrames Raise)))
             swung t = (Swing, ffloor (t * 12))
-            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7; Wolf -> 16; Wraith -> 7; Gravecaller -> 7  -- frames a second
+            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7; Wolf -> 16; Wraith -> 7; Gravecaller -> 7; Ironbound -> 7  -- frames a second
             -- The first that is not much finer than the screen.
             size = length (takeWhile (> 1.4) (take (actorSizes - 1) (iterate (/ 2) (away * finest / focalY))))
             finest = fromIntegral (tW (art assets (SActor a motion 0 0))) / actorSpan a  -- texels to a metre

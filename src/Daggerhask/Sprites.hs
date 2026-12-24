@@ -1,6 +1,7 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art. The skeleton warrior,
--- rat, ghoul, lich, wolf, wraith and gravecaller really are rendered beforehand; see "Daggerhask.Sheet".
+-- rat, ghoul, lich, wolf, wraith, gravecaller and ironbound really are rendered
+-- beforehand; see "Daggerhask.Sheet".
 module Daggerhask.Sprites
   ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorMotions, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
   ) where
@@ -35,9 +36,8 @@ data Sprite
   | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1, and True Sight shows frame 2
   | SStool | STankard | SCandle !Int | SCandles !Int | SLamp !Int | SHearth !Int | SMail  -- ^ furnishings
   | SMob !Look !MobFrame
-  | SCharged !MobFrame  -- ^ an ironbound with a spell in its runes
-  | SAgape !MobFrame    -- ^ an ironbound with its visor open
   | SActor !Actor !Motion !Int !Int  -- ^ a frame of a motion, halved in size so many times
+  | SCharged !Sprite  -- ^ an ironbound with a spell in its runes
   | SIce !Sprite  -- ^ a creature frozen stiff
   deriving (Eq, Ord, Show)
 
@@ -49,14 +49,17 @@ allSprites =
   ++ [SLure 2, SLever False, SLever True, SFace False, SFace True]
   ++ [ SMob l f | l <- painted ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
   ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
-  ++ [ SCharged f | f <- [FIdle .. FStrike] ] ++ [SAgape FIdle]
   ++ [ SIce (SMob l f) | l <- painted, f <- [FIdle, FWalkA, FWalkB] ]
-  ++ [ s | k <- [0 .. actorSizes - 1], a <- [minBound .. maxBound], m <- actorMotions a, i <- [0 .. motionFrames m - 1], s <- SActor a m i k : [ SIce (SActor a m i k) | m `elem` [Walk, Pass, Flee, PassRight] ] ]
-  where painted = filter ((== Nothing) . actorOf) monsters
+  ++ [ s | k <- [0 .. actorSizes - 1], a <- [minBound .. maxBound], m <- actorMotions a, i <- [0 .. motionFrames m - 1], let s' = SActor a m i k, s <- s' : [ SIce s' | freezes a m i ] ++ [ SCharged s' | a == Ironbound, m `elem` [Stand, Walk, Raise, Swing] ] ]
+  where
+    painted = filter ((== Nothing) . actorOf) monsters
+    -- An ironbound can only be frozen while its visor is open.
+    freezes Ironbound m i = m == Stagger && i == motionFrames Stagger - 1
+    freezes _ m _ = m `elem` [Walk, Pass, Flee, PassRight]
 
 -- | Who plays a creature, if it has been rendered. The others are painted here.
 actorOf :: Look -> Maybe Actor
-actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; LLich -> Just Lich; LWolf -> Just Wolf; LWraith -> Just Wraith; LCaller -> Just Gravecaller; _ -> Nothing
+actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; LLich -> Just Lich; LWolf -> Just Wolf; LWraith -> Just Wraith; LCaller -> Just Gravecaller; LIronbound -> Just Ironbound; _ -> Nothing
 
 -- | How many sizes an actor's frames come in.
 actorSizes :: Int
@@ -129,6 +132,24 @@ iced w i c
     (r, g, b) = paletteRGB U.! fromIntegral c
     bright = fromIntegral (3 * r + 6 * g + b) / 2550
 
+-- | Light up whatever is violet, and whatever is near it, in a picture so wide.
+charge :: Int -> U.Vector Word8 -> U.Vector Word8
+charge w px = U.imap lit px
+  where
+    lit i c | c == 0 = 0
+            | violet c = col Violet (fromIntegral (c `mod` 16) + 7)
+            | glow > 0 = col Violet (0.7 * shade c + glow)
+            | otherwise = c
+      where glow = halo U.! i
+    violet c = c `div` 16 == fromIntegral (fromEnum Violet)
+    shade c = let (r, g, b) = paletteRGB U.! fromIntegral c in fromIntegral (r + g + b) / 48
+    halo = U.accum max (U.replicate (U.length px) 0)
+      [ (y * w + x, 6 * (1 - far / reach)) | (i, c) <- U.toList (U.indexed px), violet c, let (cy, cx) = i `quotRem` w
+      , y <- [max 0 (cy - wide) .. min (U.length px `div` w - 1) (cy + wide)], x <- [max 0 (cx - wide) .. min (w - 1) (cx + wide)]
+      , let far = sqrt (fromIntegral ((x - cx) ^ (2 :: Int) + (y - cy) ^ (2 :: Int))), far < reach ] :: U.Vector Float
+    reach = 7 * fromIntegral w / 256 :: Float
+    wide = floor reach
+
 render :: Int -> Int -> [Prim] -> Texture
 render w h prims = mkTexture w h (\x y -> firstHit [ shadeAt x y p | p <- topFirst ])
   where
@@ -174,8 +195,7 @@ sprite s = case s of
   SFire f -> render 32 32 [Glow Fire 3 16 16 14 13, Glow Fire 7 (15 + j f) (16 - j f) 9 9, Glow Fire 11 16 16 5 5]
   -- A star of ice needles, turning as it flies.
   SFrost f -> render 32 32 (Glow Blue 4 16 16 12 12 : [ Bar Sky 10 16 16 2.4 (16 + 15 * cos a) (16 + 15 * sin a) 0.5 | k <- [0 .. 5], let a = (k + 0.5 * j f) * pi / 3 ] ++ [Glow Sky 10 16 16 5 5])
-  -- An ironbound can only be frozen while its visor is open.
-  SIce s' -> let t = sprite (case s' of SMob LIronbound f -> SAgape f; _ -> s') in t { tPix = U.imap (iced (tW t)) (tPix t) }
+  SIce s' -> let t = sprite s' in t { tPix = U.imap (iced (tW t)) (tPix t) }
   SGold -> render 32 32 coins
   SLure f -> render 32 32 ([ Glow Teal 5 16 21 16 11 | f == 2 ] ++ coins ++ concat [ [Ell Red 3 x 25 2.4 1.7, Glow Fire 10 x 25 1.3 1.1] | f >= 1, x <- [12, 20] ])
   SPotion -> render 32 32 [Ell Red 8 16 23 7 7, Cap Sky 9 16 16 2.5 16 11 2.5, Cap Brown 8 16 10 2.6 16 8 2.6, Glow Grey 12 13 20 1.6 2]
@@ -199,16 +219,10 @@ sprite s = case s of
   SActor a m i k -> actorImages V.! fromEnum a V.! fromEnum m V.! i V.! k
   SMob l FCorpse -> corpse l
   SMob LMimic f -> render 64 64 (mimic f)
-  SMob LIronbound f -> render 64 128 (figure LIronbound f ++ runes 3)
   SMob l f -> render 64 128 (figure l f)
-  SCharged f -> render 64 128 (figure LIronbound f ++ [Glow Violet 4 32 52 8 9] ++ runes 11)
-  -- Nothing inside but a glow, with the visor hanging at the throat.
-  SAgape f -> render 64 128 (figure LIronbound f ++ runes 1
-    ++ [Ell Grey 0 32 21 7.6 9.4, Glow Fire 3 32 21 5.4 6.6, Glow Fire 9 32 21 2.6 3.4, Cap Grey 8 25 35 3.4 39 35 3.4, Bar Grey 0 26 35 0.9 38 35 0.9])
+  SCharged s' -> let t = sprite s' in t { tPix = charge (tW t) (tPix t) }
   where
     coins = [ Ell Gold (8 + 4 * hash 21 i 0) (6 + 20 * hash 22 i 0) (29 - 8 * hash 23 i 0 * (1 - abs (hash 22 i 0 - 0.5) * 2)) 3.2 2 | i <- [0 .. 26] ]
-    -- Strokes cut into an ironbound's breastplate and shoulders.
-    runes b = [ Bar Violet b x1 y1 1 x2 y2 1 | (x1, y1, x2, y2) <- [(32, 44, 32, 62), (32, 47, 26, 53), (32, 47, 38, 53), (26, 53, 32, 59), (38, 53, 32, 59), (17, 37, 17, 44), (47, 37, 47, 44)] ]
     j f = if even (f :: Int) then 1.5 else -1.5
     trunk r = [Cap r 5 33 122 5 31 60 3, Cap r 5 31 80 2 18 56 1.5, Cap r 5 32 76 2 46 52 1.5]
 
@@ -237,15 +251,6 @@ mimic f =
 -- | Upright figures: 64x128, feet at the bottom, facing the viewer.
 figure :: Look -> MobFrame -> [Prim]
 figure l f = case l of
-  -- Armour with nobody in it, and a sword to match.
-  LIronbound -> legs Grey 4 6.4 5 ++ [ Ell Grey 6 (32 + x + way * s * 0.7) 97 5.6 5 | (x, way) <- [(-6, -1), (6, 1)] ] ++ [Ell Grey 5 (25 - s) (123 - abs s * 0.6) 5.4 3.8, Ell Grey 6 (39 + s) 123 5.4 3.8]
-    ++ [Cap Grey 4 32 66 12 32 78 13, Cap Grey 6 32 44 14 32 60 12.5, Bar Brown 4 20 70 2 44 70 2]
-    ++ arms Grey 5 5.4 4.6 ++ [Ell Grey 7 17.5 41 8.5 7.4, Ell Grey 6 46.5 41 8.5 7.4]
-    ++ [Cap Grey 5 32 32 6 32 35 6, Cap Grey 7 32 16 9 32 26 9, Bar Grey 9 32 7 1.2 32 34 1.2, Bar Grey 0 24 20 1.5 40 20 1.5]
-    ++ case f of
-         FWindup -> [Bar Stone 8 hx hy 3.6 6 3 2, Bar Grey 5 (hx - 6) (hy - 9) 1.8 (hx - 9) (hy + 5) 1.8]
-         FStrike -> [Bar Stone 8 hx hy 4 14 100 2.4]
-         _ -> [Bar Stone 7 hx hy 3.4 58 (hy - 44) 2, Bar Grey 5 (hx - 7) (hy - 4) 1.8 (hx + 9) (hy - 1) 1.8]
   LElder -> robe Blue 5 ++ arms Blue 6 4.5 3.5 ++ headOf Bone ++ [Ell Bone 9 32 32 5.5 9, Bar Gold 8 24 68 1.8 40 68 1.8] ++ staff
   LVillager n | odd n -> robe (dress n) 6 ++ [Cap (dress (n + 3)) 7 32 42 9 32 58 7] ++ arms (dress n) 7 3.4 2.6 ++ headOf (hair n) ++ [Cap (hair n) 5 24 20 3 23 34 2.4, Cap (hair n) 5 40 20 3 41 34 2.4]
               | otherwise -> legs Brown 4 4.6 3.4 ++ [Cap (dress n) 6 32 42 10.5 32 68 9, Bar Brown 3 22 70 2 42 70 2] ++ arms (dress n) 6 4 3 ++ headOf (hair n)
@@ -267,10 +272,10 @@ figure l f = case l of
   LWolf -> []
   LWraith -> []
   LCaller -> []
+  LIronbound -> []
   LMimic -> mimic f
   where
     s = case f of FWalkA -> 5; FWalkB -> -5; _ -> 0
-    hostile = l `elem` monsters
     legs r b hi lo =
       [ Cap r b 27 72 hi (26 - s * 0.4) 97 lo, Cap r b (26 - s * 0.4) 97 lo (26 - s) (121 - abs s * 0.6) lo, Ell Brown 3 (25 - s) (123 - abs s * 0.6) 5 3.4
       , Cap r (b + 1) 37 72 hi (38 + s * 0.4) 97 lo, Cap r (b + 1) (38 + s * 0.4) 97 lo (38 + s) 121 lo, Ell Brown 3 (39 + s) 123 5 3.4 ]
@@ -278,15 +283,14 @@ figure l f = case l of
       : [ Bar r (b - 1) (32 + x * 0.5) 70 1.4 (32 + x) 120 2.2 | x <- [-11, -3 + s * 0.6, 7 + s * 0.6] ]
     (hx, hy) = case f of
       _ | LPatron _ <- l -> if f == FWindup then (40, 35) else (46, 60)
-      FWindup -> (52, 14); FStrike | hostile -> (40, 62)
+      FWindup -> (52, 14)
       _ -> (48, 74 - s)
     arms r b hi lo =
-      [ Cap r b 21 42 hi 17 58 lo, Cap r b 17 58 lo lhx lhy lo, Ell handR 7 lhx lhy 3 3.4
-      , Cap r (b + 1) 43 42 hi ex ey lo, Cap r (b + 1) ex ey lo hx hy lo, Ell handR 8 hx hy 3 3.4 ]
+      [ Cap r b 21 42 hi 17 58 lo, Cap r b 17 58 lo lhx lhy lo, Ell Skin 7 lhx lhy 3 3.4
+      , Cap r (b + 1) 43 42 hi ex ey lo, Cap r (b + 1) ex ey lo hx hy lo, Ell Skin 8 hx hy 3 3.4 ]
     (lhx, lhy) = (17 - s * 0.4, 74 + s)
     (ex, ey) | LPatron _ <- l = (50, 54)
              | otherwise = if f == FWindup then (52, 32) else (47, 58)
-    handR = if l == LIronbound then Grey else Skin
     headOf h = [ Cap Skin 6 32 32 4 32 28 4, Ell h 5 32 17 8.4 9.4, Ell Skin 9 32 21 6.6 8.4, Ell h 6 32 12.5 7.2 4
                , Ell Grey 1 29 20 1.3 1.1, Ell Grey 1 35 20 1.3 1.1, Ell Skin 7 32 23.4 1.4 2, Bar Red 5 29.6 27 0.8 34.4 27 0.8 ]
     staff = [Bar Brown 7 hx 122 1.6 hx (hy - 44) 1.6, Glow Gold 8 hx (hy - 46) 4 4.4]
@@ -295,7 +299,7 @@ figure l f = case l of
 
 corpse :: Look -> Texture
 corpse LMimic = render 64 64 ([Ell Red 3 32 61 26 3, Cap Red 5 32 58 4 46 61 2.4] ++ [ Ell Gold (6 + 4 * hash 24 i 1) (7 + 50 * hash 25 i 1) (62 - 7 * hash 26 i 1) 4 2 | i <- [0 .. 26] ] ++ [ Bar Bone 11 x 58 1.6 (x + 2) 53 0.3 | x <- [18, 24, 37, 43] ])
-corpse l = render 128 32 ([ Ell Red 3 50 28 34 4 | l /= LIronbound ] ++ map lie (figure l FIdle))
+corpse l = render 128 32 (Ell Red 3 50 28 34 4 : map lie (figure l FIdle))
   where
     -- Swap axes so the figure lies on its back, then squash it a little.
     fx y = y; fy x = 20 + (x - 32) * 0.42

@@ -317,10 +317,13 @@ def settle(points, centre, spin, push, mound, seconds, rng, step=1 / 600):
 FALLING = [.05, .15, .24, .33, .43, .55, .7, 1.6]
 
 
-def fall(scene, rig, parts, first):
-    """Come apart. Each bone's meshes become a loose piece, keyed over the
-    frames from first; returns the pieces."""
-    pose = READY.but(chest=(-4, -4, 8), head=(-14, -6, 6), hips=(0, .05, -.05), hand_l=(.46, -.1, 1.15), blade=(.6, -.1, .75), hand_r=(-.42, -.1, 1.1), jaw=(18, 0, 0))
+# Coming apart begins from here.
+UNDONE = READY.but(chest=(-4, -4, 8), head=(-14, -6, 6), hips=(0, .05, -.05), hand_l=(.46, -.1, 1.15), blade=(.6, -.1, .75), hand_r=(-.42, -.1, 1.1), jaw=(18, 0, 0))
+
+
+def fall(scene, parts, first, pose, sword=((-.55, .3, .4), (.6, 2.6, .5), .26)):
+    """Come apart, from some pose. Each bone's meshes become a loose piece, keyed over
+    the frames from first; returns the pieces. sword has its push, spin and mound."""
     moves = pose.matrices()
     rng, pieces = np.random.default_rng(3), []
     owners = {}
@@ -336,7 +339,7 @@ def fall(scene, rig, parts, first):
         if bone == "chest":
             spin = np.array((-2.2, .7, .5))
         if bone == "sword":
-            push, spin, mound = (-.55, .3, .4), (.6, 2.6, .5), .26
+            push, spin, mound = sword
         drop = lambda *how: list(settle(places, centre, *how, FALLING[-1] + .01, np.random.default_rng(1)))
         if bone == "head":
             # Try until it comes to rest clear of the others, upright, and
@@ -375,7 +378,7 @@ def animate(scene, rig, parts):
             for i, p in enumerate(made):
                 studio.key_pose(rig, bones(), p.matrices(), frame + i)
             frame += count
-    pieces = fall(scene, rig, parts, frame)
+    pieces = fall(scene, parts, frame, UNDONE)
     shown = [(ob, lambda f: f < frame) for _, ob in parts] + [(ob, lambda f: f >= frame) for ob in pieces]
     for ob, when in shown:
         for f in (1, frame - 1, frame):

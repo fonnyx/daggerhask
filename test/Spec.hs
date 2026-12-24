@@ -26,7 +26,7 @@ import Daggerhask.Render (gait)
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, motionFrames, actorMotions, sprite, Actor (..), actorSizes, weaponMake)
 import qualified Daggerhask.Sprites as Motion (Motion (..))
-import Daggerhask.Palette (paletteRGB)
+import Daggerhask.Palette (Ramp (Fire, Violet), paletteRGB)
 import Daggerhask.Texture (Texture (..), Theme (..), Dressing (..), dressing, gloomOf, halved, mkTexture, ripAt, textures)
 import Daggerhask.World
 import Trial (trial)
@@ -125,6 +125,7 @@ tests =
     , ("gravecaller: raises the dead while it lives, but never a job's quarry", callerWorks)
     , ("ironbound: drinks every spell, and hits harder for it, once", ironDrinks)
     , ("ironbound: a timed block opens its visor to spells, and ice holds it open", ironOpens)
+    , ("ironbound: its runes light up when charged, and its fire shows when it reels", ironShown)
     , ("ironbound: maces dent it, and daggers barely scratch it", ironDents)
     , ("monsters: tougher crypts hold wraiths, ironbound and gravecallers, on free ground", monstersPlaced)
     , ("jobs: a bot can hunt down every kind of quarry", quarriesFall)
@@ -807,7 +808,7 @@ framesWhole = and [ tW t == (if a == Rat then 128 else 256) `div` 2 ^ k && tH t 
     -- Cut off at no side but the ground, which it reaches or nearly, unless it is leaping.
     whole leaps t = let w = tW t; at x y = tPix t U.! (y * w + x)
               in and [ at 0 a == 0 && at (w - 1) a == 0 && at a 0 == 0 | a <- [0 .. w - 1] ] && (leaps || or [ at x y /= 0 | x <- [0 .. w - 1], y <- [w - w `div` 7 .. w - 1] ])
-slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich, LWolf, LWraith, LCaller] ]
+slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich, LWolf, LWraith, LCaller, LIronbound] ]
 
 -- The player stands still and looks north, so east is on the right.
 gaitShown :: Bool
@@ -876,6 +877,19 @@ ironOpens = any reeling (cryptMobs parried) && hurtBy (thrown Firebolt parried)
     reeling m = case mbState m of Reeling _ -> True; _ -> False
     hurtBy gs = map mbHealth (cryptMobs (last gs)) < [500]
 ironDents = blow IronMace LIronbound > 1.5 * blow IronSword LIronbound && blow IronSword LIronbound > 1.5 * blow IronDagger LIronbound
+
+-- The fire says that spells will work, so it must not show at other times.
+ironShown :: Bool
+ironShown = and [ ramp Fire (look m i) > 40 | i <- [1 .. 4], m <- [Motion.Stagger] ] && and [ ramp Fire (look m i) == 0 | (m, i) <- shut ]
+    && and [ map (== 0) (px plain) == map (== 0) (px lit) && ramp Violet lit > 2 * ramp Violet plain && glare lit > 3 * glare plain
+           | (m, i) <- (Motion.Stand, 0) : shut, ramp Violet (look m i) > 0, k <- [0 .. actorSizes - 1], let plain = SActor Ironbound m i k; lit = SCharged plain ]
+    && length [ () | (m, i) <- shut, ramp Violet (look m i) > 60 ] > 15
+  where
+    shut = [ (m, i) | m <- [Motion.Stand, Motion.Walk, Motion.Raise, Motion.Swing], i <- [0 .. motionFrames m - 1] ]
+    look m i = SActor Ironbound m i 0
+    px = U.toList . tPix . sprite
+    ramp r s = length (filter ((== fromEnum r) . (`div` 16) . fromIntegral) (px s))
+    glare s = length [ () | c <- px s, fromIntegral c `div` 16 == fromEnum Violet, c `mod` 16 > 13 ]
 
 -- | Cast a spell straight ahead and wait for it to land.
 thrown :: Spell -> Game -> [Game]
