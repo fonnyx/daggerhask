@@ -140,7 +140,7 @@ swinging world dt inp g = case gSwing g of
       where
         (r1, h1) = roll h; (r2, h2) = roll h1
         (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, if first then 1 else sweepShare)
-        chance = (plBlade p + 35 + accuracy - armourOf (mbLook m)) / 100
+        chance = (plBlade p + 35 + accuracy - crArmour (creature (mbLook m))) / 100
         (bite, feel) = weaponBite (plWeapon p) m
         (least, spread) = baseDamage
         dmg = (least + spread * r2) * power * weaponPower (plWeapon p) * (1 + plBlade p / 150) * bite

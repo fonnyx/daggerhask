@@ -42,6 +42,7 @@ library
                       Daggerhask.Game.Gear
                       Daggerhask.Game.Combat
                       Daggerhask.Game.Magic
+                      Daggerhask.Game.Turn
                       Daggerhask.Game.Monsters
                       Daggerhask.Game.Travel
                       Daggerhask.Game.Jobs

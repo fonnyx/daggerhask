@@ -138,7 +138,4 @@ cuesBetween world old new
 
 voiceOf, hitOf :: Look -> Sound
 voiceOf l = case l of LRat -> RatSqueak; LSkeleton -> BoneRattle; LGhoul -> GhoulMoan; LWolf -> WolfGrowl; LWraith -> WraithSigh; LMimic -> MimicSnarl; LCaller -> CallerChant; LIronbound -> IronGroan; _ -> LichWhisper
-hitOf l | l `elem` [LSkeleton, LLich, LCaller] = HitBone
-        | l == LWraith = WraithSigh
-        | l == LIronbound = HitIron
-        | otherwise = HitFlesh
+hitOf l = case crBody (creature l) of OfFlesh -> HitFlesh; OfBone -> HitBone; OfIron -> HitIron; OfMist -> voiceOf l

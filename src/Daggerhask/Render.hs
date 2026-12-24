@@ -269,7 +269,7 @@ renderView assets world fr time g = do
                 way = gait (cX cam, cZ cam) m
                 pose = ffloor (mbAnim m * pace) `mod` motionFrames Walk
             -- A gravecaller's blow starts as its rite does, but some way through.
-            raised t = (Raise, ffloor ((1 - t / (if a == Gravecaller then riteTime else windUp l)) * fromIntegral (motionFrames Raise)))
+            raised t = (Raise, ffloor ((1 - t / (if a == Gravecaller then riteTime else crWindUp (creature l))) * fromIntegral (motionFrames Raise)))
             swung t = (Swing, ffloor (t * 12))
             pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7; Wolf -> 16; Wraith -> 7; Gravecaller -> 7; Ironbound -> 7  -- frames a second
             -- The first that is not much finer than the screen.

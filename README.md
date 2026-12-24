@@ -239,9 +239,11 @@ you change how many frames a motion has, in `art/studio.py`, change `motionFrame
 | `Route` | How monsters find a way round things |
 | `Game` | All rules, as a pure `step` function |
 | `Game.State`, `Game.Setting` | What a game consists of; its levels, places and who is there to begin with |
-| `Game.Creatures`, `Game.Gear` | What creatures, weapons and armour are like |
+| `Game.Creatures` | A record of each creature's strength, speed, weaknesses and so on |
+| `Game.Gear` | What weapons and armour are like |
 | `Game.Space` | What is in the way: walls, doors, water and lines of sight |
-| `Game.Combat`, `Game.Magic`, `Game.Monsters` | Swinging and blocking; spells and bolts; what creatures do |
+| `Game.Combat`, `Game.Magic` | Swinging and blocking; spells and bolts |
+| `Game.Turn`, `Game.Monsters` | How a creature sees and moves; what they all do, and the habits of each |
 | `Game.Travel`, `Game.Jobs` | Journeys by the map; the story and tavern work |
 | `Game.Use`, `Game.Explore` | Doors, levers, people and menus; walking, traps and loot |
 | `Save` | Writes a game to a file, and reads it back, even from older versions |

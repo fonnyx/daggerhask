@@ -1,42 +1,97 @@
 -- | What each kind of creature is like: its strength, its name and how long
--- it takes over things.
+-- it takes over things. What it does with them is in "Daggerhask.Game.Monsters".
 module Daggerhask.Game.Creatures
-  ( maxHealthOf, damageOf, speedOf, armourOf, bodyHeight, hostile, nameOf, windUp, casting, chanting, riteTime
-  , reelTime, wolfRetreat
+  ( Creature (..), Body (..), creature, bodyHeight, hostile, nameOf, casting, chanting, riteTime, reelTime, wolfRetreat
   ) where
 
 import Daggerhask.Game.State
 import Daggerhask.Sprites (Look (..), monsters)
 
-maxHealthOf, damageOf, speedOf, armourOf :: Look -> Float
-maxHealthOf l = case l of LRat -> 9; LSkeleton -> 24; LGhoul -> 34; LLich -> 80; LWolf -> 16; LWraith -> 26; LMimic -> 24; LCaller -> 30; LIronbound -> 45; _ -> 1000
-damageOf l = case l of LRat -> 4; LSkeleton -> 8; LGhoul -> 10; LLich -> 12; LWolf -> 6; LWraith -> 5; LMimic -> 11; LCaller -> 6; LIronbound -> 12; _ -> 0
-speedOf l = case l of LRat -> 3.4; LSkeleton -> 2.7; LGhoul -> 1.9; LLich -> 1.8; LWolf -> 5; LWraith -> 2.3; LMimic -> 2.4; LCaller -> 2; LIronbound -> 1.7; _ -> 0.9
-armourOf l = case l of LRat -> 5; LSkeleton -> 15; LGhoul -> 5; LLich -> 25; LWolf -> 8; LWraith -> 10; LMimic -> 12; LCaller -> 5; LIronbound -> 20; _ -> 0
+-- | All that sets one kind of creature apart in numbers. Every field is
+-- strict, so that leaving one out is an error.
+data Creature = Creature
+  { crName :: !String
+  , crHealth :: !Float
+  , crDamage :: !Float      -- ^ of a blow, before luck and the depth of the crypt
+  , crArmour :: !Float      -- ^ taken off the player's chance to hit, in percent
+  , crSpeed :: !Float       -- ^ metres a second
+  , crHeight :: !Float      -- ^ how tall it stands, for bolts to hit
+  , crWindUp :: !Float      -- ^ seconds of warning it gives before a blow lands
+  , crRecovery :: !Float    -- ^ seconds from a blow that lands until it hunts again
+  , crGivesUp :: !Float     -- ^ how many metres off it loses the player's trail
+  , crBody :: !Body
+  , crSlashing, crBludgeoning, crPiercing :: !Float  -- ^ how much of each it feels: above 1 it is vulnerable
+  }
 
--- | How tall a creature stands, for bolts to hit.
+-- | What a creature is made of, which decides how blows feel and sound. Only
+-- silver bites on mist, which also drifts over water.
+data Body = OfFlesh | OfBone | OfIron | OfMist deriving (Eq, Show)
+
+creature :: Look -> Creature
+creature l = case l of
+  LRat -> rat; LSkeleton -> skeleton; LGhoul -> ghoul; LLich -> lich; LWolf -> wolf; LWraith -> wraith; LMimic -> mimic; LCaller -> gravecaller; LIronbound -> ironbound
+  LElder -> folk "Elder Maerwyn"
+  LVillager n -> folk (["Tobin", "Ysolde", "Garrick", "Linnet", "Corwin", "Hesper"] !! (n `mod` 6))
+  LPatron n -> folk (["Hob", "Agnes", "Diccon", "Marjory", "Rafe", "Edith"] !! (n `mod` 6))
+  LInnkeeper -> folk "Innkeeper"; LMerchant -> folk "Shopkeeper"; LAcolyte -> folk "Acolyte"
+
+rat, skeleton, ghoul, lich, wolf, wraith, mimic, gravecaller, ironbound :: Creature
+rat = Creature
+  { crName = "giant rat", crHealth = 9, crDamage = 4, crArmour = 5, crSpeed = 3.4, crHeight = 1.1
+  , crWindUp = 0.35, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfFlesh, crSlashing = 1, crBludgeoning = 1, crPiercing = 1 }
+skeleton = Creature
+  { crName = "skeletal warrior", crHealth = 24, crDamage = 8, crArmour = 15, crSpeed = 2.7, crHeight = 2.1
+  , crWindUp = 0.45, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfBone, crSlashing = 0.8, crBludgeoning = 1.5, crPiercing = 0.5 }
+ghoul = Creature
+  { crName = "ghoul", crHealth = 34, crDamage = 10, crArmour = 5, crSpeed = 1.9, crHeight = 2.1
+  , crWindUp = 0.65, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfFlesh, crSlashing = 1.25, crBludgeoning = 0.75, crPiercing = 1 }
+-- Bones too, but inside robes. So is the gravecaller.
+lich = Creature
+  { crName = "Veldrane the Unburied", crHealth = 80, crDamage = 12, crArmour = 25, crSpeed = 1.8, crHeight = 2.1
+  , crWindUp = 0.5, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfBone, crSlashing = 1, crBludgeoning = 1.25, crPiercing = 0.75 }
+-- After a bite it darts away, before the next.
+wolf = Creature
+  { crName = "wolf", crHealth = 16, crDamage = 6, crArmour = 8, crSpeed = 5, crHeight = 1.1
+  , crWindUp = 0.4, crRecovery = 0.4 + wolfRetreat, crGivesUp = 40
+  , crBody = OfFlesh, crSlashing = 1, crBludgeoning = 1, crPiercing = 1.3 }
+wraith = Creature
+  { crName = "wraith", crHealth = 26, crDamage = 5, crArmour = 10, crSpeed = 2.3, crHeight = 2.1
+  , crWindUp = 0.55, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfMist, crSlashing = 1, crBludgeoning = 1, crPiercing = 1 }
+mimic = Creature
+  { crName = "mimic", crHealth = 24, crDamage = 11, crArmour = 12, crSpeed = 2.4, crHeight = 1.2
+  , crWindUp = 0.45, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfFlesh, crSlashing = 0.8, crBludgeoning = 1, crPiercing = 1.3 }
+gravecaller = Creature
+  { crName = "gravecaller", crHealth = 30, crDamage = 6, crArmour = 5, crSpeed = 2, crHeight = 2.1
+  , crWindUp = 0.5, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfBone, crSlashing = 1, crBludgeoning = 1.25, crPiercing = 0.75 }
+ironbound = Creature
+  { crName = "ironbound", crHealth = 45, crDamage = 12, crArmour = 20, crSpeed = 1.7, crHeight = 2.1
+  , crWindUp = 0.7, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfIron, crSlashing = 0.8, crBludgeoning = 1.3, crPiercing = 0.5 }
+
+-- | Someone who means no harm, and to whom none can be done.
+folk :: String -> Creature
+folk name = Creature
+  { crName = name, crHealth = 1000, crDamage = 0, crArmour = 0, crSpeed = 0.9, crHeight = 2.1
+  , crWindUp = 0.45, crRecovery = 0.5, crGivesUp = 26
+  , crBody = OfFlesh, crSlashing = 1, crBludgeoning = 1, crPiercing = 1 }
+
+-- | How tall a creature stands now. A waiting mimic is only a heap of gold.
 bodyHeight :: Mob -> Float
-bodyHeight m = case mbLook m of
-  LRat -> 1.1
-  LWolf -> 1.1
-  LMimic -> if mbState m == Calm then 0.6 else 1.2
-  _ -> 2.1
+bodyHeight m | mbLook m == LMimic && mbState m == Calm = 0.6
+             | otherwise = crHeight (creature (mbLook m))
 
 hostile :: Look -> Bool
 hostile l = l `elem` monsters
 
 nameOf :: Look -> String
-nameOf l = case l of
-  LRat -> "giant rat"; LSkeleton -> "skeletal warrior"; LGhoul -> "ghoul"; LLich -> "Veldrane the Unburied"
-  LWolf -> "wolf"; LWraith -> "wraith"; LMimic -> "mimic"; LCaller -> "gravecaller"; LIronbound -> "ironbound"
-  LElder -> "Elder Maerwyn"
-  LVillager n -> ["Tobin", "Ysolde", "Garrick", "Linnet", "Corwin", "Hesper"] !! (n `mod` 6)
-  LPatron n -> ["Hob", "Agnes", "Diccon", "Marjory", "Rafe", "Edith"] !! (n `mod` 6)
-  LInnkeeper -> "Innkeeper"; LMerchant -> "Shopkeeper"; LAcolyte -> "Acolyte"
-
--- | Seconds of warning a creature gives before a blow lands.
-windUp :: Look -> Float
-windUp l = case l of LRat -> 0.35; LWolf -> 0.4; LGhoul -> 0.65; LWraith -> 0.55; LLich -> 0.5; LCaller -> 0.5; LIronbound -> 0.7; _ -> 0.45
+nameOf = crName . creature
 
 -- | Seconds since a hunting lich last threw fire at someone so many metres off, or
 -- until it does as a negative number. Nothing between times, or out of range.
@@ -44,7 +99,7 @@ casting :: Float -> Mob -> Maybe Float
 casting d m
   | mbLook m /= LLich || mbState m /= Hunting || d <= 4 || d >= 14 = Nothing
   | t < 0.5 = Just t
-  | t > every - windUp LLich = Just (t - every)
+  | t > every - crWindUp lich = Just (t - every)
   | otherwise = Nothing
   where
     every = 2.6

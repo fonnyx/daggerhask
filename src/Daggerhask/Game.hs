@@ -7,7 +7,7 @@ module Daggerhask.Game
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow, Flow (..), noFlow, followPace, followWindow, committed
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, themeAt, airOf, mobsIn, step, castTime, castCooldown, shotLife
-  , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, casting, chanting, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, windUp, riteTime, reelTime, wolfRetreat, wolvesBold, choices, focusName, questLine
+  , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, casting, chanting, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, Creature (..), Body (..), creature, riteTime, reelTime, wolfRetreat, wolvesBold, choices, focusName, questLine
   ) where
 
 import Daggerhask.Game.Combat

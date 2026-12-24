@@ -56,8 +56,8 @@ mobsIn (CryptSpec _ tier goal _) lv =
   [ Mob l x y z (health i l) (hash 3 i 0) 0 False [] Calm | (i, (l, (x, y, z))) <- zip [0 ..] (lvSpawns lv) ]
   where
     health i l | Slay _ <- goal, i == 0 = 40 + 14 * fromIntegral tier
-               | hostile l && lvArea lv == Crypt = maxHealthOf l * (1 + 0.12 * fromIntegral tier)
-               | otherwise = maxHealthOf l
+               | hostile l && lvArea lv == Crypt = crHealth (creature l) * (1 + 0.12 * fromIntegral tier)
+               | otherwise = crHealth (creature l)
 
 itemsIn :: Level -> [Item]
 itemsIn lv = [ Item l x y z | (l, (x, y, z)) <- lvLoot lv ]
@@ -70,7 +70,7 @@ cryptLayout = 4
 -- | Fill the room the player is in with whoever is there at this hour.
 peopled :: Game -> Game
 peopled g = case roomAt (plX (gPlayer g)) (plZ (gPlayer g)) of
-  Just r | gArea g == Indoors -> setMobs [ Mob l x (rmFloor r x z) z (maxHealthOf l) 0 0 False [] Calm | (l, x, z) <- rmFolk r (gClock g) ] g
+  Just r | gArea g == Indoors -> setMobs [ Mob l x (rmFloor r x z) z (crHealth (creature l)) 0 0 False [] Calm | (l, x, z) <- rmFolk r (gClock g) ] g
   _ -> g
 
 -- | What to call the place the player is in.

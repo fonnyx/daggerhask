@@ -6,8 +6,9 @@ module Daggerhask.Game.Gear
 
 import Data.Char (toLower)
 
+import Daggerhask.Game.Creatures
 import Daggerhask.Game.State
-import Daggerhask.Sprites (Look (..), Material (..), Weapon (..), WeaponKind (..), weaponMake)
+import Daggerhask.Sprites (Look, Material (..), Weapon (..), WeaponKind (..), weaponMake)
 
 data DamageType = Slashing | Bludgeoning | Piercing deriving (Eq, Show, Enum, Bounded)
 
@@ -16,30 +17,22 @@ damageType w = case fst (weaponMake w) of Sword -> Slashing; Mace -> Bludgeoning
 
 -- | How much of a type of damage a creature feels: above 1 it is vulnerable.
 weakness :: DamageType -> Look -> Float
-weakness t l = case (l, t) of
-  (LSkeleton, Slashing) -> 0.8; (LSkeleton, Bludgeoning) -> 1.5; (LSkeleton, Piercing) -> 0.5
-  -- Bones too, but inside robes.
-  (LLich, Bludgeoning) -> 1.25; (LLich, Piercing) -> 0.75
-  (LCaller, Bludgeoning) -> 1.25; (LCaller, Piercing) -> 0.75
-  (LGhoul, Slashing) -> 1.25; (LGhoul, Bludgeoning) -> 0.75
-  (LWolf, Piercing) -> 1.3
-  (LMimic, Piercing) -> 1.3; (LMimic, Slashing) -> 0.8
-  (LIronbound, Slashing) -> 0.8; (LIronbound, Bludgeoning) -> 1.3; (LIronbound, Piercing) -> 0.5
-  _ -> 1
+weakness t l = (case t of Slashing -> crSlashing; Bludgeoning -> crBludgeoning; Piercing -> crPiercing) (creature l)
 
 -- | A weapon's multiplier against a creature, and what the player notices.
 weaponBite :: Weapon -> Mob -> (Float, Maybe String)
 weaponBite w m
-  | l == LWraith && material /= Silver = (0.3 * weak, Just ("Your " ++ kind ++ " passes through it like smoke."))
-  | Frozen _ <- mbState m, damageType w == Bludgeoning = (1.5 * weak, Just ("The ice cracks under your " ++ kind ++ "."))
-  | weak < 1 = (weak, Just (if l `elem` [LSkeleton, LLich, LCaller] then "Your " ++ kind ++ " glances off the bone." else if l == LIronbound then "Your " ++ kind ++ " skids off the iron." else "Your " ++ kind ++ " does it little harm."))
-  | weak > 1 = (weak, Just (if l == LIronbound then "The iron buckles under your " ++ kind ++ "." else if damageType w == Bludgeoning then "Bones crack under your " ++ kind ++ "." else "Your " ++ kind ++ " bites deep."))
+  | body == OfMist && material /= Silver = (0.3 * weak, Just ("Your " ++ kind ++ " passes through it like smoke."))
+  | Frozen _ <- mbState m, blunt = (1.5 * weak, Just ("The ice cracks under your " ++ kind ++ "."))
+  | weak < 1 = (weak, Just (case body of OfBone -> "Your " ++ kind ++ " glances off the bone."; OfIron -> "Your " ++ kind ++ " skids off the iron."; _ -> "Your " ++ kind ++ " does it little harm."))
+  | weak > 1 = (weak, Just (if body == OfIron then "The iron buckles under your " ++ kind ++ "." else if blunt then "Bones crack under your " ++ kind ++ "." else "Your " ++ kind ++ " bites deep."))
   | otherwise = (1, Nothing)
   where
-    l = mbLook m
+    body = crBody (creature (mbLook m))
     (k, material) = weaponMake w
     kind = map toLower (show k)
-    weak = weakness (damageType w) l
+    blunt = damageType w == Bludgeoning
+    weak = weakness (damageType w) (mbLook m)
 
 -- | Damage multiplier of a weapon. Maces are slow and heavy, daggers quick
 -- and light; see 'swingTime'.
