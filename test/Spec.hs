@@ -90,6 +90,7 @@ tests =
     , ("obstacles: bolts hit rocks but pass above them", obstaclesStopBolts)
     , ("combat: a swung sword kills a rat", swordKills)
     , ("combat: monsters can kill the player", monstersKill)
+    , ("combat: skeletons and ironbound lunge after anyone who steps back", lungesReach)
     , ("combat: a firebolt hurts what it hits", boltHurts)
     , ("combat: firebolts need a moment between casts", castsWait)
     , ("frostbind: holds a creature still and harmless, then lets it go", frostHolds)
@@ -360,6 +361,27 @@ swordKills, monstersKill, boltHurts, castsWait, boltAims, doorStopsBolt, magicka
 swordKills = any ((== [Dead]) . map mbState . cryptMobs) (take 600 (iterate (immortal . step world 0.05 noInput { inSwing = Just SwingDown }) (facing LRat 1.5)))
 monstersKill = any ((== Slain) . gScreen) (take 2000 (iterate (step world 0.05 noInput) (facing LGhoul 2)))
 boltHurts = any (any ((< 9) . mbHealth) . cryptMobs) (take 40 (iterate (step world 0.05 noInput) (step world 0.05 noInput { inCast = True } (facing LSkeleton 3))))
+-- | How far off a monster is as its blow lands, if the player does something
+-- a fifth of a second after it begins to draw back.
+lungesReach :: Bool
+lungesReach = and [ away l stay < 1.9 && away l stay > 0.9 | l <- foes ]
+    -- A step back is enough for a ghoul, but not for those that lunge.
+    && away LGhoul back > 2.4 && away LSkeleton back < 2.4 && away LIronbound back < 2.4
+    -- There is time to run from an ironbound.
+    && away LIronbound back { inRun = True } > 2.4
+    -- It comes to the same at any frame rate.
+    && and [ abs (awayAt 0.01 l back - awayAt 0.04 l back) < 0.35 | l <- foes ]
+  where
+    foes = [LSkeleton, LGhoul, LIronbound]
+    stay = noInput; back = noInput { inForward = -1 }
+    away = awayAt 0.02
+    awayAt dt l inp = far (until landed (act' dt inp) (iterate (act' dt noInput) (begun l) !! round (0.2 / dt)))
+    act' dt = step world dt
+    landed g = or [ True | m <- cryptMobs g, Striking _ <- [mbState m] ]
+    far g = minimum (100 : [ distance (mobAt m) g | m <- cryptMobs g ])
+    -- With its back to the way in, so that there is room behind the player.
+    begun l = let g = facing l 0; p = gPlayer g in g { gPlayer = p { plZ = plZ p + 1.6, plYaw = pi, plHealth = 900, plMaxHealth = 900 }, gMobs = M.map (map (\m -> m { mbState = Winding (crWindUp (creature l)) })) (gMobs g) }
+
 -- Asking for a spell at every step casts one, then nothing until the cooldown ends.
 castsWait = map spent [1, early, late] == [1, 1, 2]
   where

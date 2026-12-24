@@ -212,15 +212,20 @@ tapping the button quickly does not help. Maces stop more of a blow than swords.
 Daggers stop less, but give you 0.2 seconds to time it. Rats are quick to strike
 and ghouls slow.
 
+You can also step back out of reach while most monsters draw back. Skeletons and
+ironbound lunge after you as they strike, faster than you can walk: block those, blink away,
+or run from an ironbound, which is slower to strike.
+
 ## Monsters
 
 | Monster | Where | Beware |
 | --- | --- | --- |
-| Giant rat, skeleton, ghoul | Crypts, and the road north | |
+| Giant rat, ghoul | Crypts, and the road north | |
+| Skeleton | Crypts, and the road north | Lunges as it strikes |
 | Wolf pack | The hills at night, away from the village | Listen for the howl. They circle and lunge in turn |
 | Mimic | Any crypt | Looks like gold, but blinks |
 | Wraith | Jobs of danger 2 and up | Drains magicka. Only silver and fire hurt it much |
-| Ironbound | Jobs of danger 3 and up | Empty armour that drinks spells, and puts them into its next blow. Turn a blow aside to open its visor, or bring a mace |
+| Ironbound | Jobs of danger 3 and up | Empty armour that drinks spells, and puts them into its next blow. Lunges as it strikes. Turn a blow aside to open its visor, or bring a mace |
 | Gravecaller | Jobs of danger 4 and up | Raises fallen skeletons and ghouls until it dies |
 | Dead sorcerer | The story's crypt, and dangerous jobs | Throws fire. Its staff goes up half a second before |
 

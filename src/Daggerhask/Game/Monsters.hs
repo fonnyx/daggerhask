@@ -94,7 +94,7 @@ hunt t = case mbState m of
     | d > crGivesUp (tuKind t) -> become t Calm
     | d < 1.3 -> put t m g
     | otherwise -> put t (chase t) g
-  Winding left | left > dt -> become t (Winding (left - dt))
+  Winding left | left > dt -> put t (lunge t left) { mbState = Winding (left - dt) } g
                | otherwise -> strike t
   Striking left | left > dt -> become t (Striking (left - dt))
                 | otherwise -> become t Hunting
@@ -104,6 +104,14 @@ hunt t = case mbState m of
     | otherwise -> become t Hunting
   _ -> g  -- the frozen and the dead were dealt with in 'moveMobs'
   where g = tuGame t; m = tuMob t; d = tuAway t; dt = tuDt t
+
+-- | Some rush forward at the end of drawing back, faster than anyone walks but
+-- not than they run. They go for where the player was when they set off.
+lunge :: Turn -> Float -> Mob
+lunge t left
+  | crLunge (tuKind t) <= 0 || left > lungeTime || tuAway t < 1.1 = m
+  | otherwise = walk t (if left > lungeTime - tuDt t then toPlayer t else mbYaw m) (crLunge (tuKind t) / lungeTime) m
+  where m = tuMob t
 
 -- | The moment a blow lands, or does not.
 strike :: Turn -> Game
