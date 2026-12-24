@@ -65,3 +65,13 @@ test-suite spec
     main-is:          Spec.hs
     other-modules:    Trial
     build-depends:    daggerhask, containers, directory, filepath, vector
+
+-- Bots that can die, for judging how hard the game is; see the README.
+benchmark balance
+    import:           shared
+    type:             exitcode-stdio-1.0
+    hs-source-dirs:   sim
+    main-is:          Main.hs
+    other-modules:    Bot, Career
+    ghc-options:      -threaded -rtsopts "-with-rtsopts=-N12 -A64m -qn4"
+    build-depends:    daggerhask, containers

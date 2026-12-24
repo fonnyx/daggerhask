@@ -27,6 +27,22 @@ This provides GHC, cabal, HLS and ghcid. Then use `cabal run daggerhask` and
 spread the suite over several processes. `nix build` also runs the tests. In a git repository, Nix only
 sees files that have been `git add`ed.
 
+## Balance
+
+`sim/` holds bots that can die. They see only what is in sight, explore crypts room by
+room, react about as slowly as people do, and buy, rest and travel between jobs. Nobody
+plays quite like them, so trust comparisons more than the figures themselves. Run them
+after changing any numbers, with `careers SEEDS JOBS FILE` or `duels N`:
+
+```bash
+cabal run balance -- careers 3 7 careers.txt
+```
+
+That is 60 careers of seven jobs, one for each seed, build and talent, and takes about a
+minute on twelve cores. `report JOBS FILE` shows the tables again. Swords, Maces, Daggers, Mage and
+AllRound are builds. Among the talents, a novice clicks as fast as it can and seldom blocks, the
+steady and the expert time their blocks, and a dodger steps back from blows instead.
+
 ## Controls
 
 | Key | Action |
@@ -251,3 +267,4 @@ you change how many frames a motion has, in `art/studio.py`, change `motionFrame
 | `Sound`, `Cues` | Synthesiser and mixer; which game events make which sounds |
 | `Render`, `Hud` | 3D view; overlays and menus |
 | `app/Main.hs` | Window, input, saves |
+| `sim/` | Bots that play whole careers, and reports on how they fare |
