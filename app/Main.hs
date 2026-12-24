@@ -3,7 +3,7 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (IOException, evaluate, finally, try)
+import Control.Exception (evaluate, finally)
 import Control.Monad (forM, forM_, unless)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Internal as BI
@@ -31,6 +31,7 @@ import Daggerhask.Hud
 import Daggerhask.Palette
 import Daggerhask.Raster
 import Daggerhask.Render
+import Daggerhask.Save
 import Daggerhask.Sound (Cue, isBed, wave)
 import Daggerhask.World (Level (..))
 import Audio
@@ -128,18 +129,7 @@ toRGBA fr hurt blink = BI.create (screenW * screenH * 4) $ \ptr -> do
 -- Saves -----------------------------------------------------------------------
 
 savePath :: IO FilePath
-savePath = do
-  dir <- getXdgDirectory XdgData "daggerhask"
-  createDirectoryIfMissing True dir
-  pure (dir </> "quicksave")
-
-saveGame :: Game -> IO Bool
-saveGame g = either (\e -> const False (e :: IOException)) (const True) <$> try (savePath >>= \f -> writeFile f (show g))
-
-loadGame :: IO (Maybe Game)
-loadGame = do
-  r <- try (savePath >>= readFile >>= \s -> evaluate (length s) >> pure s)
-  pure (either (\e -> const Nothing (e :: IOException)) readSave r)
+savePath = (</> "quicksave") <$> getXdgDirectory XdgData "daggerhask"
 
 -- Interactive play --------------------------------------------------------------
 
@@ -238,7 +228,7 @@ update ref dt events pressed = do
         , inChoice = listToMaybe [ n | (k, n) <- zip [SDL.Scancode1, SDL.Scancode2, SDL.Scancode3, SDL.Scancode4, SDL.Scancode5, SDL.Scancode6, SDL.Scancode7, SDL.Scancode8, SDL.Scancode9] [1 ..], hit k ]
         , inTravel = hit SDL.ScancodeT
         , inPick = listToMaybe [ d | (ks, d) <- [([SDL.ScancodeW, SDL.ScancodeUp], (0, 1)), ([SDL.ScancodeS, SDL.ScancodeDown], (0, -1)), ([SDL.ScancodeD, SDL.ScancodeRight], (1, 0)), ([SDL.ScancodeA, SDL.ScancodeLeft], (-1, 0))], any hit ks ] }
-      note msg h = h { gLog = take 4 ((3, msg) : gLog h) }
+      note msg h = h { gLog = take 4 ((3, msg) : filter ((/= msg) . snd) (gLog h)) }
       settle h = moveTo (ssWorld s) h >>= \w -> writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = h, ssDrag = drag }
       restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (Session w h noDrag (ssVolume s))
       volume = max 0 (min 10 (ssVolume s + (if hit SDL.ScancodeEquals then 1 else 0) - (if hit SDL.ScancodeMinus then 1 else 0)))
@@ -246,10 +236,14 @@ update ref dt events pressed = do
       heard = cuesBetween (ssWorld s) g stepped
       quiet = ([] <$)
   cues <- if hit SDL.ScancodeF9
-    then quiet $ loadGame >>= maybe (settle (note "There is no saved game to load." g)) (\h -> restart (ssWorld s) (note "Game loaded." h))
-    else if hit SDL.ScancodeF5 && gScreen g == Playing
-      then quiet $ saveGame g >>= \ok -> settle (note (if ok then "Game saved." else "The game could not be saved.") g)
+    then quiet $ savePath >>= loadFrom >>= \r -> case r of
+      Loaded h -> restart (ssWorld s) (note "Game loaded." h)
+      Missing -> settle (note "There is no saved game to load." g)
+      Damaged -> settle (note "The saved game is damaged, and cannot be loaded." g)
+    else if hit SDL.ScancodeF5 && gScreen g `elem` [Playing, Leaving]
+      then quiet $ savePath >>= (`saveTo` g { gScreen = Playing }) >>= \ok -> settle (note (if ok then "Game saved." else "The game could not be saved.") g)
       else if gScreen g == Slain && hit SDL.ScancodeReturn
         then quiet $ let w = buildWorld (gSeed g) in restart w (newGame w (gSeed g))
         else heard <$ settle (if volume /= ssVolume s then note ("Volume " ++ show volume) stepped else stepped)
-  pure (hit SDL.ScancodeEscape && gScreen g `elem` [Title, Playing, Slain], cues)
+  -- In the middle of a game Escape only asks; see 'Leaving'.
+  pure (hit SDL.ScancodeEscape && gScreen g `elem` [Title, Slain] || hit SDL.ScancodeReturn && gScreen g == Leaving, cues)

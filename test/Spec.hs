@@ -2,6 +2,7 @@
 -- through the same 'step' function the game uses.
 module Main (main) where
 
+import Control.Exception (throw)
 import Control.Monad (unless)
 import Data.List (isInfixOf, minimumBy, sort)
 import qualified Data.Map.Strict as M
@@ -9,9 +10,10 @@ import qualified Data.Set as S
 import Data.Ord (comparing)
 import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as U
+import System.Directory (getTemporaryDirectory, removeFile)
 import System.Environment (getArgs)
 import System.Exit (exitFailure)
-import System.IO (BufferMode (..), hSetBuffering, stdout)
+import System.IO (BufferMode (..), hClose, hSetBuffering, openTempFile, stdout)
 import Text.Read (readMaybe)
 
 import Daggerhask.Cues
@@ -23,6 +25,7 @@ import Daggerhask.Noise (hash)
 import Daggerhask.Overworld (arrival, folkOf)
 import Daggerhask.Province hiding (centre)
 import Daggerhask.Render (gait)
+import Daggerhask.Save
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, motionFrames, actorMotions, sprite, Actor (..), actorSizes, weaponMake)
 import qualified Daggerhask.Sprites as Motion (Motion (..))
@@ -36,12 +39,14 @@ main = do
   hSetBuffering stdout LineBuffering
   args <- getArgs
   let part = case map readMaybe args of
-        [] -> tests
-        [Just k, Just n] | n > 0 -> [ t | (i, t) <- zip [0 ..] tests, i `mod` n == (k :: Int) ]
+        [] -> every
+        [Just k, Just n] | n > 0 -> [ t | (i, t) <- zip [0 ..] every, i `mod` n == (k :: Int) ]
         _ -> error "usage: spec [PART OF], to run every OFth test starting from PART"
   results <- mapM run part
   unless (and results) exitFailure
-  where run (name, ok) = putStrLn ((if ok then "ok    " else "FAIL  ") ++ name) >> pure ok
+  where
+    every = map (fmap pure) tests ++ [("saves: one that fails leaves the last one whole, and a damaged one is told from none", savesKept)]
+    run (name, check) = check >>= \ok -> putStrLn ((if ok then "ok    " else "FAIL  ") ++ name) >> pure ok
 
 tests :: [(String, Bool)]
 tests =
@@ -149,6 +154,8 @@ tests =
     , ("storeys: bolts stop at floors and doors, however long a frame lasts", floorsStopBolts)
     , ("storeys: torchlight does not come through floors", floorsStopLight)
     , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) (start : iced : questDone : map snd (take 2 jobRun)))
+    , ("clock: keeps time at any frame rate, however long the game has lasted", clockKeepsTime)
+    , ("leaving: is asked about first, and going back is as easy", leavingAsks)
     , ("services: resting takes gold, heals and advances to morning", restWorks)
     , ("services: resting until night wakes you at the next nightfall", nightRestWorks)
     , ("shop: gear can be bought once, and only with enough gold", shopWorks)
@@ -173,6 +180,7 @@ tests =
     , ("jobs: each offer has its own valid crypt, and sites and goals vary", jobsVary)
     , ("jobs: crypts get harder and richer with progress", jobsScale)
     , ("jobs: tavern menus offer, refuse, skip and abandon", jobMenus)
+    , ("jobs: a relic is worth nothing once its job is given up", relicForsaken)
     , ("jobs: descriptions fit their panels", jobTextFits)
     , ("jobs: only the right gate opens", jobSites)
     , ("province: roads join every settlement, and names are not reused", provinceJoined)
@@ -664,7 +672,7 @@ thrustReaches = [ d | d <- [minBound .. maxBound], swingCosts d [(0, 3)] > [0] ]
 
 -- | A stretch of road north of the village, at some hour, with some creatures
 -- at offsets from the player.
-onRoad :: Float -> [(Look, Float, Float, MobState)] -> Game
+onRoad :: Double -> [(Look, Float, Float, MobState)] -> Game
 onRoad hour ms = start { gClock = hour * 60, gMobs = M.fromList [(Wilds, [ mobOn (wWilds world) l (256 + x) (345 + z) 30 0 st | (l, x, z, st) <- ms ])]
                        , gPlayer = (gPlayer start) { plX = 256, plZ = 345, plY = groundOf (wWilds world) 256 345, plYaw = 0 } }
 
@@ -682,9 +690,11 @@ wolvesCome = any came (waiting 12000 (onRoad 21 [])) && not (any came (waiting 1
     came g = length (mobsOf LWolf g) `elem` [2, 3]
     village = let g = onRoad 21 [] in g { gPlayer = (gPlayer start) { plX = 256, plZ = 256, plY = groundOf (wWilds world) 256 256 } }
 wolvesTakeTurns = all ((<= 1) . length . filter winding . mobsOf LWolf) night && any ((> 0) . gHurt) night
-    && and [ any (winding . (!! i) . mobsOf LWolf) night | i <- [0 .. 2] ]
+    -- Each gets its turn, and still does when a year has gone by.
+    && and [ any (winding . (!! i) . mobsOf LWolf) (nightOf day) | day <- [0, 400], i <- [0 .. 2] ]
   where
-    night = waiting 1200 (onRoad 22 [(LWolf, -6, 3, Hunting), (LWolf, 6, 3, Hunting), (LWolf, 0, -7, Hunting)])
+    night = nightOf 0
+    nightOf day = waiting 1200 (onRoad (24 * day + 22) [(LWolf, -6, 3, Hunting), (LWolf, 6, 3, Hunting), (LWolf, 0, -7, Hunting)])
     winding m = case mbState m of Winding _ -> True; _ -> False
 wolvesLeave = gone (onRoad 9 pack) && gone (at (onRoad 22 []) { gMobs = M.fromList [(Wilds, [mobOn (wWilds world) LWolf 262 300 16 0 Hunting])] })
   where
@@ -981,6 +991,37 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) [strip ma
     stripAll field t | take (length field) t == field = stripAll field (drop (length field) t)
     stripAll field (c : t) = c : stripAll field t
     stripAll _ [] = []
+
+-- | A save that breaks off part of the way through must not harm the last one.
+savesKept :: IO Bool
+savesKept = do
+  dir <- getTemporaryDirectory
+  (path, h) <- openTempFile dir "quicksave"
+  hClose h
+  empty <- loadFrom path
+  removeFile path
+  none <- loadFrom path
+  saved <- saveTo path iced
+  broken <- saveTo path start { gLog = throw (userError "disk full") }
+  kept <- loadFrom path
+  again <- saveTo path start
+  latest <- loadFrom path
+  writeFile path (take 5000 (show start))
+  cut <- loadFrom path
+  nowhere <- saveTo (path ++ "/quicksave") start
+  removeFile path
+  pure ([empty, none, kept, latest, cut] == [Damaged, Missing, Loaded iced, Loaded start, Damaged] && [saved, broken, again, nowhere] == [True, False, True, False])
+
+clockKeepsTime, leavingAsks :: Bool
+clockKeepsTime = and [ abs (gClock (played (60 * rate) (1 / fromIntegral rate) g) - gClock g - 12) < 0.01 | day <- [0, 50, 1000], rate <- [60, 120, 240], let g = start { gClock = 1440 * day + 540, gMobs = M.empty } ]
+    && timeOfDay (1440 * 1000 + 61.5) == (1000, 61.5) && map (\hour -> isNight start { gClock = 1440 * 1000 + 60 * hour }) [5, 6, 20, 21] == [True, False, False, True]
+  where
+    played :: Int -> Float -> Game -> Game
+    played n dt g = if n == 0 then g else let g' = step world dt noInput g in gClock g' `seq` played (n - 1) dt g'
+leavingAsks = gScreen asked == Leaving && step world 0.05 noInput asked == asked && back asked == start && all (\s -> gScreen (back start { gScreen = s }) == Playing) [Sheet, Inventory, Automap 0, Travel 0, Talk "" "" Nothing]
+  where
+    asked = back start
+    back = step world 0.05 noInput { inBack = True }
 
 -- | As a game was saved when crypts had a single storey: without a layout, or
 -- heights for creatures and loot, and with seen cells as pairs.
@@ -1728,7 +1769,11 @@ afterStory = start { gQuest = Rewarded }
 jobRun :: [(Job, Game)]
 jobRun = playJobs 7 afterStory
 
-jobsPlay, jobsVary, jobsScale, jobMenus, jobTextFits, jobSites :: Bool
+jobsPlay, jobsVary, jobsScale, jobMenus, relicForsaken, jobTextFits, jobSites :: Bool
+relicForsaken = and [ fmap jbState (gJob (found st)) == Just st' && null (M.findWithDefault [] Crypt (gItems (found st))) | (st, st') <- [(Underway, Fulfilled), (Closed, Closed)] ]
+  where
+    found st = let g0 = afterStory { gJob = Just (jobOnOffer afterStory) { jbGoal = Fetch, jbSite = 1, jbState = st }, gMobs = M.empty }; w = worldFor world g0; g = inCrypt w g0; (x, y, z) = playerAt (gPlayer g)
+               in step w 0.01 noInput g { gItems = M.fromList [(Crypt, [Item LootRelic x y z])] }
 jobsPlay = length jobRun == 7 && and
   [ gJobsDone g == n && fmap jbState (gJob g) == Just Closed && gArea g == Wilds && gold g >= gold before + jbPay j
   | (n, before, (j, g)) <- zip3 [1 ..] (afterStory : map snd jobRun) jobRun ]
@@ -1858,7 +1903,7 @@ travelReaches, travelPicks, travelAmbush, travelRefuses, signsRead, travelFits :
 -- By day every journey ends where it should, in the open, and takes its time.
 travelReaches = and
   [ gScreen g == Playing && near (dsX q, dsZ q) g < 160 && not (lvSolid wilds (plX p) 0 (plZ p)) && not (lvDeep wilds (plX p) (plZ p))
-    && abs (gClock g - gClock begin - snd (journey begin q)) < 1 && null (mobsOf LWolf g) && null (lvObstacles wilds (plX p) (plZ p))
+    && abs (gClock g - gClock begin - realToFrac (snd (journey begin q))) < 1 && null (mobsOf LWolf g) && null (lvObstacles wilds (plX p) (plZ p))
   | (i, q) <- drop 1 (zip [0 ..] (destinations begin)), dsName q `notElem` map stName (take 1 sites), let g = go i begin, let p = gPlayer g ]
   && near (256, 369) (go (length towns) begin) < 1
   where

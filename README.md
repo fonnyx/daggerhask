@@ -46,7 +46,7 @@ sees files that have been `git add`ed.
 | T | Travel map: W A S D or arrows to choose, E to set out |
 | F5, F9 | Quicksave, quickload |
 | -, = | Volume down, up |
-| Esc | Close menu, or quit |
+| Esc | Close menu, or ask whether to quit |
 
 ## The province
 
@@ -238,6 +238,7 @@ you change how many frames a motion has, in `art/studio.py`, change `motionFrame
 | `Atlas` | The painted travel map |
 | `Route` | How monsters find a way round things |
 | `Game` | All rules, as a pure `step` function |
+| `Save` | Writes a game to a file, and reads it back |
 | `Sound`, `Cues` | Synthesiser and mixer; which game events make which sounds |
 | `Render`, `Hud` | 3D view; overlays and menus |
 | `app/Main.hs` | Window, input, saves |

@@ -1,6 +1,6 @@
 -- | Static level data shared by the overworld and the dungeon.
 module Daggerhask.World
-  ( Area (..), Place, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), DoorMake (..), floodDepth, Lever (..), Trap (..), TrapMake (..), Loot (..)
+  ( Area (..), Place, timeOfDay, storeysApart, climb, headroom, Level (..), groundOf, Prop (..), Obstacle (..), Portal (..), Service (..), Door (..), DoorMake (..), floodDepth, Lever (..), Trap (..), TrapMake (..), Loot (..)
   , Vtx (..), Tri (..), Chunk (..), quad, mkChunk, mkChunks
   ) where
 
@@ -18,6 +18,12 @@ data Area = Wilds | Crypt | Indoors deriving (Eq, Ord, Show, Read, Enum, Bounded
 
 -- | A point: x, height and z. Where somebody is means where their feet are.
 type Place = (Float, Float, Float)
+
+-- | The day that a time by the clock falls on, from 0, and the minutes since its
+-- midnight. The clock itself is a Double, as a Float stops within weeks: the
+-- length of a frame becomes too little to add to it.
+timeOfDay :: Double -> (Int, Float)
+timeOfDay t = (day, realToFrac (t - 1440 * fromIntegral day)) where day = floor (t / 1440)
 
 -- | Too far apart in height to be on the same storey.
 storeysApart :: Float -> Float -> Bool

@@ -18,7 +18,7 @@ data Room = Room
   { rmUse :: !Service
   , rmName :: String
   , rmInside, rmOutside :: (Float, Float, Float)  -- ^ x, z and yaw on either side of the door
-  , rmFolk :: Float -> [(Look, Float, Float)]     -- ^ who is there at some time by the clock, keeper first
+  , rmFolk :: Double -> [(Look, Float, Float)]    -- ^ who is there at some time by the clock, keeper first
   , rmChunks :: [Chunk]
   , rmProps :: [Prop]
   , rmObstacles :: [Obstacle]
@@ -164,8 +164,8 @@ furnish b = Room
       | hour >= 8 && hour < 19 = [ v | (i, v) <- zip [0 ..] (plVisitors pl), hash (773 + seed) day i < 0.6 ]
       | otherwise = []
       where
-        day = ffloor (clock / 1440)
-        hour = clock / 60 - 24 * fromIntegral day
+        (day, minute) = timeOfDay clock
+        hour = minute / 60
         crowd | hour < 6 = 0.12
               | hour < 17 = 0.4
               | otherwise = 0.9 :: Float

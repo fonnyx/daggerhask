@@ -115,6 +115,7 @@ data DoorState = DoorState !Float !Bool deriving (Eq, Show, Read)
 data Screen = Title | Playing | Sheet | Inventory
   | Automap !Int  -- ^ of how many storeys above the player's
   | Travel !Int | Talk String String (Maybe Service) | Slain | Victory
+  | Leaving  -- ^ asking whether to quit
   deriving (Eq, Show, Read)
 
 -- | Where Recall goes back to, and what the place is called.
@@ -149,7 +150,7 @@ data Game = Game
   , gCast :: Maybe Float               -- ^ seconds since a spell was cast, until the next can be
   , gLog :: [(Float, String)]          -- ^ seconds left on screen, message
   , gScreen :: Screen
-  , gClock :: !Float                   -- ^ minutes since midnight on day one
+  , gClock :: !Double                  -- ^ minutes since midnight on day one; see 'timeOfDay'
   , gHurt :: !Float                    -- ^ red flash, fading
   , gBlink :: !Float                   -- ^ seconds until the player can blink again
   , gMark :: Maybe Mark
@@ -327,8 +328,8 @@ charLevel p = 1 + max 0 (floor ((plBlade p + plAthletics p + plDestruction p - 8
 isNight :: Game -> Bool
 isNight = nightAt . gClock
 
-nightAt :: Float -> Bool
-nightAt t = h < 5.5 || h > 20 where h = let m = t / 60 in m - 24 * fromIntegral (ffloor (m / 24))
+nightAt :: Double -> Bool
+nightAt t = h < 5.5 || h > 20 where h = snd (timeOfDay t) / 60
 
 eyeHeight :: Float
 eyeHeight = 1.65
@@ -627,6 +628,8 @@ step world dt inp g = case gScreen g of
   Slain -> g
   Victory | inUse inp || inBack inp -> g { gScreen = Playing }
           | otherwise -> g
+  Leaving | inBack inp -> g { gScreen = Playing }
+          | otherwise -> g
   Sheet | inSheet inp || inBack inp -> g { gScreen = Playing }
         | otherwise -> g
   Inventory | inInventory inp || inBack inp -> g { gScreen = Playing }
@@ -645,6 +648,7 @@ step world dt inp g = case gScreen g of
     | inUse inp || inBack inp -> g { gScreen = Playing }
     | otherwise -> g
   Playing
+    | inBack inp -> g { gScreen = Leaving }
     | inSheet inp -> g { gScreen = Sheet }
     | inInventory inp -> g { gScreen = Inventory }
     | inMap inp -> g { gScreen = Automap 0 }
@@ -657,7 +661,7 @@ step world dt inp g = case gScreen g of
 
 tick :: World -> Float -> Game -> Game
 tick world dt g = onPlayer rest g
-  { gClock = gClock g + dt * 0.2
+  { gClock = gClock g + realToFrac dt * 0.2
   , gHurt = max 0 (gHurt g - dt * 2)
   , gBlink = max 0 (gBlink g - dt)
   , gCast = case gCast g of Just t | t + dt < castCooldown -> Just (t + dt); _ -> Nothing
@@ -922,7 +926,7 @@ choices s g = case s of
       | otherwise = say "You cannot afford that." h
     sleepTill hour s h = say s (peopled (onPlayer refresh h { gClock = nextTime (hour * 60) (gClock h) }))
     refresh p = p { plHealth = plMaxHealth p, plFatigue = plMaxFatigue p, plMagicka = magickaCap p }
-    nextTime m t = fromIntegral (ffloor ((t - m) / 1440) + 1) * 1440 + m
+    nextTime m t = fromIntegral (floor ((t - m) / 1440) + 1 :: Int) * 1440 + m
 
 talkTo :: Look -> Game -> Game
 talkTo LElder g = case gQuest g of
@@ -1022,7 +1026,7 @@ journey g q = (d, d * 1.25 / 3.2 * 0.2) where p = gPlayer g; d = distTo p (dsX q
 
 -- | How far along a journey each stretch of darkness falls, from 0 to 1.
 afterDark :: Game -> Dest -> [Float]
-afterDark g q = [ f | k <- [1 .. 19 :: Int], let f = fromIntegral k / 20, nightAt (gClock g + f * snd (journey g q)) ]
+afterDark g q = [ f | k <- [1 .. 19 :: Int], let f = fromIntegral k / 20, nightAt (gClock g + realToFrac (f * snd (journey g q))) ]
 
 -- | Walk to a place, unless wolves have other ideas.
 setOut :: World -> Dest -> Game -> Game
@@ -1030,9 +1034,9 @@ setOut world q g
   | inDanger world g = say "You cannot set out with enemies about." g
   | d < 120 = say "You are already there." g
   | d > 500, r1 < 0.35, f : _ <- drop (floor (r2 * fromIntegral (length dark))) dark, spot : _ <- stretches f =
-      let g' = goTo spot (gClock g + f * minutes) g3
+      let g' = goTo spot (gClock g + realToFrac (f * minutes)) g3
       in say "Wolves have your scent!" (setMobs (mobsHere g' ++ take 3 (lairsBehind world r3 g')) g')
-  | otherwise = say ("You reach " ++ lowerThe (dsName q) ++ " after " ++ hours ++ ".") (goTo (dsArrive q) (gClock g + minutes) g3)
+  | otherwise = say ("You reach " ++ lowerThe (dsName q) ++ " after " ++ hours ++ ".") (goTo (dsArrive q) (gClock g + realToFrac minutes) g3)
   where
     (d, minutes) = journey g q
     dark = afterDark g q
@@ -1538,7 +1542,7 @@ gather g
 
 -- | Now and then a wolf pack picks up the player's trail, given the time
 -- before this step. A pack left far behind is forgotten.
-prowl :: World -> Float -> Game -> Game
+prowl :: World -> Double -> Game -> Game
 prowl world before g
   | gArea g /= Wilds = g
   | not (null wolves) = if all far wolves then setMobs others g else g
@@ -1549,7 +1553,7 @@ prowl world before g
     p = gPlayer g
     (wolves, others) = partition ((== LWolf) . mbLook) (mobsHere g)
     far m = distTo p (mobAt m) > 60
-    beat t = ffloor (t / 5)  -- every 25 seconds of play
+    beat t = floor (t / 5) :: Int  -- every 25 seconds of play
     (r1, g1) = roll g; (r2, g2) = roll g1; (r3, g3) = roll g2
     lairs = lairsBehind world r2 g
 
@@ -1664,7 +1668,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
         -- The pack takes turns to lunge, with a pause after everyone has had
         -- one. The rest circle leftwards, the way their sprites face.
         pack = [ j | (j, o) <- zip [0 ..] (mobsHere g), mbLook o == LWolf, mbState o `notElem` [Calm, Dead] ]
-        myTurn = take 1 (drop (ffloor (gClock g / 0.4) `mod` (length pack + 1)) pack) == [i]
+        myTurn = take 1 (drop (floor (gClock g / 0.4) `mod` (length pack + 1)) pack) == [i]
         circling = toPlayer + pi / 2 + max (-1.5) (min 1.5 ((5 - d) * 0.6))
         -- Fallen servants a gravecaller can reach, nearest first. The first
         -- creature in a crypt is a job's quarry, and stays dead.
@@ -1776,7 +1780,8 @@ pickUp g = foldl collect g { gItems = M.insert (gArea g) rest (gItems g) } taken
     collect h i = case itLoot i of
       LootGold n -> say ("You find " ++ show n ++ " gold.") (onPlayer (\q -> q { plGold = plGold q + n }) h)
       LootPotion -> say "You find a healing potion." (onPlayer (\q -> q { plPotions = plPotions q + 1 }) h)
-      LootRelic | Just j <- gJob h -> fulfil ("You have " ++ jbTarget j ++ "!") h
+      LootRelic | Just j <- gJob h -> if jbState j == Underway then fulfil ("You have " ++ jbTarget j ++ "!") h
+                                        else say ("You have " ++ jbTarget j ++ ", but gave up the job.") h
       LootRelic -> say "You have the Ashen Chalice! Return to the elder." h { gQuest = Recovered }
 
 -- | Mark crypt cells near the player as seen, for the automap.

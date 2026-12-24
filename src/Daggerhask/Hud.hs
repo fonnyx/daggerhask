@@ -26,14 +26,14 @@ dimText = col Bone 10
 
 drawHud :: World -> Frame -> Game -> IO ()
 drawHud world fr g = case gScreen g of
-  Title -> titleCard fr
+  Title -> titleCard fr >> messages
   Playing -> do
     forM_ (gCast g) $ \t -> when (t < castTime) $ blit fr 0 0 (castFrame (floor (t / castTime * fromIntegral castFrames)))
     weapon
     gauges
     compass fr (plYaw p) (fmap (\(x, z) -> atan2 (x - plX p) (z - plZ p)) (objective world g))
     crosshair
-    forM_ (zip [0 ..] (reverse (map snd (gLog g)))) $ \(i, s) -> drawCentered fr (6 + i * 10) gold s
+    messages
     forM_ (focusName world g) $ \s -> drawCentered fr 112 parchment s
   Sheet -> sheet fr g
   Inventory -> inventory fr p
@@ -56,6 +56,14 @@ drawHud world fr g = case gScreen g of
     dimRect fr 0 0 screenW screenH 12
     drawCentered fr 84 (col Red 12) "You have been slain."
     drawCentered fr 104 dimText "[F9] Load last save     [Enter] New game"
+    messages
+  Leaving -> do
+    dimRect fr 0 0 screenW screenH 14
+    panel fr 54 70 212 60
+    drawCentered fr 80 gold "Leave the game?"
+    drawCentered fr 96 parchment "What you have not saved will be lost."
+    drawCentered fr 113 dimText "[Enter] Quit   [F5] Save   [Esc] Go back"
+    messages
   Victory -> do
     panel fr 34 58 252 76
     drawCentered fr 68 gold "The Ashen Chalice is returned."
@@ -64,6 +72,7 @@ drawHud world fr g = case gScreen g of
     drawTextShadow fr 44 118 dimText "[E] Continue"
   where
     p = gPlayer g
+    messages = forM_ (zip [0 ..] (reverse (map snd (gLog g)))) $ \(i, s) -> drawCentered fr (6 + i * 10) gold s
     weapon = case gSwing g of
       Just (d, t) -> blit fr 0 0 (weaponFrame (plWeapon p) (Swung d (floor (t / swingTime (plWeapon p) * fromIntegral weaponFrames))))
       Nothing
@@ -235,7 +244,7 @@ travelMap world fr g sel = do
         (far, minutes) = journey g q
         km = round (far / 100) :: Int
         hours = round (minutes / 60) :: Int
-        there = gClock g + minutes
+        there = gClock g + realToFrac minutes
         time = floor there :: Int
         two n = (if n < 10 then "0" else "") ++ show n
     forM_ [(-1, -1), (1, -1), (-1, 1), (1, 1)] $ \(a, b) -> forM_ [0 .. 2] $ \k -> do

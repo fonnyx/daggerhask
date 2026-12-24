@@ -43,7 +43,7 @@ cuesBetween world old new
     when' c x = [ x | c ]
     here s g = Cue s g 0 (vary 0)
     -- Slight pitch changes stop repeated sounds from being identical.
-    vary i = 0.93 + 0.14 * hash 601 (ffloor (gClock new * 1000)) i
+    vary i = 0.93 + 0.14 * hash 601 (floor (gClock new * 1000)) i
 
     -- Quieter with distance, much quieter through walls, panned by direction.
     at (x, y, z) s loud rate = [ Cue s g pan rate | g > 0.012 ]
@@ -80,7 +80,7 @@ cuesBetween world old new
       ++ when' (gScreen new == Victory && gScreen old /= Victory) (Cue Fanfare 0.7 0 1)
       ++ when' ((gQuest new == Recovered && gQuest old == Seeking) || jobIs Fulfilled) (Cue LevelUp 0.6 0 0.8)
     jobIs st = fmap jbState (gJob new) == Just st && fmap jbState (gJob old) /= Just st
-    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Automap _ -> True; Travel _ -> True; _ -> False
+    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Automap _ -> True; Travel _ -> True; Leaving -> True; _ -> False
     purse = when' (plGold p /= plGold q) (here Coins 0.45)
       ++ when' (plPotions q > plPotions p) (here Glass 0.45)
       ++ when' (plPotions q < plPotions p) (here Drink 0.6)
@@ -117,14 +117,15 @@ cuesBetween world old new
               (Calm, Hunting) -> sound (voiceOf l) 0.9 1
               (Hunting, Winding _) -> sound (voiceOf l) 0.6 1.25
               (Winding _, Striking _) -> sound Swing 0.4 0.85
-              (Hunting, Hunting) | beat 4 (mbAnim a) /= beat 4 (mbAnim b) -> sound (voiceOf l) 0.5 1
+              (Hunting, Hunting) | beat 4 (realToFrac (mbAnim a)) /= beat 4 (realToFrac (mbAnim b)) -> sound (voiceOf l) 0.5 1
               -- Unaware monsters still stir now and then, audible through doors.
               (Calm, Calm) | beat 9 (gClock old * 5) /= beat 9 (gClock new * 5) -> sound (voiceOf l) 0.6 0.9
               _ -> [] ]
       where
         l = mbLook b
         sound s loud rate = at (headAt (mobAt b)) s loud (rate * vary i)
-        beat every t = ffloor ((t + 2.7 * fromIntegral i) / every)
+        beat :: Double -> Double -> Int
+        beat every t = floor ((t + 2.7 * fromIntegral i) / every)
 
     spells = concat
       [ at (shX s, shY s, shZ s) (if drunk s then SpellDrunk else case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]

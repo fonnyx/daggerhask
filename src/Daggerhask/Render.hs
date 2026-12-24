@@ -77,8 +77,7 @@ daylight g
   | h > 18.5 = (ramp ((21 - h) / 2.5), if h > 20.3 then SkyNight else SkyDusk)
   | otherwise = (1, SkyDay)
   where
-    m = gClock g / 60
-    h = m - 24 * fromIntegral (ffloor (m / 24)) :: Float
+    h = snd (timeOfDay (gClock g)) / 60
     night = 0.34
     ramp t = night + (1 - night) * t
 

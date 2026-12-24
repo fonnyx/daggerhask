@@ -125,7 +125,7 @@ scenes world seed =
   , ("sight-map", (sighted crypt) { gScreen = Automap 0, gSeen = gSeen explored })
   , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap 0 })
   , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
-  , ("slain", crypt { gScreen = Slain })
+  , ("slain", crypt { gScreen = Slain }), ("leaving", crypt { gScreen = Leaving, gLog = [(3, "Game saved.")] })
   ]
   where
     start = newGame world seed

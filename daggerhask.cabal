@@ -30,11 +30,12 @@ library
                       Daggerhask.Interior
                       Daggerhask.Route
                       Daggerhask.Game
+                      Daggerhask.Save
                       Daggerhask.Render
                       Daggerhask.Hud
                       Daggerhask.Sound
                       Daggerhask.Cues
-    build-depends:    bytestring, containers, template-haskell
+    build-depends:    bytestring, containers, directory, filepath, template-haskell
 
 executable daggerhask
     import:           shared
@@ -50,4 +51,4 @@ test-suite spec
     hs-source-dirs:   test
     main-is:          Spec.hs
     other-modules:    Trial
-    build-depends:    daggerhask, containers, vector
+    build-depends:    daggerhask, containers, directory, filepath, vector
