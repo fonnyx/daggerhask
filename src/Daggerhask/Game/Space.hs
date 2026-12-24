@@ -69,19 +69,22 @@ underBody r x z = [ (x + i, z + j) | i <- [-r, 0, r], j <- [-r, 0, r] ]
 
 -- | The ground under a body of some radius that comes to a place, if it fits
 -- there: how low it is, where the body would stand and how high it is. There
--- must be nothing solid in the way or hanging too low, no step higher than
--- 'climb', and no drop deeper than some limit, on the way or once there.
+-- must be nothing solid in the way, no step higher than 'climb', and no drop
+-- deeper than some limit, on the way or once there. Nothing may hang too low
+-- over any part of the body for the height that it ends up at, or it would be
+-- held fast there.
 underfoot :: World -> Game -> Float -> Float -> Place -> Maybe (Float, Float, Float)
 underfoot world g r deepest (x, y, z) = case mapM under (underBody r x z) of
-  Just fs | least >= stand - deepest -> Just (least, stand, most)
-    where least = minimum fs; most = maximum fs
+  Just spots | least >= stand - deepest, all (>= max stand y + headroom) roofs -> Just (least, stand, most)
+    where (fs, roofs) = unzip spots
+          least = minimum fs; most = maximum fs
           stand = if gArea g == Wilds then lvFloor lv x y z else most  -- see 'footing'
   _ -> Nothing
   where
     lv = level world (gArea g)
     under (a, b)
-      | f > y + climb || f < y - deepest || blockedAt world g a h b || lvCeil lv a h b < h + headroom = Nothing
-      | otherwise = Just f
+      | f > y + climb || f < y - deepest || blockedAt world g a h b = Nothing
+      | otherwise = Just (f, lvCeil lv a h b)
       where f = lvFloor lv a y b; h = max f y
 
 -- | Slide a body of some radius along walls and around obstacles. It may climb

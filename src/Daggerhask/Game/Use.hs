@@ -34,12 +34,14 @@ focus world g
     p = gPlayer g
     lv = level world (gArea g)
     near = [ (d, t) | (at@(x, _, z), reach, t) <- things, let d = distTo p at, d < reach, angleOff p x z < 0.7 || d < 0.6 ]
-    -- A door cannot shut on the player, so standing in one must not hide the next.
-    things = [ ((dX d, dY d, dZ d), 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)), if barred d then M.notMember i (gDoors g) else not (inDoorway d (playerAt p)) ]
+    -- A door cannot shut on the player, so standing in an open one must not hide
+    -- the next. A shut one can be opened from right up against it.
+    things = [ ((dX d, dY d, dZ d), 2.8, AtDoor i) | gArea g == Crypt, (i, d) <- zip [0 ..] (V.toList (lvDoors lv)), if barred d then M.notMember i (gDoors g) else not (ajar i && inDoorway d (playerAt p)) ]
           -- Levers stay down.
           ++ [ ((leX l, leY l, leZ l), 2.6, AtLever l) | l <- lvLevers lv, M.notMember (leDoor l) (gDoors g) ]
           ++ [ ((ptX q, ptY q, ptZ q), 3, AtPortal q) | q <- lvPortalsNear lv (plX p) (plZ p) ]
           ++ [ (mobAt m, 3, AtMob m) | m <- mobsHere g, not (hostile (mbLook m)) ]
+    ajar i = case M.lookup i (gDoors g) of Just (DoorState _ opening) -> opening; Nothing -> False
 
 focusName :: World -> Game -> Maybe String
 focusName world g = case focus world g of

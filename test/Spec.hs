@@ -152,6 +152,7 @@ tests =
     , ("storeys: monsters come from the storey above or below, however far the stairs are", storeysCrossed)
     , ("monsters: go round by another way when a door is shut", detoursTaken)
     , ("storeys: whoever walks off a gallery lands below, and walks on", ledgesDrop)
+    , ("storeys: nobody gets wedged beside stairs, whichever side they keep to", stairsFree)
     , ("storeys: monsters take the stairs up and down, and never jump", storeysHunted)
     , ("storeys: nobody notices or harms those above or below them", storeysHide)
     , ("storeys: a gallery and the hall below it are in sight and range of each other", galleriesSee)
@@ -180,6 +181,7 @@ tests =
     , ("sound: the mixer fades beds in and drops finished voices", mixerWorks)
     , ("quest: a bot can finish it (crypt seeds " ++ show questSeeds ++ ")", all (\s -> gQuest (playQuest s) == Rewarded) questSeeds)
     , ("doors: one can be opened from the doorway of another", doorsInARow)
+    , ("doors: a shut one opens for someone right up against it", doorsAtNose)
     , ("jobs: a bot can take, finish and be paid for seven in a row", jobsPlay)
     , ("jobs: each offer has its own valid crypt, and sites and goals vary", jobsVary)
     , ("jobs: crypts get harder and richer with progress", jobsScale)
@@ -1811,6 +1813,28 @@ follow w pl goal done = go (12000 :: Int)
         opening = or [ True | i <- doorsNear, Just (DoorState _ True) <- [M.lookup i (gDoors g)] ]
     foes g = [ m | m <- cryptMobs g, mbState m `notElem` [Dead, Calm], hunted (mbLook m), distance (mobAt m) g < 2.3 ]
     hunted l = l `elem` monsters
+
+-- | Walk into each side of some doors, and open them without stepping back.
+doorsAtNose :: Bool
+doorsAtNose = length cases > 100 && and [ near (dX d, dZ d) g < 0.9 && M.member i (gDoors (act w noInput { inUse = True } g)) | (w, i, d, g) <- cases ]
+  where
+    cases = [ (w, i, d, iterate (act w noInput { inForward = 1 }) from !! 30)
+            | s <- [1 .. 6], let w = world { wCrypt = buildCrypt (CryptSpec s 3 Fetch (toEnum (s `mod` 6))) }
+            , (i, d) <- zip [0 ..] (foldr (:) [] (lvDoors (wCrypt w))), hinged d, side <- [-1, 1], let (ox, oz) = if dSpansX d then (0, side) else (side, 0)
+            , let from = start { gArea = Crypt, gMobs = M.empty, gPlayer = (gPlayer start) { plX = dX d + 1.6 * ox, plZ = dZ d + 1.6 * oz, plY = dY d, plYaw = atan2 (-ox) (-oz) } } ]
+
+-- | Go up every flight of stairs in some crypts, keeping to either side, on foot
+-- and by blinking. There is always a way to walk on.
+stairsFree :: Bool
+stairsFree = length runs > 200 && null [ () | (w, run) <- runs, g <- run, all (stopped w g) [0, pi / 4 .. 6] ]
+  where
+    runs = [ (w, [ g | (i, g) <- zip [0 :: Int ..] (take 60 (iterate (act w how) from)), i `mod` 6 == 0 ])
+           | s <- [1, 2, 7], t <- [1, 5, 9], let c = CryptSpec s t Fetch (toEnum (s `mod` 6)), let w = world { wCrypt = buildCrypt c }
+           , ((x, z, _), cell) <- M.toList (plCells (cryptPlan c)), Just (dx, dz) <- [cStairs cell]
+           , side <- [-1, 1], how <- [noInput { inForward = 1, inStrafe = side }, noInput { inForward = 1, inStrafe = side / 4, inBlinkHeld = True }]
+           , let foot a d = (fromIntegral a + 0.5 - 0.5 * fromIntegral d) * cellSize
+           , let from = start { gArea = Crypt, gMobs = M.empty, gPlayer = (gPlayer start) { plX = foot x dx, plZ = foot z dz, plY = cFloor cell, plYaw = atan2 (fromIntegral dx) (fromIntegral dz) } } ]
+    stopped w g a = near (plX (gPlayer g), plZ (gPlayer g)) (iterate (act w noInput { inForward = 1 }) g { gPlayer = (gPlayer g) { plYaw = a } } !! 5) < 0.01
 
 -- | Stand in each open doorway that adjoins another door, and open that one.
 doorsInARow :: Bool
