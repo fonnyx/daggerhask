@@ -261,7 +261,7 @@ renderView assets world fr time g = do
             running = (if a == Wolf then gait (cX cam, cZ cam) m else Walk, ffloor (mbAnim m * pace) `mod` motionFrames Walk)
             raised t = (Raise, ffloor ((1 - t / windUp l) * fromIntegral (motionFrames Raise)))
             swung t = (Swing, ffloor (t * 12))
-            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7; Wolf -> 16  -- frames a second
+            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7; Wolf -> 16; Wraith -> 7  -- frames a second
             -- The first that is not much finer than the screen.
             size = length (takeWhile (> 1.4) (take (actorSizes - 1) (iterate (/ 2) (away * finest / focalY))))
             finest = fromIntegral (tW (art assets (SActor a motion 0 0))) / actorSpan a  -- texels to a metre

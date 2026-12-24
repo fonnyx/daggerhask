@@ -11,16 +11,15 @@ import math
 import os
 import sys
 
-import bpy
 import numpy as np
-from mathutils import Matrix
 
 # Blender does not look beside the script by itself.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import skeleton
 import studio
-from skeleton import ELBOW, FIST, NAPE, SHOULDER, WRIST
+from robes import robe_at, set_down, show, sink, sleeve, smooth, staff_at, weigh_robe
+from skeleton import ELBOW, FIST, NAPE, WRIST
 from studio import SIDES, V, ellipsoid, loft, sided, surface, turned
 
 # Ramps for its colours, and what each costs; see sheet.py.
@@ -50,36 +49,6 @@ def bones():
 
 
 REST = {name: (parent, head, tail) for name, parent, head, tail in bones()}
-
-# How wide, how deep and how far back the robe is at some heights, and how deep
-# its folds are there.
-CUT = [(1.53, .072, .07, .015, 0), (1.49, .12, .085, .018, 0), (1.44, .185, .115, .02, .01), (1.36, .19, .13, .015, .02), (1.2, .158, .122, .012, .03), (1.06, .142, .115, .01, .03),
-       (.92, .175, .15, .01, .05), (.6, .225, .2, .015, .08), (.3, .262, .235, .02, .1), (.02, .30, .27, .03, .12)]
-
-
-def robe_at(a, z, lift=0.0):
-    """A point of the robe: a is the angle round from the front, to the viewer's right."""
-    zs = [c[0] for c in CUT][::-1]
-    wide, deep, back, fold = [np.interp(z, zs, [c[i] for c in CUT][::-1]) for i in range(1, 5)]
-    k = 1 + fold * (math.sin(11 * a + 1.3 * math.sin(2 * a) + z) + .4 * math.sin(23 * a + 2 * z))
-    return V((wide * k + lift) * math.sin(a), back - (deep * k + lift) * math.cos(a), z)
-
-
-def smooth(x, a, b):
-    t = np.clip((x - a) / (b - a), 0, 1)
-    return t * t * (3 - 2 * t)
-
-
-def weigh_robe(points):
-    """The body moves the top of the robe, and the legs inside it the rest."""
-    p = np.array(points)
-    z, left = p[:, 2], smooth(p[:, 0], -.17, .17)
-    chest, spine, legs, shins = smooth(z, 1.17, 1.32), smooth(z, 1.0, 1.14), 1 - smooth(z, .62, .97), 1 - smooth(z, .3, .62)
-    out = {"chest": chest, "spine": spine * (1 - chest), "pelvis": (1 - spine) * (1 - legs)}
-    for n, side in (("L", left), ("R", 1 - left)):
-        out["thigh." + n], out["shin." + n] = legs * (1 - shins) * side, legs * shins * side
-    return out
-
 
 def build_parts(b):
     """Every mesh with what carries it, and those of them that are cloth."""
@@ -142,26 +111,7 @@ def build_parts(b):
 
     # Sleeves, wide at the wrist and in rags. The arm in them is only bone.
     for n, s in SIDES:
-        S, E, W = [sided(p, s) for p in (SHOULDER, ELBOW, WRIST)]
-        length = [(S - E).length, (E - W).length]
-        def along(t):
-            return S.lerp(E, t) if t < 1 else E.lerp(W, t - 1)
-        turns = [math.pi * (2 * k / 36 - 1) for k in range(37)]
-        ragged = [rng.uniform(-.1, .1) + (.16 if math.cos(a) < 0 else 0) for a in turns[:-1]]
-        ragged.append(ragged[0])
-        rows = []
-        for t in np.linspace(-.2, 1.72, 26):
-            wide = np.interp(t, [-.2, -.12, 0, .5, 1, 1.35, 1.72], [.015, .055, .078, .07, .072, .092, .125])
-            row = []
-            for k, a in enumerate(turns):
-                fold = 1 + .06 * math.sin(5 * a + 3 * t) * smooth(t, .2, 1.2)
-                q = along(t + ragged[k] * float(smooth(t, 1.2, 1.72)))
-                row.append(q + V(wide * fold * math.sin(a), -wide * 1.12 * fold * math.cos(a), 0))
-            rows.append(row)
-        def weigh_sleeve(points):
-            z = np.array(points)[:, 2]
-            upper, body = smooth(z, E.z - .07, E.z + .07), .35 * smooth(z, S.z - .06, S.z + .05)
-            return {"forearm." + n: 1 - upper, "upperarm." + n: upper * (1 - body), "chest": upper * body}
+        turns, rows, weigh_sleeve = sleeve(n, s, rng)
         sew("Sleeve." + n, [surface(rows)], "Robe", weigh_sleeve)
         cuff = [[p + V(math.sin(a), -math.cos(a), 0) * .005 for a, p in zip(turns, row)] for row in rows[-3:]]
         sew("Cuff." + n, [surface(cuff)], "Gold", weigh_sleeve)
@@ -282,36 +232,28 @@ def stagger():
 BACK = .32      # how far off its robes sink, so that all of the heap is above the edge of the picture
 
 
-def set_down(bone, pivot, at, turn):
-    """A bone with a point of it put somewhere, and turned some degrees."""
-    return Matrix.Translation(at) @ turned(turn) @ Matrix.Translation(-pivot)
-
-
 def fall():
     """Whatever kept it standing goes, and its robes sink to the floor."""
     def sunk(p, z, y):
         """All of it, feet too, down through the floor; see 'sink'."""
         return p.but(hips=(p.at["hips"].x, y, -z), foot_l=(.12, y + .03, .1 - z), foot_r=(-.12, y - .03, .1 - z))
-    def staff(at, up):
-        """The staff with the middle of its grip somewhere, pointing some way."""
-        return Matrix.Translation(at) @ studio.frame_of(V(*up), V(0, -.3, 1)).to_4x4() @ studio.frame_of(V(0, -1, 0), V(0, 0, 1)).transposed().to_4x4() @ Matrix.Translation(-FIST)
     struck = READY.but(hips=(0, .1, -.03), hips_turn=(-5, 2, 0), spine=(-8, 3, 0), chest=(-14, 4, 0), head=(-22, 6, 0), jaw=(44, 0, 0), hand_l=(.56, -.04, 1.46), blade=(.3, .1, .95), elbow_l=(.6, .6, -.8), hand_r=(-.6, -.1, 1.52), elbow_r=(-.6, .6, -.8))
     yield READY.to(struck, .8)
     yield sunk(struck, .16, .16).but(hand_l=(.54, -.02, 1.38), hand_r=(-.56, .0, 1.5), jaw=(48, 0, 0))
     p = sunk(struck, .46, .24).but(hand_l=(.5, .1, .98), hand_r=(-.52, .12, 1.12), chest=(-4, 6, 0), head=(-10, 10, 0))
-    p.loose = {"staff": staff(V(.54, .06, .98), (.35, -.1, .92))}
+    p.loose = {"staff": staff_at(V(.54, .06, .98), (.35, -.1, .92))}
     yield p
     p = sunk(struck, .74, BACK).but(hand_l=(.52, .2, .55), hand_r=(-.54, .2, .62), chest=(6, 8, 0), head=(-4, 14, 0), jaw=(36, 0, 0))
-    p.loose = {"staff": staff(V(.62, .02, .62), (.8, -.1, .55))}
+    p.loose = {"staff": staff_at(V(.62, .02, .62), (.8, -.1, .55))}
     yield p
     def heap(deep, head, tilt, crown, lean, jaw, arms):
         p = sunk(READY, deep, BACK).but(hand_l=(.6, .1, arms), hand_r=(-.61, .08, arms), chest=(10, 8, 0), jaw=(jaw, 0, 0), elbow_l=(.4, 1, .1), elbow_r=(-.4, 1, .1))
         skull = set_down("head", NAPE, head, tilt)
-        p.loose = {"staff": staff(V(.3, -.12, .05), (1, -.12, .03)), "head": skull, "jaw": skull @ studio.about(REST["jaw"][1], turned((jaw, 0, 0))), "crown": set_down("crown", V(0, .024, 1.79), crown, lean) if crown else skull,
+        p.loose = {"staff": staff_at(V(.3, -.12, .05), (1, -.12, .03)), "head": skull, "jaw": skull @ studio.about(REST["jaw"][1], turned((jaw, 0, 0))), "crown": set_down("crown", V(0, .024, 1.79), crown, lean) if crown else skull,
                    "neck": set_down("neck", NAPE, V(0, BACK, .05), (80, 0, 0))}
         return p
     p = heap(.98, V(-.02, .12, .52), (4, 18, 6), None, None, 30, .28)
-    p.loose["staff"] = staff(V(.5, -.05, .3), (.97, -.12, .22))
+    p.loose["staff"] = staff_at(V(.5, -.05, .3), (.97, -.12, .22))
     yield p
     yield heap(1.14, V(-.04, .0, .3), (14, -24, 0), V(.14, -.04, .46), (10, 44, 0), 24, .11)
     yield heap(1.22, V(-.03, -.1, .2), (6, -48, -6), V(.3, -.18, .16), (30, 74, 10), 14, .07)
@@ -322,43 +264,9 @@ def fall():
 HEIGHT = [1, 1, 1, .95, .9, .85, .8, .75]
 
 
-def sink(scene, cloth, first):
-    """Give the robes a floor to lie on. For each frame of the fall there are
-    copies of them as they are posed, with what is below the floor spread over it."""
-    for k, height in enumerate(HEIGHT):
-        scene.frame_set(first + k)
-        graph = bpy.context.evaluated_depsgraph_get()
-        for ob in cloth:
-            me = bpy.data.meshes.new_from_object(ob.evaluated_get(graph))
-            p = np.array([v.co for v in me.vertices])
-            top = p[:, 2] * height
-            deep = np.maximum(0, .03 - top)
-            out = p[:, :2] - (0, BACK if k > 2 else .2)
-            far = np.linalg.norm(out, axis=1) + 1e-6
-            way = np.arctan2(out[:, 0], out[:, 1])
-            spread = deep * .42 * (1 + .25 * np.sin(5 * way + 1)) + .10 * (1 - height)
-            p[:, :2] += out / far[:, None] * spread[:, None] * (1, .75)
-            # What lies on the floor is in folds.
-            fold = .5 + .5 * np.sin(13 * way + 9 * far + 2 * np.sin(3 * way))
-            p[:, 2] = np.where(deep > 0, .012 + fold * .055 * np.minimum(1, deep / .2) + (p[:, 2] - p[:, 2].min()) * .02, top + (1 - height) * .05 * fold)
-            me.vertices.foreach_set("co", p.ravel())
-            sunk = bpy.data.objects.new(f"Sunk {ob.name} {k}", me)
-            scene.collection.objects.link(sunk)
-            show(sunk, [(1, False), (first + k, True), (first + k + 1, False)])
-    for ob in cloth:
-        show(ob, [(1, True), (first, False)])
-
-
-def show(ob, when):
-    for f, shown in when:
-        ob.hide_render = ob.hide_viewport = not shown
-        ob.keyframe_insert("hide_render", frame=f)
-        ob.keyframe_insert("hide_viewport", frame=f)
-
-
 def animate(scene, b, rig, parts, cloth):
     end = studio.key_motions(scene, rig, bones(), [stand, walk, call, loose, stagger, fall])
-    sink(scene, cloth, end - len(HEIGHT))
+    sink(scene, cloth, end - len(HEIGHT), HEIGHT, BACK)
     for bone, ob in parts:
         if ob.name.startswith("Eye"):
             show(ob, [(1, True), (end - 3, False)])

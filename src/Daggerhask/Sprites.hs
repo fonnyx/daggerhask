@@ -1,6 +1,6 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art. The skeleton warrior,
--- rat, ghoul, lich and wolf really are rendered beforehand; see "Daggerhask.Sheet".
+-- rat, ghoul, lich, wolf and wraith really are rendered beforehand; see "Daggerhask.Sheet".
 module Daggerhask.Sprites
   ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorMotions, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
   ) where
@@ -56,7 +56,7 @@ allSprites =
 
 -- | Who plays a creature, if it has been rendered. The others are painted here.
 actorOf :: Look -> Maybe Actor
-actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; LLich -> Just Lich; LWolf -> Just Wolf; _ -> Nothing
+actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; LLich -> Just Lich; LWolf -> Just Wolf; LWraith -> Just Wraith; _ -> Nothing
 
 -- | How many sizes an actor's frames come in.
 actorSizes :: Int
@@ -237,9 +237,6 @@ mimic f =
 -- | Upright figures: 64x128, feet at the bottom, facing the viewer.
 figure :: Look -> MobFrame -> [Prim]
 figure l f = case l of
-  LWraith -> [ Foliage Grey (4 - i * 0.5) (32 + 3 * sin (i * 2 + s)) (78 + i * 10) (13 - i * 1.6) 12 | i <- [0 .. 4] ]
-    ++ [Cap Grey 4 32 44 11 32 78 11] ++ [ Bar Grey 3 (32 + x * 0.6) 50 0.8 (32 + x) 94 1.4 | x <- [-9, -2, 6] ] ++ arms Grey 5 4.6 2.6
-    ++ [Cap Grey 5 32 20 10 32 33 11, Ell Grey 0 32 23 6.6 9.5, Glow Sky 12 29 22 1.9 1.3, Glow Sky 12 35 22 1.9 1.3]
   LCaller -> robe Moss 3 ++ arms Moss 4 5 4 ++ [Ell Moss 4 32 20 11 13.5] ++ skull ++ [Glow Leaf 11 28.5 19 1.6 1.6, Glow Leaf 11 35.5 19 1.6 1.6]
     ++ [Bar Bone 7 32 44 1 32 60 1, Ell Bone 9 32 60 3 3.4] ++ staff ++ [ Glow Leaf 8 x y 6 6 | f == FWindup, (x, y) <- [(lhx, lhy), (hx, hy)] ]
   -- Armour with nobody in it, and a sword to match.
@@ -270,6 +267,7 @@ figure l f = case l of
   LGhoul -> []
   LLich -> []
   LWolf -> []
+  LWraith -> []
   LMimic -> mimic f
   where
     s = case f of FWalkA -> 5; FWalkB -> -5; _ -> 0
@@ -289,7 +287,7 @@ figure l f = case l of
     (lhx, lhy) = (17 - s * 0.4, 74 + s)
     (ex, ey) | LPatron _ <- l = (50, 54)
              | otherwise = if f == FWindup then (52, 32) else (47, 58)
-    handR = case l of LWraith -> Bone; LCaller -> Bone; LIronbound -> Grey; _ -> Skin
+    handR = case l of LCaller -> Bone; LIronbound -> Grey; _ -> Skin
     skull = [ Cap Bone 6 32 28 4 32 30 3.6, Ell Bone 8 32 19 7.6 8.6, Ell Grey 2 28.5 19 2.4 2.6, Ell Grey 2 35.5 19 2.4 2.6
             , Ell Grey 2 32 23.5 1.2 1.6, Bar Grey 4 28 28 0.8 36 28 0.8 ]
     headOf h = [ Cap Skin 6 32 32 4 32 28 4, Ell h 5 32 17 8.4 9.4, Ell Skin 9 32 21 6.6 8.4, Ell h 6 32 12.5 7.2 4
@@ -300,7 +298,6 @@ figure l f = case l of
 
 corpse :: Look -> Texture
 corpse LMimic = render 64 64 ([Ell Red 3 32 61 26 3, Cap Red 5 32 58 4 46 61 2.4] ++ [ Ell Gold (6 + 4 * hash 24 i 1) (7 + 50 * hash 25 i 1) (62 - 7 * hash 26 i 1) 4 2 | i <- [0 .. 26] ] ++ [ Bar Bone 11 x 58 1.6 (x + 2) 53 0.3 | x <- [18, 24, 37, 43] ])
-corpse LWraith = render 128 32 ([ Foliage Grey (4 + 2 * hash 35 i 0) (30 + 68 * hash 36 i 0) 27 13 5 | i <- [0 .. 7] ] ++ [Glow Sky 7 64 26 5 2])
 corpse l = render 128 32 ([ Ell Red 3 50 28 34 4 | l /= LIronbound ] ++ map lie (figure l FIdle))
   where
     -- Swap axes so the figure lies on its back, then squash it a little.

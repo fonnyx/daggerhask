@@ -795,7 +795,7 @@ framesWhole = and [ tW t == (if a == Rat then 128 else 256) `div` 2 ^ k && tH t 
     -- Cut off at no side but the ground, which it reaches or nearly, unless it is leaping.
     whole leaps t = let w = tW t; at x y = tPix t U.! (y * w + x)
               in and [ at 0 a == 0 && at (w - 1) a == 0 && at a 0 == 0 | a <- [0 .. w - 1] ] && (leaps || or [ at x y /= 0 | x <- [0 .. w - 1], y <- [w - w `div` 7 .. w - 1] ])
-slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich, LWolf] ]
+slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich, LWolf, LWraith] ]
 
 -- The player stands still and looks north, so east is on the right.
 gaitShown :: Bool

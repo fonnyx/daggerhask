@@ -73,6 +73,8 @@ scenes world seed =
   , ("wolves-running", lookUp (-0.25) $ facingBy [pi, -pi / 2, 0, pi / 2] $ pack [ (x, 4.5, Hunting, 0.3) | x <- [-2.4, -0.7, 0.7, 2.4] ])
   , ("wolves-dying", lookUp (-0.35) $ pack [(-1.2, 3, Dead, 0.15), (0.1, 3.4, Dead, 0.45), (1.3, 3, Dead, 9)])
   , ("wolf-bite", lookUp (-0.35) $ pack [(-0.4, 2.2, Striking 1.3, 0), (0.9, 3.4, Dead, 0)])
+  , ("wraith-near", withMobs [(LWraith, 0, 2, Hunting)] crypt), ("wraith-rearing", withMobs [(LWraith, 0, 2, Winding 0.05)] crypt), ("wraith-raking", withMobs [(LWraith, 0, 2, Striking 0.4)] crypt), ("wraith-reeling", withMobs [(LWraith, 0, 2, Reeling 0.9)] crypt)
+  , ("wraith-dying", lookUp (-0.2) (aged [0.25, 0.45, 9] (withMobs [ (LWraith, s, 3.4, Dead) | s <- [-1.7, -0.1, 1.4] ] crypt)))
   , ("wraith", withMobs [(LWraith, 0.3, 2.4, Hunting), (LWraith, -1.2, 3.4, Winding 0.2), (LWraith, 1.4, 2.8, Dead)] crypt)
   , ("mimic", lookUp (-0.35) $ withMobs [(LMimic, 0.9, 2.4, Winding 0.2), (LMimic, -0.2, 2.6, Hunting), (LMimic, -1.2, 2.8, Dead)] crypt)
   , ("mimic-hidden", lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) })
