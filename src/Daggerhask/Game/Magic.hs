@@ -120,7 +120,7 @@ blink world inp g
 -- | Learn from a spell well used. Bolts are destruction, and the rest are
 -- mysticism.
 studyDestruction, studyMysticism :: Game -> Game
-studyDestruction = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+studyDestruction = practise plDestruction (\v q -> q { plDestruction = v }) 0.28
 studyMysticism = practise plMysticism (\v q -> q { plMysticism = v }) 0.8
 
 -- | Pay for a spell and learn from it. Bolts teach nothing until they hit

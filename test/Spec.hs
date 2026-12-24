@@ -105,6 +105,7 @@ tests =
     , ("skills: bolts teach destruction, and every other spell mysticism", spellsTeach)
     , ("skills: mysticism sends blinks and sight further, and makes recall cheaper", mysticismHelps)
     , ("skills: each kind of weapon teaches and uses its own", weaponsTeach)
+    , ("skills: a fight teaches a little, and much less to a master", growthSlows)
     , ("true sight: shows nearby living creatures, while it lasts", sightShows)
     , ("true sight: holds back magicka until cast again", sightHolds)
     , ("recall: goes back to a mark, whatever kind of place it is in", recallReturns)
@@ -465,6 +466,13 @@ weaponsTeach = and
     master k p = case k :: Int of 0 -> p { plSlashing = 100 }; 1 -> p { plBludgeoning = 100 }; _ -> p { plStabbing = 100 }
     swung w f = let g = facing LGhoul 1.5 in last (swinging 200 g { gPlayer = f (gPlayer g) { plWeapon = w }, gMobs = M.map (map (\m -> m { mbHealth = 500, mbState = Striking 999 })) (gMobs g) })
     harm g = sum [ 500 - mbHealth m | m <- cryptMobs g ]
+
+-- | Ten seconds of swinging at something, for a beginner and for others.
+growthSlows :: Bool
+growthSlows = gain 32 > 0.2 && gain 32 < 2 && gain 32 > 2.5 * gain 75 && gain 75 > 0 && gain 100 == 0
+  where
+    gain s = plSlashing (gPlayer (last (swinging 200 (target s)))) - s
+    target s = let g = facing LGhoul 1.5 in g { gPlayer = (gPlayer g) { plSlashing = s }, gMobs = M.map (map (\m -> m { mbHealth = 5000, mbState = Striking 999 })) (gMobs g) }
 
 -- | Which skills are higher than everyone starts with.
 improved :: Game -> [String]

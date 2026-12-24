@@ -187,14 +187,15 @@ mobsHere g = M.findWithDefault [] (gArea g) (gMobs g)
 setMobs :: [Mob] -> Game -> Game
 setMobs ms g = g { gMobs = M.insert (gArea g) ms (gMobs g) }
 
--- | Raise a skill, more slowly as it improves, and handle levelling up.
+-- | Raise a skill, much more slowly as it improves, and handle levelling up. A
+-- hit teaches half as much at 32 as it would from nothing, and a tenth at 75.
 practise :: (Player -> Float) -> (Float -> Player -> Player) -> Float -> Game -> Game
 practise get set amount g
   | charLevel p' > charLevel p = say ("You have reached level " ++ show (charLevel p') ++ "!") g { gPlayer = grown }
   | otherwise = g { gPlayer = p' }
   where
     p = gPlayer g
-    p' = set (min 100 (get p + amount * (1 - get p / 110))) p
+    p' = set (min 100 (get p + amount * (1 - get p / 110) ^ (2 :: Int))) p
     grown = p' { plMaxHealth = plMaxHealth p' + 8, plHealth = plHealth p' + 8
                , plMaxMagicka = plMaxMagicka p' + 5, plMaxFatigue = plMaxFatigue p' + 5 }
 

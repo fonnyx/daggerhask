@@ -133,7 +133,7 @@ swinging world dt inp g = case gSwing g of
       nearest : others ->
         let (landed, h') = foldl (hit d) (False, h) ((nearest, True) : [ (o, False) | d `elem` [SwingLeft, SwingRight], o <- others ])
             learn = practiseWeapon (plWeapon p)
-        in if landed then learn 0.9 h' else say "You miss." (learn 0.2 h')
+        in if landed then learn 0.18 h' else say "You miss." (learn 0.04 h')
     hit d (landed, h) ((i, m), first)
       | r1 < chance = (True, damageMob i dmg (maybe id say (if first then feel else Nothing) h2))
       | otherwise = (landed, rouse i h2)

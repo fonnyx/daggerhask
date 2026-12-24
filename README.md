@@ -151,7 +151,7 @@ from then on the vault is on your map.
 You keep every weapon you buy. The inventory numbers them, and the same number
 readies one there or in the middle of a fight, though not in mid-swing. All
 come in iron, steel and silver. Each kind has its own skill, which only improves by
-using it.
+using it, and more slowly the better you are.
 
 | Weapon | Skill | Damage | Handling | Good against | Poor against |
 | --- | --- | --- | --- | --- | --- |
