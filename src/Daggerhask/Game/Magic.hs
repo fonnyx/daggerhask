@@ -1,0 +1,213 @@
+-- | Spells, and whatever flies through the air.
+module Daggerhask.Game.Magic
+  ( shotLife, castTime, castCooldown, spellName, spellCost, magickaCap, revealed, warded, blinkCost, blinkFlash
+  , blink, spend, setMark, recall, magic, moveShots
+  ) where
+
+import qualified Data.Map.Strict as M
+import qualified Data.Vector as V
+
+import Daggerhask.Game.Combat
+import Daggerhask.Game.Creatures
+import Daggerhask.Game.Setting
+import Daggerhask.Game.Space
+import Daggerhask.Game.State
+import Daggerhask.Sprites (Look (..))
+import Daggerhask.World
+
+-- | Seconds a spell flies before fizzling out.
+shotLife :: Float
+shotLife = 3
+
+-- | Metres a second. Fire thrown by monsters is slower.
+boltSpeed :: Float
+boltSpeed = 13
+
+-- | How long the casting hand stays on screen.
+castTime :: Float
+castTime = 0.5
+
+-- | Seconds from casting one spell until the next can be cast.
+castCooldown :: Float
+castCooldown = 1
+
+spellName :: Spell -> String
+spellName s = case s of TrueSight -> "True Sight"; _ -> show s
+
+-- | Magicka used by a casting.
+spellCost :: Spell -> Float
+spellCost s = case s of Firebolt -> 8; Frostbind -> 12; TrueSight -> 15; Recall -> 20
+
+-- | The most magicka the player can have now. True Sight keeps hold of what it
+-- cost for as long as it lasts, or the quick refill would make it free.
+magickaCap :: Player -> Float
+magickaCap p = plMaxMagicka p - (if plSight p then spellCost TrueSight else 0)
+
+-- | Does True Sight show the player this creature? It reaches through walls
+-- and disguises, for thirty metres.
+revealed :: Game -> Mob -> Bool
+revealed g m = plSight p && mbState m /= Dead && distTo p (mobAt m) < 30 where p = gPlayer g
+
+-- | Does this creature soak up spells? An ironbound does, unless its visor is
+-- open: while it reels from a blow turned aside, or is caught in ice then.
+warded :: Mob -> Bool
+warded m = mbLook m == LIronbound && case mbState m of Reeling _ -> False; Frozen _ -> False; _ -> True
+
+-- | Seconds that Frostbind holds a creature, growing with skill.
+frostTime :: Player -> Float
+frostTime p = 3 + plDestruction p / 50
+
+-- | Magicka used by a blink.
+blinkCost :: Float
+blinkCost = 8
+
+-- | Seconds from one blink until the next, whatever else is cast.
+blinkCooldown :: Float
+blinkCooldown = 1
+
+-- | How strong the flash of the last blink still is, from 1 down to 0.
+blinkFlash :: Game -> Float
+blinkFlash g = max 0 (1 - 4 * (blinkCooldown - gBlink g))
+
+-- | How far a blink goes, in metres, if nothing is in the way.
+blinkReach :: Float
+blinkReach = 6
+
+-- | Where a blink the way the player is moving, or else forwards, would end.
+-- It passes creatures, but goes round or stops at whatever a walker would.
+blinkTo :: World -> Input -> Game -> (Float, Float, Float)
+blinkTo world inp g = iterate stride (plX p, plY p, plZ p) !! strides
+  where
+    p = gPlayer g
+    strides = 40 :: Int
+    (f, s) = if abs (inForward inp) + abs (inStrafe inp) < 0.01 then (1, 0) else (inForward inp, inStrafe inp)
+    k = blinkReach / fromIntegral strides / sqrt (f * f + s * s)
+    (sy, cy) = (sin (plYaw p), cos (plYaw p))
+    along = ((sy * f + cy * s) * k, (cy * f - sy * s) * k)
+    -- Follow the ground, but leave ledges level and fall afterwards.
+    stride (x, y, z) =
+      let (x', z') = slide world g 0.35 freely y (x, z) along
+          ground = footing world g y x' z'
+      in (x', if y - ground < 0.7 then ground else y, z')
+
+-- | Jump out of harm's way. It breaks a fall, too. Holding the key blinks again whenever that is
+-- possible, but only pressing it says why it is not.
+blink :: World -> Input -> Game -> Game
+blink world inp g
+  | not (inBlink inp || inBlinkHeld inp) || gBlink g > 0 = g
+  | plMagicka p < blinkCost = refuse "You do not have enough magicka."
+  | distTo p (x, y, z) < 1 = refuse "There is no room to blink."
+  | otherwise = learn
+      g { gBlink = blinkCooldown, gPlayer = p { plX = x, plY = y, plZ = z, plVelY = 0, plMagicka = plMagicka p - blinkCost } }
+  where
+    p = gPlayer g
+    refuse s = if inBlink inp then say s g else g
+    -- Dodging teaches something. Hurrying along an empty road does not, or it
+    -- would be the quickest way to gain levels.
+    learn | inDanger world g = study
+          | otherwise = id
+    (x, y, z) = blinkTo world inp g
+
+-- | Learn from a spell well used.
+study :: Game -> Game
+study = practise plDestruction (\v q -> q { plDestruction = v }) 0.8
+
+-- | Pay for a spell and learn from it. Bolts teach nothing until they hit
+-- something; see 'moveShots'.
+spend :: Spell -> Game -> Game
+spend s g = (if s `elem` [Firebolt, Frostbind] then id else study)
+  (onPlayer (\q -> q { plMagicka = plMagicka q - spellCost s }) g { gCast = Just 0 })
+
+setMark :: Game -> Game
+setMark g = say ("You set your mark: " ++ placeName g ++ ".") g { gMark = Just (Mark (gArea g) (plX p) (plY p) (plZ p) (plYaw p) (placeName g)) }
+  where p = gPlayer g
+
+-- | Go back to a mark. Like setting out on a journey, it cannot be done with
+-- enemies about.
+recall :: World -> Mark -> Game -> Game
+recall world k g
+  | inDanger world g = say "You cannot recall with enemies about." g
+  | otherwise = say ("You are back at your mark: " ++ mkName k ++ ".") $ peopled $ spend Recall $
+      onPlayer (\p -> p { plX = mkX k, plY = mkY k, plZ = mkZ k, plYaw = mkYaw k, plPitch = 0, plVelY = 0 })
+        g { gArea = mkArea k, gShots = [], gSwing = Nothing, gBlink = blinkCooldown, gDoors = foldr open (gDoors g) (zip [0 ..] (V.toList (lvDoors (level world (mkArea k))))) }
+  where
+    -- A door shut since on the very spot would hold the player fast.
+    -- Bars never come down again, and nobody can have been inside a secret door
+    -- that they had not found.
+    open (i, d) | inDoorway d (mkX k, mkY k, mkZ k), case dMake d of Hinged -> True; Secret _ _ -> M.member i (gDoors g); _ -> False = M.insert i (DoorState 1 True)
+                | otherwise = id
+
+magic :: World -> Input -> Game -> Game
+magic world inp g0 = drink (cast g)
+  where
+    g | inSpell inp = say (spellName next ++ " readied.") (onPlayer (\q -> q { plSpell = next }) g0)
+      | otherwise = g0
+    next = let s = plSpell (gPlayer g0) in if s == maxBound then minBound else succ s
+    p = gPlayer g
+    spell = plSpell p
+    cast h | not (inCast inp) || gCast h /= Nothing = h
+           | spell == TrueSight, plSight p = say "Your sight returns to normal." (onPlayer (\q -> q { plSight = False }) h { gCast = Just 0 })
+           | plMagicka p < spellCost spell = say "You do not have enough magicka." h
+           | spell == Recall, Just k <- gMark h = h { gScreen = Talk "Recall" ("You feel the pull of your mark: " ++ mkName k ++ ".") (Just MarkMenu) }
+           | otherwise = work (spend spell h)
+    work h = case spell of
+      TrueSight -> say "Nothing can hide from you." (onPlayer (\q -> q { plSight = True }) h)
+      Recall -> setMark h
+      _ -> h { gShots = bolt : gShots h }
+    bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
+      where k = boltSpeed / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
+    (sy, cy, sp, cp) = (sin (plYaw p), cos (plYaw p), sin (plPitch p), cos (plPitch p))
+    -- A point ahead of the eye, offset right and up as fractions of the depth.
+    ahead d r u = ( plX p + d * (sy * cp + r * cy - u * sy * sp), plY p + eyeHeight + d * (sp + u * cp)
+                  , plZ p + d * (cy * cp - r * sy - u * cy * sp) )
+    -- The hand is drawn at the lower left; stay on the near side of any wall.
+    reach = case [ d | d <- [0.8, 0.6, 0.4, 0.2], let (x, y, z) = ahead d (-0.29) (-0.17)
+                 , not (stopsBolt world g x y z), sightline world g (plX p, plY p + eyeHeight, plZ p) (x, y, z) ] of
+      (d : _) -> d
+      [] -> 0
+    (hx, hy, hz) = ahead reach (-0.29) (-0.17)
+    -- Aim at whatever is under the crosshair, so the bolt lands there.
+    (ax, ay, az) = ahead (max (reach + 1) aimed) 0 0
+    aimed = case [ d | i <- [1 .. 120 :: Int], let d = fromIntegral i * 0.25, let (x, y, z) = ahead d 0 0
+                 , stopsBolt world g x y z || not (null (struckAt g x y z)) ] of
+      (d : _) -> d
+      [] -> 30
+    drink h | not (inDrink inp) = h
+            | plPotions p < 1 = say "You have no potions." h
+            | otherwise = say "You drink a healing potion." (onPlayer (\q -> q { plPotions = plPotions q - 1, plHealth = min (plMaxHealth q) (plHealth q + 30) }) h)
+
+-- | In steps short enough that nothing thin is skipped over.
+moveShots :: World -> Float -> Game -> Game
+moveShots world dt g = iterate (flight world (dt / fromIntegral n)) g !! n
+  where n = max 1 (ceiling (dt * boltSpeed / 0.2)) :: Int
+
+flight :: World -> Float -> Game -> Game
+flight world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
+  where
+    go g s
+      | shLife s <= 0 || stopsBolt world g x y z = g
+      | shMine s, i : _ <- struckAt g x y z, any warded (take 1 (drop i (mobsHere g))) =
+          study $ say "The ironbound drinks your spell."
+            (setMobs [ if j == i then m { mbCharged = True, mbState = if mbState m == Calm then Hunting else mbState m } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g)
+      | shMine s, i : _ <- struckAt g x y z = study $ case shSpell s of
+          Firebolt -> damageMob i dmg g'
+          Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
+          _ -> g  -- the others are not thrown
+      | not (shMine s), distTo p (x, y, z) < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
+          TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife (shSpell s) True : gShots g })
+          HeldBlock -> takeOnGuard 0.8 burn g'  -- steel does little against flames
+          Unguarded -> hurtPlayer burn g'
+      | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }
+      where
+        p = gPlayer g
+        x = shX s + shDX s * dt; y = shY s + shDY s * dt; z = shZ s + shDZ s * dt
+        (r, g') = roll g
+        dmg = 9 + 9 * r + plDestruction p / 8
+        burn = (6 + 8 * r) * menace g
+
+-- | Living monsters whose bodies contain a point.
+struckAt :: Game -> Float -> Float -> Float -> [Int]
+struckAt g x y z =
+  [ i | (i, m) <- zip [0 ..] (mobsHere g), hostile (mbLook m), mbState m /= Dead
+  , (mbX m - x) ^ (2 :: Int) + (mbZ m - z) ^ (2 :: Int) < 0.45
+  , let h = y - mbY m, h > -0.1, h < bodyHeight m ]

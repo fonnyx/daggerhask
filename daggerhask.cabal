@@ -35,6 +35,18 @@ library
                       Daggerhask.Hud
                       Daggerhask.Sound
                       Daggerhask.Cues
+    other-modules:    Daggerhask.Game.State
+                      Daggerhask.Game.Creatures
+                      Daggerhask.Game.Setting
+                      Daggerhask.Game.Space
+                      Daggerhask.Game.Gear
+                      Daggerhask.Game.Combat
+                      Daggerhask.Game.Magic
+                      Daggerhask.Game.Monsters
+                      Daggerhask.Game.Travel
+                      Daggerhask.Game.Jobs
+                      Daggerhask.Game.Use
+                      Daggerhask.Game.Explore
     build-depends:    bytestring, containers, directory, filepath, template-haskell
 
 executable daggerhask

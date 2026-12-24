@@ -238,7 +238,13 @@ you change how many frames a motion has, in `art/studio.py`, change `motionFrame
 | `Atlas` | The painted travel map |
 | `Route` | How monsters find a way round things |
 | `Game` | All rules, as a pure `step` function |
-| `Save` | Writes a game to a file, and reads it back |
+| `Game.State`, `Game.Setting` | What a game consists of; its levels, places and who is there to begin with |
+| `Game.Creatures`, `Game.Gear` | What creatures, weapons and armour are like |
+| `Game.Space` | What is in the way: walls, doors, water and lines of sight |
+| `Game.Combat`, `Game.Magic`, `Game.Monsters` | Swinging and blocking; spells and bolts; what creatures do |
+| `Game.Travel`, `Game.Jobs` | Journeys by the map; the story and tavern work |
+| `Game.Use`, `Game.Explore` | Doors, levers, people and menus; walking, traps and loot |
+| `Save` | Writes a game to a file, and reads it back, even from older versions |
 | `Sound`, `Cues` | Synthesiser and mixer; which game events make which sounds |
 | `Render`, `Hud` | 3D view; overlays and menus |
 | `app/Main.hs` | Window, input, saves |
