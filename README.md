@@ -38,10 +38,10 @@ after changing any numbers, with `careers SEEDS JOBS FILE` or `duels N`:
 cabal run balance -- careers 3 7 careers.txt
 ```
 
-That is 60 careers of seven jobs, one for each seed, build and talent, and takes about a
-minute on twelve cores. `report JOBS FILE` shows the tables again. Swords, Maces, Daggers, Mage and
-AllRound are builds. Among the talents, a novice clicks as fast as it can and seldom blocks, the
-steady and the expert time their blocks, and a dodger steps back from blows instead.
+That is 45 careers of seven jobs, one for each seed, build and talent, and takes about
+half a minute on twelve cores. `report JOBS FILE` shows the tables again. Swords, Maces, Daggers, Mage and
+AllRound are builds. Among the talents, the steady and the expert time their blocks, and a
+dodger steps back from blows instead.
 
 ## Controls
 

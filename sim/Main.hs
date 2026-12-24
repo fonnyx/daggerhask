@@ -152,5 +152,5 @@ duels n = do
     looks = [LRat, LSkeleton, LGhoul, LWraith, LMimic, LIronbound, LCaller, LLich]
     stages = [("A new player, danger 1", 1, 34, Clothes), ("A seasoned one, danger 5", 5, 50, Chain), ("A veteran, danger 10", 10, 75, Plate)] :: [(String, Int, Float, Armour)]
     fighters :: Int -> [(Build, Talent, Weapon)]
-    fighters tier = [ (b, t, v) | t <- [Novice, Steady, Dodger], (b, i, s, g) <- [(Swords, IronSword, SteelSword, SilverSword), (Maces, IronMace, SteelMace, SilverMace), (Daggers, IronDagger, SteelDagger, SilverDagger), (Mage, IronSword, SteelSword, SilverSword)]
+    fighters tier = [ (b, t, v) | t <- [Steady, Expert, Dodger], (b, i, s, g) <- [(Swords, IronSword, SteelSword, SilverSword), (Maces, IronMace, SteelMace, SilverMace), (Daggers, IronDagger, SteelDagger, SilverDagger), (Mage, IronSword, SteelSword, SilverSword)]
                                 , let v = if tier < 5 then i else if tier < 10 then s else g ]

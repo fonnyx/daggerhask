@@ -22,10 +22,10 @@ import Daggerhask.World
 -- throw fire only at wraiths that their weapon cannot hurt.
 data Build = Swords | Maces | Daggers | Mage | AllRound deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
--- | How well it plays. A novice clicks as fast as it can and seldom blocks. The
--- steady and the expert vary their swings and time their blocks, one better than
--- the other. A dodger is as steady, but steps back from blows and never blocks.
-data Talent = Novice | Steady | Expert | Dodger deriving (Eq, Ord, Show, Read, Enum, Bounded)
+-- | How well it plays. The steady and the expert vary their swings and time their
+-- blocks, one better than the other. A dodger is as steady, but steps back from
+-- blows and never blocks.
+data Talent = Steady | Expert | Dodger deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
 data Bot = Bot { btBuild :: !Build, btTalent :: !Talent } deriving (Eq, Ord, Show)
 
@@ -221,7 +221,7 @@ decide bot w pl mind0 g
     fighting = combat bot w (pathTo pl ready 14) (Just (pathTo pl ready 1000 exitGate)) ready g
     mind = either id fst fighting
     -- Out of potions and badly hurt: better to come back another day.
-    ready = looked { miHome = miHome looked || finished g || plPotions p == 0 && plHealth p < (if btTalent bot == Novice then 0.2 else 0.35) * plMaxHealth p }
+    ready = looked { miHome = miHome looked || finished g || plPotions p == 0 && plHealth p < 0.35 * plMaxHealth p }
     weary = plFatigue p < 0.4 * plMaxFatigue p || plMagicka p < 0.95 * magickaCap p && btBuild bot `elem` [Mage, AllRound]
 
 -- | Decide where to go, if that is not settled.
@@ -288,7 +288,7 @@ pursue bot w pl g m = case miWant m of
                       , abs (dX d - fst t) + abs (dZ d - snd t) < 2.6, cos (bearing (dX d, dZ d)) > 0 || near (dX d, dZ d) < 0.6 || near t < 0.2 || cos (bearing (dX d, dZ d) - bearing t) > 0.3 ]
     opening d = listToMaybe [ () | (i, e) <- doors, dX e == dX d, dZ e == dZ d, dY e == dY d, Just (DoorState _ True) <- [M.lookup i (gDoors g)] ]
     -- Which plates it notices is settled once for each.
-    heed = case btTalent bot of Novice -> 0.6; Expert -> 0.97; _ -> 0.88
+    heed = if btTalent bot == Expert then 0.97 else 0.88
     plates = [ t | (i, t) <- zip [0 ..] (V.toList (lvTraps (wCrypt w))), hash (miSeed m + 31) i 3 < heed || M.member i (gTraps g)
                  , distance p (tpX t, tpY t, tpZ t) < 1.5, cos (bearing (tpX t, tpZ t)) > 0.5 ]
 
@@ -307,8 +307,8 @@ bearingTo p (x, z) = wrapped (atan2 (x - plX p) (z - plZ p) - plYaw p)
 combat :: Bot -> World -> (Place -> Maybe (Float, Float)) -> Maybe (Maybe (Float, Float)) -> Mind -> Game -> Either Mind (Mind, Input)
 combat bot w way escape mind0 g
   | null foes && null fire = Left mind
-  | plHealth p < (if talent == Novice then 0.3 else 0.42) * plMaxHealth p && plPotions p > 0 = Right (mind, noInput { inDrink = True })
-  | Just (Just t) <- escape, talent /= Novice, plHealth p < 0.25 * plMaxHealth p, plPotions p == 0, (_, _, d) : _ <- foes, d < 12 =
+  | plHealth p < 0.42 * plMaxHealth p && plPotions p > 0 = Right (mind, noInput { inDrink = True })
+  | Just (Just t) <- escape, plHealth p < 0.25 * plMaxHealth p, plPotions p == 0, (_, _, d) : _ <- foes, d < 12 =
       Right (mind { miHome = True }, (toward t) { inRun = True, inBlink = d < 3 && gBlink g <= 0 && plMagicka p >= blinkCost })
   | (_, q) : _ <- sortOn fst (blows ++ flames) = Right (mind, noInput { inGuard = True, inTurn = turn q })
   | (_, m, _) : _ <- dodged = Right (mind, noInput { inForward = -1, inTurn = turn (mbX m, mbZ m) })
@@ -329,7 +329,7 @@ combat bot w way escape mind0 g
       , sightline w g (headAt (playerAt p)) (headAt (mobAt m))
       , d < 2.6 || isJust (way (mobAt m)) || casts && not (warded m) ]
     -- How often it sees through a mimic.
-    wary = case talent of Novice -> 0; Expert -> 0.8; _ -> 0.5
+    wary = if talent == Expert then 0.8 else 0.5
     fire = [ s | s <- gShots g, not (shMine s), closing s > 0 ]
     closing s = (plX p - shX s) * shDX s + (plZ p - shZ s) * shDZ s
     winding = [ f | f@(_, m, d) <- foes, Winding _ <- [mbState m], d < 2.9 ]
@@ -339,7 +339,6 @@ combat bot w way escape mind0 g
     coming = [ i | (i, _, _) <- winding ] ++ [ 1000 | not (null fire) ]
     plan' m i = let (r, m1) = dice m; (e, m2) = wobble m1
                 in m2 { miPlans = M.insert i (case talent of
-                      Novice -> if r < 0.35 then Just (max 0.1 (0.25 + 0.1 * e)) else Nothing
                       Steady -> if r < 0.9 then Just (0.08 + 0.1 * e) else Nothing
                       Expert -> if r < 0.97 then Just (0.08 + 0.045 * e) else Nothing
                       Dodger -> if r < 0.9 then Just (max 0.15 (0.23 + 0.04 * e)) else Nothing) (miPlans m2) }
@@ -357,26 +356,25 @@ combat bot w way escape mind0 g
     pressed = talent `elem` [Steady, Expert] && or [ True | (i, m, _) <- winding, Winding left <- [mbState m], Just lead <- [planned i], left - lead < swingTime (plWeapon p) + 0.03 ]
 
     better = case foes of
-      (_, m, d) : _ | d > 3 || talent /= Novice, let best = bestWeapon build p m, best /= plWeapon p -> lookup best (zip (carried p) [1 ..])
+      (_, m, _) : _ | let best = bestWeapon build p m, best /= plWeapon p -> lookup best (zip (carried p) [1 ..])
       _ -> Nothing
 
     attack (_, m, d)
       | Just inp <- spell = (aimed, inp)
       | build == Mage, plMagicka p >= spellCost p Firebolt, not (warded m), d < 5 =
-          (mind, noInput { inTurn = turn at, inForward = -1, inBlink = d < 2.5 && plMagicka p >= 24 && gBlink g <= 0 && talent /= Novice })
-      | d < 3.05, abs (bearingTo p at) < 0.4, swing /= Nothing, plFatigue p >= (if talent == Novice then 2 else 8) = (rolled, swung)
+          (mind, noInput { inTurn = turn at, inForward = -1, inBlink = d < 2.5 && plMagicka p >= 24 && gBlink g <= 0 })
+      | d < 3.05, abs (bearingTo p at) < 0.4, swing /= Nothing, plFatigue p >= 8 = (rolled, swung)
       | d > 2.1 || isNothing (way (mobAt m)) = case if d < 3.5 then Just at else way (mobAt m) of
-          Just t | talent /= Novice, or [ True | (i, _, _) <- winding, isJust (planned i) ] -> (mind, noInput { inTurn = turn at })
+          Just t | or [ True | (i, _, _) <- winding, isJust (planned i) ] -> (mind, noInput { inTurn = turn at })
                  | otherwise -> (mind, (toward t) { inRun = d > 3.5 && mbLook m `elem` [LCaller, LLich] && plFatigue p > 30 })
           Nothing -> (mind, noInput { inTurn = turn at })
       | otherwise = (mind, noInput { inTurn = turn at })
       where
         at = (mbX m, mbZ m)
-        swung = (noInput { inTurn = turn at, inSwing = swing, inAimed = talent /= Novice, inForward = if d > 2.1 && null winding then 1 else 0 })
+        swung = (noInput { inTurn = turn at, inSwing = swing, inAimed = True, inForward = if d > 2.1 && null winding then 1 else 0 })
         close = length [ () | (_, _, e) <- foes, e < 2.6 ]
         (r1, rolled) = dice mind
         swing | committed False g || pressed = Nothing
-              | talent == Novice = if gSwing g == Nothing && d < 2.7 then Just (toEnum (min 3 (floor (r1 * 4)))) else Nothing
               | d >= 2.6 = Just SwingUp
               | otherwise = Just (following (maybe (flDir (gFlow g)) (Just . fst) (gSwing g)))
         following from | close >= 2 = if from == Just SwingLeft then SwingRight else SwingLeft
@@ -389,12 +387,12 @@ combat bot w way escape mind0 g
                   Just noInput { inCast = True, inTurn = bearingTo p (mbX t, mbZ t) + err, inLook = atan2 (mbY t + 0.55 * crHeight (creature (mbLook t)) - plY p - 1.65) e - plPitch p }
               | otherwise = Nothing
         (e0, aimed) = wobble mind
-        err = e0 * (if talent == Novice then 0.05 else 0.02)
+        err = e0 * 0.02
         thawed = [ f | f@(_, o, e) <- foes, e < 7, not (warded o), case mbState o of Frozen _ -> False; Calm -> False; _ -> True ]
         wanted
-          | build `elem` [Mage, AllRound], talent /= Novice, length thawed >= 2, plMagicka p >= spellCost p Frostbind + spellCost p Firebolt, f : _ <- thawed = Just (Frostbind, f)
+          | build `elem` [Mage, AllRound], length thawed >= 2, plMagicka p >= spellCost p Frostbind + spellCost p Firebolt, f : _ <- thawed = Just (Frostbind, f)
           | plMagicka p < spellCost p Firebolt = Nothing
-          | (i, o, e) : _ <- [ f | f@(_, o, _) <- foes, not (warded o) ], build == Mage || build == AllRound && e > 3.5 || mbLook o == LWraith && talent /= Novice && snd (weaponMake (plWeapon p)) /= Silver = Just (Firebolt, (i, o, e))
+          | (i, o, e) : _ <- [ f | f@(_, o, _) <- foes, not (warded o) ], build == Mage || build == AllRound && e > 3.5 || mbLook o == LWraith && snd (weaponMake (plWeapon p)) /= Silver = Just (Firebolt, (i, o, e))
           | otherwise = Nothing
 
 -- | The best that it carries for a foe, going by what the menus say. Bots that
