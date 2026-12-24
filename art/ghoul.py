@@ -17,7 +17,7 @@ from mathutils.bvhtree import BVHTree
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import studio
-from studio import SIDES, V, about, box, curve, ellipsoid, loft, sided
+from studio import SIDES, V, about, box, curve, ellipsoid, loft, sided, surface
 
 # Ramps for its colours, and what each costs; see sheet.py.
 RAMPS = {"Moss": 0, "Brown": 30, "Red": 60, "Bone": 260, "Fire": 60}
@@ -100,12 +100,6 @@ def weigh(points):
     return {n: w / total for n, w in out.items()}
 
 
-def sheet_of(rows):
-    """A surface through rows of points, all as many."""
-    n = len(rows[0])
-    return [p for row in rows for p in row], [(i * n + k, i * n + k + 1, i * n + n + k + 1, i * n + n + k) for i in range(len(rows) - 1) for k in range(n - 1)]
-
-
 def build_parts(b):
     parts, rng = [], np.random.default_rng(7)
     def part(bone, name, shapes, material, **kw):
@@ -159,7 +153,7 @@ def build_parts(b):
         held = [k for k in range(9) if row[k] and (not rows or (row[k] - rows[-1][k]).length < .09)]
         row = [row[min(held, key=lambda h: abs(h - k))].copy() if held else rows[-1][k].copy() for k in range(9)]
         rows.append(row)
-    clothe("Strap", [sheet_of(rows)], "Hide")
+    clothe("Strap", [surface(rows)], "Hide")
 
     # A rag round its hips, in tatters below.
     n, rows = 60, []
@@ -171,7 +165,7 @@ def build_parts(b):
             fold = 1 + .07 * t * math.sin(9 * a + 2 * math.sin(3 * a))
             row.append(V((.146 + .05 * t ** .6) * fold * math.sin(a), .012 - (.108 + (.085 if math.cos(a) > 0 else .04) * t ** .5) * fold * math.cos(a), 1.0 + (hem[k % n] - 1.0) * t))
         rows.append(row)
-    rag = part(None, "Rag", [sheet_of(rows)], "Hide")
+    rag = part(None, "Rag", [surface(rows)], "Hide")
     p = np.array([v.co for v in rag.data.vertices])
     sway = np.clip((.985 - p[:, 2]) / .2, 0, .92)
     left = np.clip(.5 + p[:, 0] / .14, 0, 1)

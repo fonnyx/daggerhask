@@ -75,6 +75,12 @@ def box(centre, half, turn=(0, 0, 0)):
     return verts, [(0, 1, 3, 2), (4, 6, 7, 5), (0, 4, 5, 1), (2, 3, 7, 6), (0, 2, 6, 4), (1, 5, 7, 3)]
 
 
+def surface(rows):
+    """A surface through rows of points, all as many."""
+    n = len(rows[0])
+    return [p for row in rows for p in row], [(i * n + k, i * n + k + 1, i * n + n + k + 1, i * n + n + k) for i in range(len(rows) - 1) for k in range(n - 1)]
+
+
 def curve(points, steps=8):
     """Catmull-Rom through some points."""
     ps = [points[0] * 2 - points[1]] + points + [points[-1] * 2 - points[-2]]
@@ -321,6 +327,24 @@ class Upright(Pose):
             m["hand." + n] = Matrix.Translation(w) @ self.grip(n, e, w, m).to_4x4() @ Matrix.Translation(-rest["hand." + n][1])
             _, a = reach(rest, m, "thigh." + n, "shin." + n, g["foot_" + k], g["knee_" + k])
             m["foot." + n] = Matrix.Translation(a) @ turned(g["toe_" + k]) @ Matrix.Translation(-rest["foot." + n][1])
+        return m
+
+
+class Armed(Upright):
+    """One with something in its left hand, moved by the bone that held names. blade
+    is the way that it points, and flat turns the flat of it to face some way (0
+    leaves it to the forearm)."""
+    held = None
+
+    def grip(self, n, elbow, wrist, moves):
+        if n == "R":
+            return super().grip(n, elbow, wrist, moves)
+        # The blade says how the hand is turned, and the forearm the rest.
+        return frame_of(self.at["blade"].normalized(), (wrist - elbow).normalized() + self.at["flat"]) @ frame_of(V(0, -1, 0), V(0, 0, -1)).transposed()
+
+    def matrices(self):
+        m = super().matrices()
+        m[self.held] = m["hand.L"]
         return m
 
 

@@ -12,7 +12,7 @@ import Daggerhask.Palette
 import Daggerhask.Texture
 
 -- | Creatures that have been rendered.
-data Actor = Warrior | Rat | Ghoul
+data Actor = Warrior | Rat | Ghoul | Lich
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | What an actor can be doing. Each has a row of its sheet, in the order that
@@ -31,16 +31,18 @@ actorSpan a = case a of Rat -> 1.25; _ -> 2.5
 actorFrame :: Actor -> Motion -> Int -> Texture
 actorFrame a m i = mkTexture n n (\x y -> tPix sheet U.! ((fromEnum m * n + y) * tW sheet + i * n + x))
   where
-    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet; Ghoul -> ghoulSheet
+    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet; Ghoul -> ghoulSheet; Lich -> lichSheet
     n = tW sheet `div` 8
 
-warriorSheet, ratSheet, ghoulSheet :: Texture
+warriorSheet, ratSheet, ghoulSheet, lichSheet :: Texture
 warriorSheet = readTGA $(embedFile "art/skeleton.tga")
 ratSheet = readTGA $(embedFile "art/rat.tga")
 ghoulSheet = readTGA $(embedFile "art/ghoul.tga")
+lichSheet = readTGA $(embedFile "art/lich.tga")
 {-# NOINLINE warriorSheet #-}
 {-# NOINLINE ratSheet #-}
 {-# NOINLINE ghoulSheet #-}
+{-# NOINLINE lichSheet #-}
 
 -- | An image from a run-length coded TGA with a colour map of 256, stored from
 -- the top down. Colour 0 is see-through, and each other becomes whatever is

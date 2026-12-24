@@ -154,6 +154,7 @@ tests =
     , ("gear: better weapons hit harder and better armour blocks more", gearHelps)
     , ("rendered creatures: every frame is there, whole and on the ground, at every size", framesWhole)
     , ("rendered creatures: fall when slain, and then lie still", slainFall)
+    , ("lich: raises its staff before it throws fire", castingShown)
     , ("weapons: skeletons fear maces, ghouls swords and wolves daggers", damageTypesMatter)
     , ("inventory: number keys switch weapons, in the menu and in play", weaponsSwitch)
     , ("inventory: bought weapons are kept, in order, and none is offered twice", packGrows)
@@ -792,7 +793,18 @@ framesWhole = and [ tW t == (if a == Rat then 128 else 256) `div` 2 ^ k && tH t 
     -- Cut off at no side but the ground, which it reaches or nearly, unless it is leaping.
     whole leaps t = let w = tW t; at x y = tPix t U.! (y * w + x)
               in and [ at 0 a == 0 && at (w - 1) a == 0 && at a 0 == 0 | a <- [0 .. w - 1] ] && (leaps || or [ at x y /= 0 | x <- [0 .. w - 1], y <- [w - w `div` 7 .. w - 1] ])
-slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul] ]
+slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich] ]
+
+-- Walking up, it is about to throw just before each fire and has thrown just after.
+castingShown :: Bool
+castingShown = length throws >= 1 && and [ maybe False (< 0) (cast a) && maybe False (\t -> t >= 0 && t <= 0.05) (cast b) | (a, b) <- throws ]
+    && any (== Nothing) (map cast gs) && all (> 0.4) [ negate t | (a, b) <- zip gs (drop 1 gs), cast a == Nothing, Just t <- [cast b], t < 0 ]
+    && and [ casting d m == Nothing | (_, b) <- take 1 throws, m <- mobsOf LLich b, d <- [3, 15] ]
+  where
+    gs = take 80 (iterate (immortal . step world 0.05 noInput) g0 { gMobs = M.fromList [(Wilds, [mobOn (wWilds world) LLich 256 267 80 0 Hunting])] })
+    g0 = let g = (newGame world 3) { gScreen = Playing } in g { gArea = Wilds, gPlayer = (gPlayer g) { plX = 256, plZ = 256, plY = groundOf (wWilds world) 256 256, plYaw = 0 } }
+    throws = [ (a, b) | (a, b) <- zip gs (drop 1 gs), length (gShots b) > length (gShots a) ]
+    cast g = foldr const Nothing [ casting (between (mobAt m) (playerAt (gPlayer g))) m | m <- mobsOf LLich g ]
 
 falls :: Game -> Bool
 falls g0 = mbState (first slain) == Dead && ages == sort ages && last ages > 0.8 && last ages < 1.2 && length (filter (== last ages) ages) > 10

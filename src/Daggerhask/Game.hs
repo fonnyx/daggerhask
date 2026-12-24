@@ -7,7 +7,7 @@ module Daggerhask.Game
   , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow, Flow (..), noFlow, followPace, followWindow, committed
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, themeAt, airOf, mobsIn, readSave, step, castTime, castCooldown, shotLife
-  , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, windUp, reelTime, wolfRetreat, choices, focusName, questLine
+  , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, casting, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, windUp, reelTime, wolfRetreat, choices, focusName, questLine
   ) where
 
 import Data.Char (toLower, toUpper)
@@ -1630,7 +1630,7 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
             | l == LWolf && d <= 40 && not myTurn -> put (veer circling m) g
             | l == LCaller && fracOf (mbAnim m / 6) < dt / 6 && not (null bodies) -> put m { mbState = Winding 0.9 } g
             | d < 1.9 && levelWith && sees -> put m { mbState = Winding (windUp l) } g
-            | l == LLich && sees && d > 4 && d < 14 && fracOf (mbAnim m / 2.6) < dt / 2.6 -> put m g { gShots = hex : gShots g }
+            | l == LLich && sees && maybe False (\t -> t >= 0 && t < dt) (casting d m) -> put m g { gShots = hex : gShots g }
             | d > (if l == LWolf then 40 else 26) -> put m { mbState = Calm } g
             | l == LCaller && sees && d < 9 -> put (if d < 5 then flee m else m) g
             | d < 1.3 -> put m g
@@ -1699,6 +1699,18 @@ routeEvery = 0.3
 -- | Seconds of warning a creature gives before a blow lands.
 windUp :: Look -> Float
 windUp l = case l of LRat -> 0.35; LWolf -> 0.4; LGhoul -> 0.65; LWraith -> 0.55; LLich -> 0.5; LCaller -> 0.5; LIronbound -> 0.7; _ -> 0.45
+
+-- | Seconds since a hunting lich last threw fire at someone so many metres off, or
+-- until it does as a negative number. Nothing between times, or out of range.
+casting :: Float -> Mob -> Maybe Float
+casting d m
+  | mbLook m /= LLich || mbState m /= Hunting || d <= 4 || d >= 14 = Nothing
+  | t < 0.5 = Just t
+  | t > every - windUp LLich = Just (t - every)
+  | otherwise = Nothing
+  where
+    every = 2.6
+    t = fracOf (mbAnim m / every) * every
 
 -- | Seconds a creature is off balance after its blow is turned aside.
 reelTime :: Float

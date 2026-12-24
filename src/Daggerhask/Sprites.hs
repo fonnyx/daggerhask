@@ -1,6 +1,6 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art. The skeleton warrior,
--- the rat and the ghoul really are rendered beforehand; see "Daggerhask.Sheet".
+-- rat, ghoul and lich really are rendered beforehand; see "Daggerhask.Sheet".
 module Daggerhask.Sprites
   ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
   ) where
@@ -56,7 +56,7 @@ allSprites =
 
 -- | Who plays a creature, if it has been rendered. The others are painted here.
 actorOf :: Look -> Maybe Actor
-actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; _ -> Nothing
+actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; LLich -> Just Lich; _ -> Nothing
 
 -- | How many sizes an actor's frames come in.
 actorSizes :: Int
@@ -261,10 +261,6 @@ mimic f =
 -- | Upright figures: 64x128, feet at the bottom, facing the viewer.
 figure :: Look -> MobFrame -> [Prim]
 figure l f = case l of
-  LLich -> robe Violet 4 ++ arms Violet 5 5 4 ++ skull
-    ++ [Glow Teal 10 28.5 19 1.8 1.8, Glow Teal 10 35.5 19 1.8 1.8]
-    ++ [ Bar Gold 9 (24 + 4 * fromIntegral i) 12 1.8 (24 + 4 * fromIntegral i) 5 0.4 | i <- [0 .. 4 :: Int] ]
-    ++ [Bar Gold 8 23 12 1.8 41 12 1.8] ++ staff
   LWraith -> [ Foliage Grey (4 - i * 0.5) (32 + 3 * sin (i * 2 + s)) (78 + i * 10) (13 - i * 1.6) 12 | i <- [0 .. 4] ]
     ++ [Cap Grey 4 32 44 11 32 78 11] ++ [ Bar Grey 3 (32 + x * 0.6) 50 0.8 (32 + x) 94 1.4 | x <- [-9, -2, 6] ] ++ arms Grey 5 4.6 2.6
     ++ [Cap Grey 5 32 20 10 32 33 11, Ell Grey 0 32 23 6.6 9.5, Glow Sky 12 29 22 1.9 1.3, Glow Sky 12 35 22 1.9 1.3]
@@ -296,6 +292,7 @@ figure l f = case l of
   LRat -> []
   LSkeleton -> []
   LGhoul -> []
+  LLich -> []
   LMimic -> mimic f
   LWolf -> wolf f
   where
@@ -316,12 +313,12 @@ figure l f = case l of
     (lhx, lhy) = (17 - s * 0.4, 74 + s)
     (ex, ey) | LPatron _ <- l = (50, 54)
              | otherwise = if f == FWindup then (52, 32) else (47, 58)
-    handR = case l of LLich -> Bone; LWraith -> Bone; LCaller -> Bone; LIronbound -> Grey; _ -> Skin
+    handR = case l of LWraith -> Bone; LCaller -> Bone; LIronbound -> Grey; _ -> Skin
     skull = [ Cap Bone 6 32 28 4 32 30 3.6, Ell Bone 8 32 19 7.6 8.6, Ell Grey 2 28.5 19 2.4 2.6, Ell Grey 2 35.5 19 2.4 2.6
             , Ell Grey 2 32 23.5 1.2 1.6, Bar Grey 4 28 28 0.8 36 28 0.8 ]
     headOf h = [ Cap Skin 6 32 32 4 32 28 4, Ell h 5 32 17 8.4 9.4, Ell Skin 9 32 21 6.6 8.4, Ell h 6 32 12.5 7.2 4
                , Ell Grey 1 29 20 1.3 1.1, Ell Grey 1 35 20 1.3 1.1, Ell Skin 7 32 23.4 1.4 2, Bar Red 5 29.6 27 0.8 34.4 27 0.8 ]
-    staff = [Bar Brown 7 hx 122 1.6 hx (hy - 44) 1.6, Glow (case l of LLich -> Teal; LCaller -> Leaf; _ -> Gold) 8 hx (hy - 46) 4 4.4]
+    staff = [Bar Brown 7 hx 122 1.6 hx (hy - 44) 1.6, Glow (if l == LCaller then Leaf else Gold) 8 hx (hy - 46) 4 4.4]
     dress n = [Red, Leaf, Blue, Tan, Teal, Olive] !! (n `mod` 6)
     hair n = [Brown, Gold, Grey, Red] !! (n `div` 2 `mod` 4)
 

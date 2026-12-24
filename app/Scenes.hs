@@ -86,6 +86,8 @@ scenes world seed =
   , ("ghoul-near", withMobs [(LGhoul, 0, 1.7, Hunting)] crypt), ("ghouls", aged [0, 0.25, 0.5, 0.75] (withMobs [(LGhoul, -1.1, 2.4, Hunting), (LGhoul, -0.4, 4, Hunting), (LGhoul, 0.9, 5.6, Hunting), (LGhoul, 1, 3, Hunting)] crypt))
   , ("ghoul-rearing", withMobs [(LGhoul, 0, 1.8, Winding 0.05)] crypt), ("ghoul-raking", withMobs [(LGhoul, 0, 1.8, Striking 0.48)] crypt), ("ghoul-reeling", withMobs [(LGhoul, 0, 1.8, Reeling 0.9)] crypt)
   , ("ghouls-dying", lookUp (-0.2) (aged [0.25, 0.45, 9] (withMobs [ (LGhoul, s, 3.4, Dead) | s <- [-1.8, -0.1, 1.4] ] crypt)))
+  , ("lich-near", withMobs [(LLich, 0, 2, Hunting)] crypt), ("lich-calling", withMobs [(LLich, 0, 2, Winding 0.1)] crypt), ("lich-striking", withMobs [(LLich, 0, 2, Striking 0.48)] crypt), ("lich-reeling", withMobs [(LLich, 0, 2, Reeling 0.9)] crypt)
+  , ("lich-casting", aged [2.45, 0.05] (withMobs [(LLich, -0.8, 5, Hunting), (LLich, 0.8, 5, Hunting)] crypt)), ("lich-dying", lookUp (-0.2) (aged [0.25, 0.45, 9] (withMobs [ (LLich, s, 3.4, Dead) | s <- [-1.7, -0.1, 1.4] ] crypt)))
   , ("rat-coiled", lookUp (-0.35) (withMobs [(LRat, 0, 1.8, Winding 0.12)] crypt)), ("rat-springing", lookUp (-0.35) (withMobs [(LRat, 0, 1.8, Striking 0.48)] crypt)), ("rat-reeling", lookUp (-0.35) (withMobs [(LRat, 0, 1.8, Reeling 0.9)] crypt))
   , ("rats-dying", lookUp (-0.35) (aged [0.15, 0.35, 9] (withMobs [ (LRat, s, 2.4, Dead) | s <- [-1.1, 0, 1.1] ] crypt)))
   , ("frozen", withMobs [(LSkeleton, -0.9, 2.6, Frozen 2), (LGhoul, 0.2, 2.9, Frozen 2), (LWraith, 1.3, 2.8, Frozen 2)] crypt)

@@ -237,13 +237,16 @@ renderView assets world fr time g = do
         acting a = SActor a motion (max 0 (min (motionFrames motion - 1) i)) size
           where
             (motion, i) = case mbState m of
+              _ | Just t <- casting (sqrt ((mbX m - cX cam) ^ (2 :: Int) + (mbZ m - cZ cam) ^ (2 :: Int))) m -> if t < 0 then raised (-t) else swung t
               Calm -> (Stand, ffloor (time * 3 + mbX m) `mod` motionFrames Stand)
-              Winding t -> (Raise, ffloor ((1 - t / windUp l) * fromIntegral (motionFrames Raise)))
-              Striking t -> (Swing, ffloor ((0.5 - t) * 12))
+              Winding t -> raised t
+              Striking t -> swung (0.5 - t)
               Reeling t -> (Stagger, length (takeWhile (< reelTime - t) [0.08, 0.35, 0.5, 0.9]))
               Dead -> (Fall, ffloor (mbAnim m * 10))
               _ -> (Walk, ffloor (mbAnim m * pace) `mod` motionFrames Walk)
-            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8  -- frames a second
+            raised t = (Raise, ffloor ((1 - t / windUp l) * fromIntegral (motionFrames Raise)))
+            swung t = (Swing, ffloor (t * 12))
+            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7  -- frames a second
             -- The first that is not much finer than the screen.
             size = length (takeWhile (> 1.4) (take (actorSizes - 1) (iterate (/ 2) (away * finest / focalY))))
             finest = fromIntegral (tW (art assets (SActor a motion 0 0))) / actorSpan a  -- texels to a metre

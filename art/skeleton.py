@@ -17,7 +17,7 @@ from mathutils import Matrix, Quaternion, Vector
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import studio
-from studio import MOTIONS, SIDES, V, box, curve, ellipsoid, frame_of, loft, sided
+from studio import MOTIONS, SIDES, V, box, curve, ellipsoid, loft, sided
 
 
 def shaft(a, b, mid, top, bottom, bow=V(0, 0, 0)):
@@ -48,8 +48,9 @@ FIST = WRIST + V(0, -.012, -.075)       # where a grip passes through the hand
 
 
 
-def bones():
-    """Name, parent, head and tail of every bone of the rig."""
+def bones(held="sword"):
+    """Name, parent, head and tail of every bone of the rig, held being for what is
+    in the left hand."""
     out = [("pelvis", None, V(0, 0, .95), V(0, 0, 1.05)), ("spine", "pelvis", V(0, .025, 1.05), V(0, .03, 1.2)),
            ("chest", "spine", V(0, .03, 1.2), V(0, .03, 1.49)), ("neck", "chest", V(0, .03, 1.49), NAPE),
            ("head", "neck", NAPE, V(0, .01, 1.84)), ("jaw", "head", V(0, .0, 1.642), V(0, -.11, 1.56))]
@@ -58,17 +59,21 @@ def bones():
                 ("hand." + n, "forearm." + n, sided(WRIST, s), sided(FIST, s)),
                 ("thigh." + n, "pelvis", sided(HIP, s), sided(KNEE, s)), ("shin." + n, "thigh." + n, sided(KNEE, s), sided(ANKLE, s)),
                 ("foot." + n, "shin." + n, sided(ANKLE, s), sided(V(.12, -.14, .03), s))]
-    return out + [("sword", "hand.L", FIST, FIST + V(0, -.2, 0))]
+    return out + [(held, "hand.L", FIST, FIST + V(0, -.2, 0))]
 
 
-def build_parts(b):
-    """Every mesh, with the bone that carries it."""
-    parts = []
-    def part(bone, name, shapes, material="Bone", **kw):
-        parts.append((bone, b.mesh(name, shapes, material, **kw)))
+# Backbone, thick enough to show between the ribs.
+def vertebra(z, y, r):
+    return [ellipsoid(V(0, y, z), (r, r * .85, .0135)), ellipsoid(V(0, y + r * 1.4, z - .008), (.007, .022, .008)), box(V(0, y + r * .7, z), (r * 1.55, .007, .006))]
 
-    # Skull. Big for a man's, as it has to read from across a room.
-    c = V(0, 0, 0)
+
+def backbone(z0, z1, n, y, r):
+    return [s for i in range(n) for s in vertebra(z0 + (z1 - z0) * i / (n - 1), y(i / (n - 1)), r)]
+
+
+def add_skull(part):
+    """A skull and jaw. Big for a man's, as they have to read from across a room."""
+    made = []
     skull = [ellipsoid(V(0, .022, 1.728), (.093, .112, .092)), ellipsoid(V(0, -.03, 1.728), (.08, .078, .072)), ellipsoid(V(0, -.05, 1.655), (.058, .05, .058)),
              ellipsoid(V(0, -.066, 1.612), (.043, .042, .026))]
     for _, s in SIDES:
@@ -79,27 +84,35 @@ def build_parts(b):
     skull += [loft([V(0, -.1, 1.7), V(0, -.112, 1.672)], [.012, .009])]
     holes = [(sided(V(.0385, -.105, 1.681), s), (.030, .058, .0265), (0, s * -.3, 0)) for _, s in SIDES]
     holes += [(sided(V(.0075, -.115, 1.638), s), (.0095, .045, .02), (0, s * -.25, 0)) for _, s in SIDES]
-    part("head", "Skull", skull, fuse=.0045, cut=holes)
+    made.append(part("head", "Skull", skull, fuse=.0045, cut=holes))
     arc = lambda x, y0, r: y0 + r - math.sqrt(max(0, r * r - x * x))
-    part("head", "Upper teeth", [box(V(x, arc(x, -.108, .05), 1.587), (.0044, .005, .0105)) for x in [(i - 3.5) * .0104 for i in range(8)]], "Teeth")
+    made.append(part("head", "Upper teeth", [box(V(x, arc(x, -.108, .05), 1.587), (.0044, .005, .0105)) for x in [(i - 3.5) * .0104 for i in range(8)]], "Teeth"))
     jaw = []
     for _, s in SIDES:
         jaw.append(loft([sided(p, s) for p in curve([V(.074, .0, 1.645), V(.07, -.005, 1.59), V(.052, -.055, 1.553), V(.018, -.1, 1.54), V(-.004, -.104, 1.54)], 5)],
                         [(.007, .013)] * 5 + [(.011, .013)] * 16, up=V(0, 0, 1)))
-    part("jaw", "Jaw", jaw + [ellipsoid(V(0, -.1, 1.538), (.024, .014, .015))], fuse=.0045)
-    part("jaw", "Lower teeth", [box(V(x, arc(x, -.103, .045), 1.563), (.0044, .005, .009)) for x in [(i - 3) * .0104 for i in range(7)]], "Teeth")
+    made.append(part("jaw", "Jaw", jaw + [ellipsoid(V(0, -.1, 1.538), (.024, .014, .015))], fuse=.0045))
+    made.append(part("jaw", "Lower teeth", [box(V(x, arc(x, -.103, .045), 1.563), (.0044, .005, .009)) for x in [(i - 3) * .0104 for i in range(7)]], "Teeth"))
 
-    for bone, ob in parts:
+    for ob in made:
         for v in ob.data.vertices:
             v.co = NAPE + (v.co - NAPE) * 1.12
 
-    # Backbone, thick enough to show between the ribs.
-    def vertebra(z, y, r):
-        return [ellipsoid(V(0, y, z), (r, r * .85, .0135)), ellipsoid(V(0, y + r * 1.4, z - .008), (.007, .022, .008)), box(V(0, y + r * .7, z), (r * 1.55, .007, .006))]
-    def backbone(z0, z1, n, y, r):
-        return [s for i in range(n) for s in vertebra(z0 + (z1 - z0) * i / (n - 1), y(i / (n - 1)), r)]
-    part("spine", "Lumbar spine", backbone(1.045, 1.195, 5, lambda t: .03 - .012 * math.sin(math.pi * t), .031) + [loft([V(0, .03, 1.03), V(0, .03, 1.2)], [.018, .018])])
+
+def add_neck(part):
     part("neck", "Neck", backbone(1.495, 1.59, 4, lambda t: .03 - .015 * t, .023) + [loft([V(0, .03, 1.48), V(0, .012, 1.61)], [.014, .014])])
+
+
+def build_parts(b):
+    """Every mesh, with the bone that carries it."""
+    parts = []
+    def part(bone, name, shapes, material="Bone", **kw):
+        parts.append((bone, b.mesh(name, shapes, material, **kw)))
+        return parts[-1][1]
+
+    add_skull(part)
+    part("spine", "Lumbar spine", backbone(1.045, 1.195, 5, lambda t: .03 - .012 * math.sin(math.pi * t), .031) + [loft([V(0, .03, 1.03), V(0, .03, 1.2)], [.018, .018])])
+    add_neck(part)
 
     ribs = backbone(1.222, 1.47, 8, lambda t: .035 + .028 * math.sin(math.pi * t), .026) + [loft([V(0, .035, 1.2), V(0, .06, 1.34), V(0, .035, 1.49)], [.016] * 3)]
     for k, (wide, deep, z, end) in enumerate([(.098, .085, 1.462, 172), (.132, .104, 1.428, 172), (.151, .118, 1.391, 171), (.160, .126, 1.353, 170), (.163, .128, 1.314, 168), (.157, .122, 1.275, 140), (.142, .11, 1.238, 112)]):
@@ -185,25 +198,12 @@ def hand(w, s, grip):
 REST = {name: (parent, head, tail) for name, parent, head, tail in bones()}
 
 
-class Pose(studio.Upright):
-    """blade is the way that the sword points, and flat turns the flat of it to
-    face some way (0 leaves it to the forearm)."""
-    rest = REST
+class Pose(studio.Armed):
+    rest, held = REST, "sword"
     start = dict(
         hips=(0, 0, -.035), hips_turn=(0, 0, 0), spine=(4, 0, 0), chest=(6, 0, 0), neck=(2, 0, 0), head=(-4, 0, 0), jaw=(4, 0, 0),
         hand_l=(.36, -.2, 1.03), hand_r=(-.31, -.13, .93), blade=(.2, -.22, .95), flat=(0, 0, 0), elbow_l=(.75, .8, -.2), elbow_r=(-.7, .8, -.1),
         foot_l=(.15, .07, .1), foot_r=(-.14, -.08, .1), toe_l=(0, 0, 14), toe_r=(0, 0, -10), knee_l=(.16, -1, 0), knee_r=(-.14, -1, 0))
-
-    def grip(self, n, elbow, wrist, moves):
-        if n == "R":
-            return super().grip(n, elbow, wrist, moves)
-        # The blade says how the hand is turned, and the forearm the rest.
-        return frame_of(self.at["blade"].normalized(), (wrist - elbow).normalized() + self.at["flat"]) @ frame_of(V(0, -1, 0), V(0, 0, -1)).transposed()
-
-    def matrices(self):
-        m = super().matrices()
-        m["sword"] = m["hand.L"]
-        return m
 
 
 # Motion ----------------------------------------------------------------------
