@@ -14,6 +14,8 @@ from mathutils import Euler, Matrix, Vector
 # Motions in the order of a sheet's rows, with how many frames each has. The
 # game's 'Motion' must agree.
 MOTIONS = [("Stand", 4), ("Walk", 8), ("Raise", 5), ("Swing", 6), ("Stagger", 5), ("Fall", 8)]
+# And for those that also run past the viewer, facing left, and away.
+RUNNING = MOTIONS + [("Pass", 8), ("Flee", 8)]
 
 SIDES = [("L", 1), ("R", -1)]           # as the creature has them
 
@@ -216,7 +218,56 @@ def material(name, dark, light, grime, rough, metal=0.0, scale=14.0, under=None,
     m.diffuse_color = (*light, 1)
     return m
 
+
+def fur(b, skin, stuff, count, rng, lie, wide):
+    """Tufts all over a mesh, of some material, and where each of their vertices is
+    rooted. lie is given a place and some roughness to add to the way that the fur
+    grows there, which it returns with how long the fur is."""
+    me = skin.data
+    area = np.array([f.area for f in me.polygons])
+    verts, faces, roots, tints = [], [], [], []
+    for i in rng.choice(len(area), count, p=area / area.sum()):
+        f = me.polygons[int(i)]
+        corners = [me.vertices[k].co for k in f.vertices]
+        mix = rng.dirichlet(np.ones(len(corners)))
+        at = sum((c * float(m) for c, m in zip(corners, mix)), V(0, 0, 0))
+        n = f.normal
+        flow, long = lie(at, V(*(rng.normal(size=3) * .22)))
+        flow = (flow - n * flow.dot(n)).normalized()
+        long = long * rng.uniform(.6, 1.25)
+        across = flow.cross(n) * (wide * rng.uniform(.8, 1.3))
+        k = len(verts)
+        root, middle = at - n * .003, at + flow * long * .5 + n * long * .2
+        verts += [root - across, root + across, middle + across * .8, middle - across * .8, at + flow * long + n * long * .16]
+        faces += [(k, k + 1, k + 2, k + 3), (k + 3, k + 2, k + 4)]
+        # Each tuft is all one colour, and not quite that of its neighbours.
+        roots += [at] * 5
+        tints += [at + V(*(rng.normal(size=3) * .02))] * 5
+    ob = b.mesh(skin.name + " tufts", [(verts, faces)], stuff)
+    ob.data.attributes["rest"].data.foreach_set("vector", np.array(tints, np.float32).ravel())
+    return ob, roots
+
+
 # Rigs ------------------------------------------------------------------------
+
+def nearest(points, rest, soft, apart, below):
+    """How much each bone in rest moves some points: mostly the nearest, and less
+    sharply so if soft is more. Legs, whose names end with a side, do not pull on the
+    other side, nor on what is high up: apart has how far out they begin to and over
+    how much, and below how high they no longer do and over how much."""
+    p, out = np.array(points), {}
+    for name, (_, a, b) in rest.items():
+        a, b = np.array(a), np.array(b)
+        t = np.clip((p - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
+        d = np.linalg.norm(p - a - t[:, None] * (b - a), axis=1)
+        w = (d + soft) ** -4.0
+        if "." in name:
+            s = 1 if name.endswith("L") else -1
+            w = w * np.clip((p[:, 0] * s - apart[0]) / apart[1], 0, 1) * np.clip((below[0] - p[:, 2]) / below[1], 0, 1)
+        out[name] = w
+    total = sum(out.values())
+    return {n: w / total for n, w in out.items()}
+
 
 def build_rig(scene, name, bones, parts):
     """An armature of bones, each a name, parent, head and tail, moving parts, each
@@ -348,12 +399,50 @@ class Armed(Upright):
         return m
 
 
+def paw_at(rest, s, dy=0.0, dz=0.0, dx=0.0):
+    """A place for a paw on side s, some way from where it rests."""
+    return sided(rest + V(dx, dy, dz), s)
+
+
+class Beast(Pose):
+    """A creature on four legs. Angles are degrees (nose down, lean to its left, turn
+    to the viewer's right). at, heading and roll place the whole animal, rolling
+    about its middle, and the rest is seen as it sees itself: paws are places for its
+    heels and wrists. tail has the angle of its root, and curl what each bone of it
+    adds. rest has the parent, head and tail of each bone."""
+    rest, middle, splay = {}, V(0, .05, .2), (.45, .5)
+
+    def matrices(self):
+        """Every bone's place, as a matrix that moves it there from rest."""
+        g, m, rest = self.at, {}, self.rest
+        place = Matrix.Translation(g["at"]) @ turned(g["heading"]) @ about(self.middle, turned(g["roll"]))
+        m["hips"] = place @ Matrix.Translation(g["hips"]) @ about(rest["hips"][1], turned(g["hips_turn"]))
+        for b in ("belly", "chest", "neck", "head", "jaw"):
+            m[b] = m[rest[b][0]] @ about(rest[b][1], turned(g[b]))
+        for i, b in enumerate(b for b in rest if b.startswith("tail")):
+            # wave is how far it swings to the side, and where in a swing it is.
+            swing = g["wave"].x * math.sin(math.radians(g["wave"].y) - i * .8)
+            bend = g["tail"] if i == 0 else g["curl"]
+            m[b] = m[rest[b][0]] @ about(rest[b][1], turned(bend + V(0, 0, swing)))
+
+        def limb(upper, lower, end, target, towards, tilt):
+            _, c = reach(rest, m, upper, lower, place @ target, place.to_3x3() @ towards)
+            m[end] = Matrix.Translation(c) @ place.to_3x3().to_4x4() @ turned(tilt) @ Matrix.Translation(-rest[lower][2])
+
+        for i, (n, s) in enumerate(SIDES):
+            k = n.lower()
+            # A tilt has one angle for the left paw and one for the right.
+            limb("thigh." + n, "shin." + n, "hindpaw." + n, g["hind_" + k], V(s * self.splay[0], -1, .1), (g["hind_tilt"][i], 0, 0))
+            limb("arm." + n, "forearm." + n, "forepaw." + n, g["fore_" + k], V(s * self.splay[1], 1, 0), (g["fore_tilt"][i], 0, 0))
+        return m
+
+
 def key_motions(scene, rig, bones, motions):
-    """Key every frame of some motions, in the order of MOTIONS, each a function
-    that yields poses. Returns the frame after the last."""
+    """Key every frame of some motions, in the order of RUNNING, each a function
+    that yields poses. Returns the frame after its fall."""
     scene.timeline_markers.clear()
     frame = 1
-    for (name, count), poses in zip(MOTIONS, motions):
+    for (name, count), poses in zip(RUNNING, motions):
         scene.timeline_markers.new(name, frame=frame)
         made = list(poses())
         assert len(made) == count, name
@@ -361,13 +450,13 @@ def key_motions(scene, rig, bones, motions):
             key_pose(rig, bones, p.matrices(), frame + i)
         frame += count
     scene.frame_start, scene.frame_end = 1, frame - 1
-    return frame
+    return 1 + sum(n for _, n in MOTIONS)
 
 
 def bleed(blood, end, shares):
     """Grow a pool of blood over the frames before end, by shares of its full size."""
     first = end - len(shares)
-    for f, share in [(1, 0)] + [(first + i, s) for i, s in enumerate(shares)]:
+    for f, share in [(1, 0)] + [(first + i, s) for i, s in enumerate(shares)] + [(end, 0)]:
         blood.scale = (max(.01, share), max(.01, share), 1)
         blood.hide_render = blood.hide_viewport = share == 0
         for path in ("scale", "hide_render", "hide_viewport"):
@@ -378,7 +467,7 @@ def go_dark(material, end):
     """Put out what glows, over the last frames before end."""
     glow = next(n for n in material.node_tree.nodes if n.type == 'BSDF_PRINCIPLED').inputs['Emission Strength']
     lit = glow.default_value
-    for f, share in [(1, 1), (end - 5, 1), (end - 4, .3), (end - 3, 0), (end - 1, 0)]:
+    for f, share in [(1, 1), (end - 5, 1), (end - 4, .3), (end - 3, 0), (end - 1, 0), (end, 1)]:
         glow.default_value = lit * share
         glow.keyframe_insert("default_value", frame=f)
 
@@ -467,11 +556,11 @@ def option(name):
     return os.path.abspath(args[args.index(name) + 1]) if name in args else None
 
 
-def main(build, ramps):
+def main(build, ramps, motions=MOTIONS):
     """Build a scene, then save it or render its sheet, as the options say."""
     scene = build()
     if option("--blend"):
         bpy.ops.wm.save_as_mainfile(filepath=option("--blend"))
     if option("--sheet"):
         import sheet
-        sheet.render(scene, [n for _, n in MOTIONS], option("--sheet"), ramps)
+        sheet.render(scene, [n for _, n in motions], option("--sheet"), ramps)

@@ -4,7 +4,7 @@ The beginnings of a Daggerfall-like first-person RPG in Haskell. A software
 renderer draws textured, fogged polygons and billboard sprites into a 320x200,
 256-colour framebuffer, shown at 4:3. SDL2 only opens the window, reads input
 and plays the mixed audio. Textures, sprites, sounds and maps are generated in code, all but the
-skeleton warrior, the giant rat, the ghoul and the dead sorcerer, which are [rendered in Blender](#creatures-from-blender); no Daggerfall assets are used.
+skeleton warrior, the giant rat, the ghoul, the dead sorcerer and the wolf, which are [rendered in Blender](#creatures-from-blender); no Daggerfall assets are used.
 
 ## Run
 
@@ -209,7 +209,7 @@ opens doors or pulls levers, though it will go round by another way if there is 
 
 ## Creatures from Blender
 
-`art/skeleton.py`, `art/rat.py`, `art/ghoul.py` and `art/lich.py` each model, rig and animate a creature in Blender, with
+`art/skeleton.py`, `art/rat.py`, `art/ghoul.py`, `art/lich.py` and `art/wolf.py` each model, rig and animate a creature in Blender, with
 the tools they share in `art/studio.py`. `art/sheet.py` renders it to a `.tga` beside the
 script in the game's palette, with a row for each motion. To change one, edit its script
 and run this, with `blender` as the path to Blender 5:
@@ -218,7 +218,7 @@ and run this, with `blender` as the path to Blender 5:
 blender --background --python-exit-code 1 --python art/rat.py -- --sheet art/rat.tga
 ```
 
-That takes a minute or two. Add `--blend FILE` to save the scene as well, to look round it in Blender:
+That takes a few minutes at most. Add `--blend FILE` to save the scene as well, to look round it in Blender:
 each frame of the timeline is one sprite, and markers show where the motions start. If
 you change how many frames a motion has, in `art/studio.py`, change `motionFrames` in
 `Sheet` to match, and render every creature again.

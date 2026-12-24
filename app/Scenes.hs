@@ -68,7 +68,10 @@ scenes world seed =
   , ("fight", withMobs [(LSkeleton, 0, 2.4, Winding 0.3), (LGhoul, 1.4, 3.6, Hunting), (LRat, -1.3, 2.8, Hunting)] crypt { gSwing = Just (SwingRight, 0.12) })
   ] ++ [ ("cast" ++ show i, iterate (step world 0.05 noInput) (step world 0.01 noInput { inCast = True } crypt) !! i) | i <- [0 .. 4 :: Int] ] ++
   [ ("lich", withMobs [(LLich, 0.4, 3.2, Hunting), (LSkeleton, -1.2, 3, Dead)] crypt { gHurt = 0.3 })
-  , ("wolves", lookUp (-0.35) $ pack [(-1.6, 4.4, Hunting, 0.2), (1.8, 5.5, Hunting, 0.6), (0.2, 2.6, Winding 0.3, 0)])
+  , ("wolves", lookUp (-0.35) $ facingBy [-pi / 2, -pi / 2, pi] $ pack [(-1.6, 4.4, Hunting, 0.2), (1.8, 5.5, Hunting, 0.6), (0.2, 2.6, Winding 0.3, 0)])
+  , ("wolf-near", lookUp (-0.35) $ pack [(0, 2, Winding 0.1, 0)]), ("wolf-spring", lookUp (-0.2) $ pack [(0, 2, Striking 1.39, 0)]), ("wolf-reeling", lookUp (-0.35) $ pack [(0, 2, Reeling 0.9, 0)])
+  , ("wolves-running", lookUp (-0.25) $ facingBy [pi, -pi / 2, 0, pi / 2] $ pack [ (x, 4.5, Hunting, 0.3) | x <- [-2.4, -0.7, 0.7, 2.4] ])
+  , ("wolves-dying", lookUp (-0.35) $ pack [(-1.2, 3, Dead, 0.15), (0.1, 3.4, Dead, 0.45), (1.3, 3, Dead, 9)])
   , ("wolf-bite", lookUp (-0.35) $ pack [(-0.4, 2.2, Striking 1.3, 0), (0.9, 3.4, Dead, 0)])
   , ("wraith", withMobs [(LWraith, 0.3, 2.4, Hunting), (LWraith, -1.2, 3.4, Winding 0.2), (LWraith, 1.4, 2.8, Dead)] crypt)
   , ("mimic", lookUp (-0.35) $ withMobs [(LMimic, 0.9, 2.4, Winding 0.2), (LMimic, -0.2, 2.6, Hunting), (LMimic, -1.2, 2.8, Dead)] crypt)
@@ -92,7 +95,7 @@ scenes world seed =
   , ("rats-dying", lookUp (-0.35) (aged [0.15, 0.35, 9] (withMobs [ (LRat, s, 2.4, Dead) | s <- [-1.1, 0, 1.1] ] crypt)))
   , ("frozen", withMobs [(LSkeleton, -0.9, 2.6, Frozen 2), (LGhoul, 0.2, 2.9, Frozen 2), (LWraith, 1.3, 2.8, Frozen 2)] crypt)
   , ("frozen-more", withMobs [(LCaller, -1.1, 2.8, Frozen 2), (LLich, 1.2, 2.8, Frozen 2), (LMimic, 0.4, 2.2, Frozen 2), (LRat, -0.4, 2.2, Frozen 2)] crypt)
-  , ("frozen-wolf", lookUp (-0.35) $ pack [(-0.5, 2.8, Frozen 2, 0.2), (1.2, 3.6, Hunting, 0.6)])
+  , ("frozen-wolf", lookUp (-0.35) $ facingBy [-pi / 2, pi] $ pack [(-0.5, 2.8, Frozen 2, 0.2), (1.2, 3.6, Hunting, 0.6)])
   , ("door", door)
   , ("job-offer", offered)
   , ("job-map", (at Wilds 256 250 0.4 working) { gScreen = Automap 0 })
@@ -163,6 +166,7 @@ scenes world seed =
       in g { gMobs = M.insert Crypt [ Mob l x (lvFloor (wCrypt world) x 1000 z) z 20 (if st == Dead then 9 else 0.1) 0 False [] st | (l, s, f, st) <- ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
     aged as g = g { gMobs = M.adjust (zipWith (\a m -> m { mbAnim = a }) as) Crypt (gMobs g) }
     charged g = g { gMobs = M.map (map (\m -> m { mbCharged = True })) (gMobs g) }
+    facingBy yaws g = g { gMobs = M.adjust (zipWith (\y m -> m { mbYaw = y }) yaws) Wilds (gMobs g) }
     pack ms = let g = (at Wilds 256 345 0 playing) { gClock = 22 * 60 }
               in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (groundOf (wWilds world) (256 + x) (345 + z)) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }
     door = case V.toList (lvDoors (wCrypt world)) of

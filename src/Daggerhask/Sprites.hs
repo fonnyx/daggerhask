@@ -1,8 +1,8 @@
 -- | Billboard sprites, modelled from lit capsules and ellipses so that they
 -- have the pre-rendered look of mid-90s sprite art. The skeleton warrior,
--- rat, ghoul and lich really are rendered beforehand; see "Daggerhask.Sheet".
+-- rat, ghoul, lich and wolf really are rendered beforehand; see "Daggerhask.Sheet".
 module Daggerhask.Sprites
-  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
+  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorMotions, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
   ) where
 
 import qualified Data.Vector as V
@@ -51,12 +51,12 @@ allSprites =
   ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
   ++ [ SCharged f | f <- [FIdle .. FStrike] ] ++ [SAgape FIdle]
   ++ [ SIce (SMob l f) | l <- painted, f <- [FIdle, FWalkA, FWalkB] ]
-  ++ [ s | k <- [0 .. actorSizes - 1], a <- [minBound .. maxBound], m <- [minBound .. maxBound], i <- [0 .. motionFrames m - 1], s <- SActor a m i k : [ SIce (SActor a m i k) | m == Walk ] ]
+  ++ [ s | k <- [0 .. actorSizes - 1], a <- [minBound .. maxBound], m <- actorMotions a, i <- [0 .. motionFrames m - 1], s <- SActor a m i k : [ SIce (SActor a m i k) | m `elem` [Walk, Pass, Flee, PassRight] ] ]
   where painted = filter ((== Nothing) . actorOf) monsters
 
 -- | Who plays a creature, if it has been rendered. The others are painted here.
 actorOf :: Look -> Maybe Actor
-actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; LLich -> Just Lich; _ -> Nothing
+actorOf l = case l of LSkeleton -> Just Warrior; LRat -> Just Rat; LGhoul -> Just Ghoul; LLich -> Just Lich; LWolf -> Just Wolf; _ -> Nothing
 
 -- | How many sizes an actor's frames come in.
 actorSizes :: Int
@@ -64,7 +64,7 @@ actorSizes = 3
 
 -- | By actor, motion, frame and size. Kept, as each size is made from the last.
 actorImages :: V.Vector (V.Vector (V.Vector (V.Vector Texture)))
-actorImages = V.fromList [ V.fromList [ V.fromList [ V.iterateN actorSizes halved (actorFrame a m i) | i <- [0 .. motionFrames m - 1] ] | m <- [minBound .. maxBound] ] | a <- [minBound .. maxBound] ]
+actorImages = V.fromList [ V.fromList [ V.fromList [ V.iterateN actorSizes halved (actorFrame a m i) | i <- [0 .. motionFrames m - 1] ] | m <- actorMotions a ] | a <- [minBound .. maxBound] ]
 
 -- Painted back to front; coordinates are texels, y down.
 data Prim
@@ -199,7 +199,6 @@ sprite s = case s of
   SActor a m i k -> actorImages V.! fromEnum a V.! fromEnum m V.! i V.! k
   SMob l FCorpse -> corpse l
   SMob LMimic f -> render 64 64 (mimic f)
-  SMob LWolf f -> render 128 64 (wolf f)
   SMob LIronbound f -> render 64 128 (figure LIronbound f ++ runes 3)
   SMob l f -> render 64 128 (figure l f)
   SCharged f -> render 64 128 (figure LIronbound f ++ [Glow Violet 4 32 52 8 9] ++ runes 11)
@@ -219,29 +218,6 @@ leaves r b seed blobs = concat
     [ Foliage r (b + 1.5 * hash 32 i seed) (cx + (hash 33 i k - 0.5) * rx * 1.3) (cy + (hash 34 i k - 0.6) * ry * 1.3) (rx * 0.5) (ry * 0.45)
     | i <- [0 .. 4], let k = seed * 10 + n ]
   | (n, (cx, cy, rx, ry)) <- zip [0 ..] blobs ]
-
--- | Side on, facing left, but head on to attack.
-wolf :: MobFrame -> [Prim]
-wolf f = case f of
-  FWindup -> headOn 6 0
-  FStrike -> headOn (-4) 1
-  _ ->
-    [ Cap Grey 6 96 27 4 114 (38 + s * 0.5) 2, leg 46 (-s), leg 88 s
-    , Cap Grey 7 44 31 11 70 30 9, Cap Grey 7 70 30 9 92 30 8.5, Cap Grey 5 46 22 4 88 23 3
-    , leg 40 s, leg 94 (-s)
-    , Cap Grey 8 42 27 9 28 20 7, Cap Grey 8 26 20 7 11 25 3, Ell Grey 1 8.5 23.5 2 1.8, Bar Grey 1 10 28 0.7 22 27 0.7
-    , Cap Grey 6 29 15 3 32 5 0.8, Cap Grey 8 25 15 3 25 5 0.8, Glow Gold 10 21 18 1.7 1.4 ]
-  where
-    s = case f of FWalkA -> 7; FWalkB -> -7; _ -> 0
-    leg x d = Cap Grey 6 x 36 4.5 (x + d) 61 1.8
-    -- Crouched low, or springing with jaws open.
-    headOn dy gape =
-      [ Cap Grey 6 56 (32 + dy) 6 52 61 2.6, Cap Grey 6 72 (32 + dy) 6 76 61 2.6
-      , Ell Grey 6 64 (30 + dy) 15 14, Ell Grey 5 64 (22 + dy) 11 9
-      , Cap Grey 7 56 (18 + dy) 4 51 (6 + dy) 0.8, Cap Grey 7 72 (18 + dy) 4 77 (6 + dy) 0.8
-      , Ell Grey 9 64 (24 + dy) 11 10, Ell Grey 10 64 (31 + dy) 6.5 (6 + gape), Ell Grey 1 64 (27 + dy) 2.8 1.8
-      , Glow Gold 11 58.5 (21 + dy) 2 1.5, Glow Gold 11 69.5 (21 + dy) 2 1.5, Ell Red 3 64 (33 + dy + gape) 4.6 (1.6 + 3 * gape) ]
-      ++ [ Bar Bone 13 (64 + x) (31.5 + dy) 1.1 (64 + x) (34 + dy + gape) 0.4 | x <- [-3.4, -1.2, 1.2, 3.4] ]
 
 -- | A heap of gold with a mouth.
 mimic :: MobFrame -> [Prim]
@@ -293,8 +269,8 @@ figure l f = case l of
   LSkeleton -> []
   LGhoul -> []
   LLich -> []
+  LWolf -> []
   LMimic -> mimic f
-  LWolf -> wolf f
   where
     s = case f of FWalkA -> 5; FWalkB -> -5; _ -> 0
     hostile = l `elem` monsters
@@ -323,8 +299,6 @@ figure l f = case l of
     hair n = [Brown, Gold, Grey, Red] !! (n `div` 2 `mod` 4)
 
 corpse :: Look -> Texture
-corpse LWolf = render 128 32 [ Ell Red 3 58 29 30 3, Cap Stone 4 86 25 5 112 28 2, Cap Stone 5 44 23 8 82 24 7, Cap Stone 4 46 27 3 34 30 1.6, Cap Stone 4 80 28 3 96 30 1.6
-                              , Cap Stone 6 34 24 6 18 28 3, Cap Stone 5 36 19 2.6 40 13 0.8, Ell Grey 1 15.5 27.5 1.8 1.6 ]
 corpse LMimic = render 64 64 ([Ell Red 3 32 61 26 3, Cap Red 5 32 58 4 46 61 2.4] ++ [ Ell Gold (6 + 4 * hash 24 i 1) (7 + 50 * hash 25 i 1) (62 - 7 * hash 26 i 1) 4 2 | i <- [0 .. 26] ] ++ [ Bar Bone 11 x 58 1.6 (x + 2) 53 0.3 | x <- [18, 24, 37, 43] ])
 corpse LWraith = render 128 32 ([ Foliage Grey (4 + 2 * hash 35 i 0) (30 + 68 * hash 36 i 0) 27 13 5 | i <- [0 .. 7] ] ++ [Glow Sky 7 64 26 5 2])
 corpse l = render 128 32 ([ Ell Red 3 50 28 34 4 | l /= LIronbound ] ++ map lie (figure l FIdle))

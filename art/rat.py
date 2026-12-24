@@ -11,13 +11,12 @@ import os
 import sys
 
 import numpy as np
-from mathutils import Matrix
 
 # Blender does not look beside the script by itself.
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.dont_write_bytecode = True
 import studio
-from studio import SIDES, V, about, box, ellipsoid, loft, reach, sided, turned
+from studio import SIDES, V, box, ellipsoid, loft, paw_at, sided
 
 # Ramps for its colours, and what each costs; see sheet.py.
 RAMPS = {"Brown": 0, "Skin": 70, "Red": 200, "Bone": 150, "Tan": 120, "Stone": 200}
@@ -53,22 +52,7 @@ REST = {name: (parent, head, tail) for name, parent, head, tail in BONES}
 
 
 def weigh(points):
-    """How much each bone of the body moves some points: mostly the nearest."""
-    p, out = np.array(points), {}
-    for name, (_, a, b) in REST.items():
-        if name[:4] in ("tail", "hind", "fore") and not name.startswith("forearm") or name == "jaw":
-            continue
-        a, b = np.array(a), np.array(b)
-        t = np.clip((p - a) @ (b - a) / ((b - a) @ (b - a)), 0, 1)
-        d = np.linalg.norm(p - a - t[:, None] * (b - a), axis=1)
-        w = (d + .012) ** -4.0
-        if "." in name:
-            # Legs do not pull on the other side, nor much on the back.
-            s = 1 if name.endswith("L") else -1
-            w = w * np.clip((p[:, 0] * s - .015) / .05, 0, 1) * np.clip((.3 - p[:, 2]) / .08, 0, 1)
-        out[name] = w
-    total = sum(out.values())
-    return {n: w / total for n, w in out.items()}
+    return studio.nearest(points, {n: b for n, b in REST.items() if n[:4] not in ("tail", "hind") and n[:7] != "forepaw" and n != "jaw"}, .012, (.015, .05), (.3, .08))
 
 
 def enlarge(ob):
@@ -79,33 +63,11 @@ def enlarge(ob):
         v.co = NECK + V(d.x * (1 + .16 * t), d.y * (1 + .3 * t), d.z * (1 + .14 * t))
 
 
-def fur(b, skin, count, rng):
-    """Tufts all over a mesh, lying back along it. Returns them and their weights."""
-    me = skin.data
-    area = np.array([f.area for f in me.polygons])
-    verts, faces, roots, tints = [], [], [], []
-    for i in rng.choice(len(area), count, p=area / area.sum()):
-        f = me.polygons[int(i)]
-        corners = [me.vertices[k].co for k in f.vertices]
-        mix = rng.dirichlet(np.ones(len(corners)))
-        at = sum((c * float(m) for c, m in zip(corners, mix)), V(0, 0, 0))
-        n = f.normal
-        # Down the legs, and back along everything else.
-        low = min(1, max(0, (.15 - at.z) / .05))
-        flow = V(*(rng.normal(size=3) * .22)) + V(0, 1, -.25).lerp(V(0, .2, -1), low)
-        flow = (flow - n * flow.dot(n)).normalized()
-        long = np.interp(at.y, [-.47, -.33, -.2, 0, .3], [.008, .016, .04, .042, .05]) * (1 - .6 * low) * rng.uniform(.6, 1.25)
-        across = flow.cross(n) * (.0036 * rng.uniform(.8, 1.3))
-        k = len(verts)
-        root, middle = at - n * .003, at + flow * long * .5 + n * long * .2
-        verts += [root - across, root + across, middle + across * .8, middle - across * .8, at + flow * long + n * long * .16]
-        faces += [(k, k + 1, k + 2, k + 3), (k + 3, k + 2, k + 4)]
-        # Each tuft is all one colour, and not quite that of its neighbours.
-        roots += [at] * 5
-        tints += [at + V(*(rng.normal(size=3) * .02))] * 5
-    ob = b.mesh("Tufts", [(verts, faces)], "Fur")
-    ob.data.attributes["rest"].data.foreach_set("vector", np.array(tints, np.float32).ravel())
-    return ob, weigh(roots)
+def lie(at, rough):
+    """Which way the fur grows somewhere, and how long it is."""
+    # Down the legs, and back along everything else.
+    low = min(1, max(0, (.15 - at.z) / .05))
+    return rough + V(0, 1, -.25).lerp(V(0, .2, -1), low), np.interp(at.y, [-.47, -.33, -.2, 0, .3], [.008, .016, .04, .042, .05]) * (1 - .6 * low)
 
 
 def build_parts(b):
@@ -125,10 +87,9 @@ def build_parts(b):
                  ellipsoid(sided(V(.066, -.105, .195), s), (.045, .06, .065)), loft([sided(SHOULDER, s), sided(ELBOW, s), sided(ELBOW.lerp(WRIST, .5), s), sided(WRIST, s)], [.042, .033, .022, .016])]
     skin = part(None, "Body", body, "Fur", fuse=.0085)
     enlarge(skin)
-    weights = weigh([v.co for v in skin.data.vertices])
-    tufts, tuft_weights = fur(b, skin, 11000, np.random.default_rng(5))
-    parts[-1] = (weights, skin)
-    parts.append((tuft_weights, tufts))
+    parts[-1] = (weigh([v.co for v in skin.data.vertices]), skin)
+    tufts, roots = studio.fur(b, skin, "Fur", 11000, np.random.default_rng(5), lie, .0036)
+    parts.append((weigh(roots), tufts))
 
     part("jaw", "Jaw", [loft([V(0, -.29, .217), V(0, -.35, .208), V(0, -.41, .204), V(0, -.437, .207)], [(.043, .018), (.034, .015), (.02, .011), (.011, .008)], up=V(0, 0, 1))], "Fur", fuse=.006)
     part("jaw", "Tongue", [ellipsoid(V(0, -.375, .219), (.019, .05, .007))], "Mouth")
@@ -175,46 +136,15 @@ def build_parts(b):
 
 # Motion ----------------------------------------------------------------------
 
-class Pose(studio.Pose):
-    """Angles are degrees (nose down, lean to its left, turn to the viewer's
-    right). at, heading and roll place the whole animal, and the rest is seen as it
-    sees itself: paws are places for its heels and wrists. tail has the angle of its
-    root, and curl what each bone of it adds."""
+class Pose(studio.Beast):
+    rest = REST
     start = dict(
         at=(0, .06, 0), heading=(0, 0, 0), roll=(0, 0, 0), hips=(0, 0, -.015), hips_turn=(0, 0, 0), belly=(0, 0, 0), chest=(2, 0, 0), neck=(-16, 0, 0), head=(-2, 0, 0), jaw=(0, 0, 0),
         hind_l=HEEL, hind_r=sided(HEEL, -1), fore_l=WRIST, fore_r=sided(WRIST, -1), hind_tilt=(0, 0, 0), fore_tilt=(0, 0, 0),
         tail=(14, 0, 24), curl=(6, 0, -13), wave=(0, 0, 0))
 
-    def matrices(self):
-        """Every bone's place, as a matrix that moves it there from rest."""
-        g, m = self.at, {}
-        place = Matrix.Translation(g["at"]) @ turned(g["heading"]) @ about(V(0, .05, .2), turned(g["roll"]))
-        m["hips"] = place @ Matrix.Translation(g["hips"]) @ about(REST["hips"][1], turned(g["hips_turn"]))
-        for b in ("belly", "chest", "neck", "head", "jaw"):
-            m[b] = m[REST[b][0]] @ about(REST[b][1], turned(g[b]))
-        for i in range(7):
-            # wave is how far it swings to the side, and where in a swing it is.
-            swing = g["wave"].x * math.sin(math.radians(g["wave"].y) - i * .8)
-            bend = g["tail"] if i == 0 else g["curl"]
-            m[f"tail{i + 1}"] = m[REST[f"tail{i + 1}"][0]] @ about(TAIL[i], turned(bend + V(0, 0, swing)))
-
-        def limb(upper, lower, end, target, towards, tilt):
-            _, c = reach(REST, m, upper, lower, place @ target, place.to_3x3() @ towards)
-            m[end] = Matrix.Translation(c) @ place.to_3x3().to_4x4() @ turned(tilt) @ Matrix.Translation(-REST[lower][2])
-
-        for i, (n, s) in enumerate(SIDES):
-            k = n.lower()
-            # A tilt has one angle for the left paw and one for the right.
-            limb("thigh." + n, "shin." + n, "hindpaw." + n, g["hind_" + k], V(s * .45, -1, .1), (g["hind_tilt"][i], 0, 0))
-            limb("arm." + n, "forearm." + n, "forepaw." + n, g["fore_" + k], V(s * .5, 1, 0), (g["fore_tilt"][i], 0, 0))
-        return m
-
 
 READY = Pose()
-
-
-def paw_at(rest, s, dy=0.0, dz=0.0, dx=0.0):
-    return sided(rest + V(dx, dy, dz), s)
 
 
 def stand():

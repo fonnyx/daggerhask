@@ -1,6 +1,6 @@
 {-# LANGUAGE TemplateHaskell #-}
 -- | Sprites rendered in Blender beforehand, by the scripts in @art@.
-module Daggerhask.Sheet (Actor (..), Motion (..), motionFrames, actorFrame, actorSpan) where
+module Daggerhask.Sheet (Actor (..), Motion (..), motionFrames, actorMotions, actorFrame, actorSpan) where
 
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Unsafe as B
@@ -12,16 +12,22 @@ import Daggerhask.Palette
 import Daggerhask.Texture
 
 -- | Creatures that have been rendered.
-data Actor = Warrior | Rat | Ghoul | Lich
+data Actor = Warrior | Rat | Ghoul | Lich | Wolf
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | What an actor can be doing. Each has a row of its sheet, in the order that
--- @art/studio.py@ gives them.
-data Motion = Stand | Walk | Raise | Swing | Stagger | Fall
+-- @art/studio.py@ gives them. 'Walk' comes straight at the viewer, and 'Pass' and
+-- 'Flee' go past to the left and away. 'PassRight' is 'Pass' in a mirror.
+data Motion = Stand | Walk | Raise | Swing | Stagger | Fall | Pass | Flee | PassRight
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 motionFrames :: Motion -> Int
-motionFrames m = case m of Stand -> 4; Walk -> 8; Raise -> 5; Swing -> 6; Stagger -> 5; Fall -> 8
+motionFrames m = case m of Stand -> 4; Raise -> 5; Swing -> 6; Stagger -> 5; _ -> 8
+
+-- | What an actor has been rendered doing. Only wolves are seen from all sides, as
+-- the others make straight for the player.
+actorMotions :: Actor -> [Motion]
+actorMotions a = case a of Wolf -> [minBound .. maxBound]; _ -> [Stand .. Fall]
 
 -- | Metres across and up a frame, with the feet at the bottom.
 actorSpan :: Actor -> Float
@@ -29,20 +35,23 @@ actorSpan a = case a of Rat -> 1.25; _ -> 2.5
 
 -- | One frame of a motion. Sheets have room for eight in a row, all square.
 actorFrame :: Actor -> Motion -> Int -> Texture
-actorFrame a m i = mkTexture n n (\x y -> tPix sheet U.! ((fromEnum m * n + y) * tW sheet + i * n + x))
+actorFrame a m i = mkTexture n n (\x y -> tPix sheet U.! ((fromEnum row * n + y) * tW sheet + i * n + (if m == PassRight then n - 1 - x else x)))
   where
-    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet; Ghoul -> ghoulSheet; Lich -> lichSheet
+    row = if m == PassRight then Pass else m
+    sheet = case a of Warrior -> warriorSheet; Rat -> ratSheet; Ghoul -> ghoulSheet; Lich -> lichSheet; Wolf -> wolfSheet
     n = tW sheet `div` 8
 
-warriorSheet, ratSheet, ghoulSheet, lichSheet :: Texture
+warriorSheet, ratSheet, ghoulSheet, lichSheet, wolfSheet :: Texture
 warriorSheet = readTGA $(embedFile "art/skeleton.tga")
 ratSheet = readTGA $(embedFile "art/rat.tga")
 ghoulSheet = readTGA $(embedFile "art/ghoul.tga")
 lichSheet = readTGA $(embedFile "art/lich.tga")
+wolfSheet = readTGA $(embedFile "art/wolf.tga")
 {-# NOINLINE warriorSheet #-}
 {-# NOINLINE ratSheet #-}
 {-# NOINLINE ghoulSheet #-}
 {-# NOINLINE lichSheet #-}
+{-# NOINLINE wolfSheet #-}
 
 -- | An image from a run-length coded TGA with a colour map of 256, stored from
 -- the top down. Colour 0 is see-through, and each other becomes whatever is

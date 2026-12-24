@@ -22,8 +22,9 @@ import Daggerhask.Interior (Room (..), roomAt, roomBehind)
 import Daggerhask.Noise (hash)
 import Daggerhask.Overworld (arrival, folkOf)
 import Daggerhask.Province hiding (centre)
+import Daggerhask.Render (gait)
 import Daggerhask.Sound
-import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, motionFrames, sprite, Actor (..), actorSizes, weaponMake)
+import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..), Weapon (..), WeaponKind (..), monsters, motionFrames, actorMotions, sprite, Actor (..), actorSizes, weaponMake)
 import qualified Daggerhask.Sprites as Motion (Motion (..))
 import Daggerhask.Palette (paletteRGB)
 import Daggerhask.Texture (Texture (..), Theme (..), Dressing (..), dressing, gloomOf, halved, mkTexture, ripAt, textures)
@@ -155,6 +156,7 @@ tests =
     , ("rendered creatures: every frame is there, whole and on the ground, at every size", framesWhole)
     , ("rendered creatures: fall when slain, and then lie still", slainFall)
     , ("lich: raises its staff before it throws fire", castingShown)
+    , ("wolves: are seen from the side they show, going the way they go", gaitShown)
     , ("weapons: skeletons fear maces, ghouls swords and wolves daggers", damageTypesMatter)
     , ("inventory: number keys switch weapons, in the menu and in play", weaponsSwitch)
     , ("inventory: bought weapons are kept, in order, and none is offered twice", packGrows)
@@ -781,19 +783,34 @@ callerWorks = raised [spare, caller Hunting, fallen] && raised [spare, fallen, c
     raised ms = any (any (\m -> mbLook m == LSkeleton && mbState m /= Dead) . cryptMobs) (waiting 300 g0 { gMobs = M.insert Crypt ms (gMobs g0) })
 
 framesWhole, slainFall :: Bool
-framesWhole = and [ tW t == (if a == Rat then 128 else 256) `div` 2 ^ k && tH t == tW t && whole (a == Rat && m == Motion.Swing) t && solid t > 1000 `div` 4 ^ k
+framesWhole = and [ tW t == (if a == Rat then 128 else 256) `div` 2 ^ k && tH t == tW t && whole (a `elem` [Rat, Wolf] && m == Motion.Swing) t && solid t > 1000 `div` 4 ^ k
                   | (a, m, i) <- frames, k <- [0 .. actorSizes - 1], let t = sprite (SActor a m i k) ]
     -- No two are the same picture.
     && S.size (S.fromList [ U.toList (tPix (sprite (SActor a m i 0))) | (a, m, i) <- frames ]) == length frames
     -- A line one texel wide lasts, but a lone texel does not.
     && all (/= 0) (U.toList (tPix (halved (mkTexture 8 8 (\x _ -> if even x then 40 else 0))))) && U.all (== 0) (tPix (halved (mkTexture 8 8 (\x y -> if even x && even y then 40 else 0))))
   where
-    frames = [ (a, m, i) | a <- [minBound .. maxBound], m <- [minBound .. maxBound], i <- [0 .. motionFrames m - 1] ]
+    frames = [ (a, m, i) | a <- [minBound .. maxBound], m <- actorMotions a, i <- [0 .. motionFrames m - 1] ]
     solid t = U.length (U.filter (/= 0) (tPix t))
     -- Cut off at no side but the ground, which it reaches or nearly, unless it is leaping.
     whole leaps t = let w = tW t; at x y = tPix t U.! (y * w + x)
               in and [ at 0 a == 0 && at (w - 1) a == 0 && at a 0 == 0 | a <- [0 .. w - 1] ] && (leaps || or [ at x y /= 0 | x <- [0 .. w - 1], y <- [w - w `div` 7 .. w - 1] ])
-slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich] ]
+slainFall = and [ falls (facing l 1.5) | l <- [LSkeleton, LRat, LGhoul, LLich, LWolf] ]
+
+-- The player stands still and looks north, so east is on the right.
+gaitShown :: Bool
+gaitShown = and [ fits (gait eye b) (mbX b - mbX a, mbZ b - mbZ a) b | (a, b) <- moves ]
+    && all (`elem` map (gait eye . snd) moves) [Motion.Walk, Motion.Pass, Motion.Flee]
+    && [ gait (0, 0) m { mbX = 0, mbZ = 5, mbYaw = yaw } | (_, m) <- take 1 moves, yaw <- [pi, -pi / 2, 0, pi / 2, 5 * pi / 2] ]
+       == [Motion.Walk, Motion.Pass, Motion.Flee, Motion.PassRight, Motion.PassRight]
+  where
+    eye = (256, 345)
+    night = waiting 600 (onRoad 22 [(LWolf, -6, 3, Hunting), (LWolf, 6, 3, Hunting), (LWolf, 0, -7, Hunting)])
+    moves = [ (a, b) | (g, h) <- zip night (drop 1 night), (a, b) <- zip (mobsOf LWolf g) (mobsOf LWolf h), abs (mbX b - mbX a) + abs (mbZ b - mbZ a) > 0.1, case mbState b of Hunting -> True; Striking t -> t < wolfRetreat; _ -> False ]
+    -- How much of the way it went is towards the player, and how much to their left.
+    fits way (dx, dz) m =
+      let (tx, tz) = (fst eye - mbX m, snd eye - mbZ m); s = sqrt ((tx * tx + tz * tz) * (dx * dx + dz * dz)); closer = (dx * tx + dz * tz) / s; left = (dx * tz - dz * tx) / s
+      in case way of Motion.Walk -> closer > 0.3; Motion.Flee -> closer < -0.3; Motion.Pass -> left > 0.3; _ -> left < -0.3
 
 -- Walking up, it is about to throw just before each fire and has thrown just after.
 castingShown :: Bool

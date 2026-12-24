@@ -1,5 +1,5 @@
 -- | Draws the 3D view: level geometry, doors, billboards and sky.
-module Daggerhask.Render (Assets, loadAssets, preload, art, renderView, daylight) where
+module Daggerhask.Render (Assets, loadAssets, preload, art, renderView, gait, daylight) where
 
 import Control.Monad (forM_, when)
 import Data.List (sortOn)
@@ -56,6 +56,18 @@ preload a =
 
 art :: Assets -> Sprite -> Texture
 art a s = ML.findWithDefault (sprite s) s (asSprites a)
+
+-- | Which way a creature on the move goes, as seen from somewhere.
+gait :: (Float, Float) -> Mob -> Motion
+gait (x, z) m
+  | c > 0.7 = Walk
+  | c < -0.7 = Flee
+  | off > 0 = Pass
+  | otherwise = PassRight
+  where
+    off = sin turn
+    c = cos turn
+    turn = mbYaw m - atan2 (x - mbX m) (z - mbZ m)
 
 -- | Ambient light and sky for the time of day.
 daylight :: Game -> (Float, SkyKind)
@@ -214,7 +226,7 @@ renderView assets world fr time g = do
       -- A waiting mimic looks like any other gold, but for the odd blink.
       | l == LMimic && mbState m == Calm = billboard (SLure lure) (mbX m) ground (mbZ m) 0.7 0.7 (if lure == 2 then 1.4 else 0.9)
       | Frozen _ <- mbState m = billboard (SIce look) (mbX m) (ground + hover) (mbZ m) w h 1.2
-      | otherwise = billboard look (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.3; _ -> 0.85)
+      | otherwise = billboard look (mbX m) (ground + hover) (mbZ m) w h (case l of LWraith -> 1.1; LWolf -> 1.6; _ -> 0.85)
       where
         l = mbLook m
         look | l == LIronbound, Reeling _ <- mbState m = SAgape frame
@@ -229,7 +241,6 @@ renderView assets world fr time g = do
         (w, h) | Just a <- actorOf l = (actorSpan a, actorSpan a)
                | l == LMimic = (1.1, 1.1)
                | mbState m == Dead = (2, 0.5)
-               | l == LWolf = (2, 1)
                | l == LIronbound = (1.1, 2.2)
                | otherwise = (1, 2)
         -- Frames follow the clock of whatever a creature is doing, so that its
@@ -238,15 +249,19 @@ renderView assets world fr time g = do
           where
             (motion, i) = case mbState m of
               _ | Just t <- casting (sqrt ((mbX m - cX cam) ^ (2 :: Int) + (mbZ m - cZ cam) ^ (2 :: Int))) m -> if t < 0 then raised (-t) else swung t
+              -- Wolves that dare not stay are off, and so are those that have bitten.
+              Calm | l == LWolf && not (wolvesBold g) -> running
+              Striking t | l == LWolf -> if t < wolfRetreat then running else swung (0.4 + wolfRetreat - t)
               Calm -> (Stand, ffloor (time * 3 + mbX m) `mod` motionFrames Stand)
               Winding t -> raised t
               Striking t -> swung (0.5 - t)
               Reeling t -> (Stagger, length (takeWhile (< reelTime - t) [0.08, 0.35, 0.5, 0.9]))
               Dead -> (Fall, ffloor (mbAnim m * 10))
-              _ -> (Walk, ffloor (mbAnim m * pace) `mod` motionFrames Walk)
+              _ -> running
+            running = (if a == Wolf then gait (cX cam, cZ cam) m else Walk, ffloor (mbAnim m * pace) `mod` motionFrames Walk)
             raised t = (Raise, ffloor ((1 - t / windUp l) * fromIntegral (motionFrames Raise)))
             swung t = (Swing, ffloor (t * 12))
-            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7  -- frames a second
+            pace = case a of Warrior -> 10; Rat -> 16; Ghoul -> 8; Lich -> 7; Wolf -> 16  -- frames a second
             -- The first that is not much finer than the screen.
             size = length (takeWhile (> 1.4) (take (actorSizes - 1) (iterate (/ 2) (away * finest / focalY))))
             finest = fromIntegral (tW (art assets (SActor a motion 0 0))) / actorSpan a  -- texels to a metre
@@ -255,15 +270,14 @@ renderView assets world fr time g = do
         frame = case mbState m of
           Dead -> FCorpse
           Winding _ -> FWindup
-          Striking t | l == LWolf && t < wolfRetreat -> walking
-                     | t > 0.2 -> FStrike
+          Striking t | t > 0.2 -> FStrike
                      | otherwise -> FIdle
           Reeling _ -> FIdle
           Hunting -> walking
           Frozen _ -> walking  -- stopped in mid-stride, as its clock is
           Calm | LPatron _ <- l -> if fracOf (time / 9 + mbX m * 3) < 0.16 then FWindup else FIdle  -- having a drink
                | mbAnim m == 0 -> FIdle
-               | l /= LWolf && l `elem` monsters -> FIdle
+               | l `elem` monsters -> FIdle
                | otherwise -> walking
 
     -- Fill every pixel the world left empty by looking up its view direction.
