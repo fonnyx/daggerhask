@@ -90,8 +90,17 @@ If that updates MSYS2's core packages, it asks you to close the shell. Do so, op
 install SDL2, `pkg-config` and Git:
 
 ```bash
-pacman -S --needed git mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-SDL2
+pacman -S --needed git mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-sdl2-compat
 ```
+
+Since December 2026, MSYS2's SDL2 is a layer on top of SDL3, which `pkg-config` lists as `sdl2-compat`. Cabal looks for `sdl2`, and otherwise says that
+`sdl2` was "not found in the pkg-config database". So give it that name as well:
+
+```bash
+cp /ucrt64/lib/pkgconfig/sdl2-compat.pc /ucrt64/lib/pkgconfig/sdl2.pc
+```
+
+If a later `pacman` complains that `sdl2.pc` exists already, delete that copy, as it is no longer needed.
 
 The game needs GHC 9.10 or later, and GHCup may have installed an older one. This gets the series that the Nix build uses. The
 first line is needed again whenever you open the shell anew:
@@ -120,10 +129,12 @@ dist/daggerhask.exe --online join
 ```
 
 If Windows Firewall asks about it, allow it for the kind of network that you are on. In this shell, Shift+Insert pastes a friend's code, not Ctrl+V. To run
-the game outside this shell, or on another PC, copy the DLLs that it needs into `dist/` as well:
+the game outside this shell, or on another PC, copy the DLLs that it needs into `dist/` as well. SDL3 comes first, as it is only
+loaded once the game runs, and `ldd` does not list it:
 
 ```bash
-ldd dist/daggerhask.exe | grep -i ucrt64 | awk '{print $3}' | xargs -I{} cp {} dist/
+cp /ucrt64/bin/SDL3.dll dist/
+ldd dist/daggerhask.exe dist/SDL3.dll | grep -i ucrt64 | awk '{print $3}' | sort -u | xargs -I{} cp {} dist/
 ```
 
 ## Develop
