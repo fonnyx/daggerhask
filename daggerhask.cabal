@@ -17,6 +17,7 @@ library
     exposed-modules:  Daggerhask.Embed
                       Daggerhask.Palette
                       Daggerhask.Noise
+                      Daggerhask.Trig
                       Daggerhask.Texture
                       Daggerhask.Sheet
                       Daggerhask.Sprites
@@ -32,8 +33,10 @@ library
                       Daggerhask.Interior
                       Daggerhask.Route
                       Daggerhask.Game
+                      Daggerhask.Pace
                       Daggerhask.Save
                       Daggerhask.Render
+                      Daggerhask.Rollback
                       Daggerhask.Hud
                       Daggerhask.Sound
                       Daggerhask.Cues
@@ -66,15 +69,15 @@ test-suite spec
     type:             exitcode-stdio-1.0
     hs-source-dirs:   test
     main-is:          Spec.hs
-    other-modules:    Party, Trial
+    other-modules:    Linked, Party, Trial, Wire
     build-depends:    daggerhask, containers, directory, filepath, vector
 
 -- Bots that can die, for judging how hard the game is; see the README.
 benchmark balance
     import:           shared
     type:             exitcode-stdio-1.0
-    hs-source-dirs:   sim
+    hs-source-dirs:   sim, test
     main-is:          Main.hs
-    other-modules:    Bot, Career, Team
+    other-modules:    Bot, Career, Lag, Team, Wire
     ghc-options:      -threaded -rtsopts "-with-rtsopts=-N12 -A64m -qn4"
     build-depends:    daggerhask, containers

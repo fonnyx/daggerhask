@@ -3,6 +3,7 @@ module Daggerhask.Game.Monsters
   ( wolvesBold, gather, prowl, lairsBehind, moveMobs
   ) where
 
+import Prelude hiding (atan2, cos, sin)
 import Data.List (partition, sortOn)
 import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe)
@@ -18,6 +19,7 @@ import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Overworld (folkOf)
 import Daggerhask.Province
 import Daggerhask.Sprites (Look (..))
+import Daggerhask.Trig (atan2, cos, sin)
 import Daggerhask.World
 
 -- | Wolves hunt outdoors at night, and keep away from the village.

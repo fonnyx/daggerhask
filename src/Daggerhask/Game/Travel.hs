@@ -3,6 +3,7 @@ module Daggerhask.Game.Travel
   ( Dest (..), destinations, unfold, towards, journey, afterDark, setOut
   ) where
 
+import Prelude hiding (atan2)
 import Data.List (minimumBy)
 import Data.Ord (comparing)
 
@@ -16,6 +17,7 @@ import Daggerhask.Game.Together
 import Daggerhask.Overworld (arrival)
 import Daggerhask.Province
 import Daggerhask.Sprites (Look (..))
+import Daggerhask.Trig (atan2)
 import Daggerhask.World
 
 -- | Somewhere on the travel map, and where a traveller arrives.

@@ -3,6 +3,7 @@
 -- it is in, and directions and distances mean the same indoors and out.
 module Daggerhask.Interior (Room (..), buildIndoors, roomAt, roomBehind) where
 
+import Prelude hiding (cos, sin)
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 
@@ -12,6 +13,7 @@ import Daggerhask.Palette
 import Daggerhask.Province (groundAt)
 import Daggerhask.Sprites
 import Daggerhask.Texture (Tex (..))
+import Daggerhask.Trig (cos, sin)
 import Daggerhask.World
 
 data Room = Room

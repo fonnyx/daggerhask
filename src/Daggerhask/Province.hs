@@ -9,6 +9,7 @@ module Daggerhask.Province
   , provinceHalf, centre, inTiles, tileOf, onStreet, elevation
   ) where
 
+import Prelude hiding (atan2, cos, sin)
 import Data.List (minimumBy, sortOn)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
@@ -16,6 +17,7 @@ import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as U
 
 import Daggerhask.Noise
+import Daggerhask.Trig (atan2, cos, sin)
 
 -- Extent --------------------------------------------------------------------
 

@@ -1,7 +1,7 @@
 -- | Bots that play together, for judging how hard the game is for more than
 -- one. A team of one goes through just the same, to compare them with. They are
 -- put down at the gates of crypts, so journeys and wolves play no part.
-module Team (Effort (..), Share (..), teamwork) where
+module Team (Effort (..), Share (..), teamwork, partake, atGate) where
 
 import qualified Data.Map.Strict as M
 
@@ -88,6 +88,15 @@ recovered team w g = seenBy 0 (foldl' (\h (k, b) -> shop b (seenBy k h) { gScree
 
 playerOf' :: Int -> Game -> Player
 playerOf' k = gPlayer . seenBy k
+
+-- | Two bots who have just gone into the story's crypt.
+atGate :: [Bot] -> Int -> (World, Game)
+atGate bots seed = (w, foldl' (\g (k, b) -> seenBy 0 (knock w gate (shop b (seenBy k g) { gScreen = Playing }))) party' (zip [0 ..] bots))
+  where
+    w = buildWorld seed
+    g0 = (newGame w seed) { gScreen = Playing, gQuest = Seeking }
+    party' = foldl' (\g k -> join k (gPlayer g0) g) g0 [1 .. length bots - 1]
+    gate = case [ (ptX q, ptZ q) | q <- lvPortals (wWilds w), ptService q == EnterCrypt 0 ] of q : _ -> q; [] -> (0, 0)
 
 venture :: [Bot] -> World -> Int -> Squad -> (Outcome, Int, Squad)
 venture bots w trips s0 = case delveAll w inside of

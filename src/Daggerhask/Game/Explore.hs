@@ -3,6 +3,7 @@ module Daggerhask.Game.Explore
   ( movePlayer, draught, springTraps, rearm, spikesOut, trapKnown, moveDoors, pickUp, explore
   ) where
 
+import Prelude hiding (cos, sin)
 import Data.List (partition)
 import qualified Data.Map.Strict as M
 import qualified Data.Set as S
@@ -16,6 +17,7 @@ import Daggerhask.Game.Setting
 import Daggerhask.Game.Space
 import Daggerhask.Game.State
 import Daggerhask.Noise (ffloor)
+import Daggerhask.Trig (cos, sin)
 import Daggerhask.World
 
 movePlayer :: World -> Float -> Input -> Game -> Game

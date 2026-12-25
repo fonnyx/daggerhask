@@ -49,6 +49,24 @@ game as one player sees it. `seenBy` turns to another's view, `join` adds someon
 
 `cabal test` checks all this in `test/Party.hs`.
 
+Two linked copies of a game keep in step by rollback, in `Daggerhask.Rollback`. There is no server, and
+neither copy is in charge. Each sends the other only what its player does, guesses what the friend is doing
+until it hears, and goes back to play again from the first wrong guess. What you do
+yourself never waits. If nothing has been heard for half a second, both stop until the line is back. Once a second the two compare
+checksums, and notice if they have come apart, though nothing mends that yet.
+
+This only works if both copies work out exactly the same, so:
+
+- The rules move in steps of a sixtieth of a second, whatever the screen does. `Daggerhask.Pace`
+  shares input out among the steps, and blends between them for drawing.
+- Rules, and whatever builds the world, take `sin`, `cos` and `atan2` from `Daggerhask.Trig`, not from the
+  Prelude, whose answers differ from one system to another. `exp`, `log` and `**` have no such
+  replacement, so keep them out of the rules.
+- Both need the same version of the game.
+
+`test/Wire.hs` is a pretend line with lag, uneven delays, loss and cuts, and `test/Linked.hs` checks two
+copies over it.
+
 ## Balance
 
 `sim/` holds bots that can die. They see only what is in sight, explore crypts room by
@@ -62,7 +80,8 @@ cabal run balance -- careers 3 7 careers.txt
 
 That is 45 careers of seven jobs, one for each seed, build and talent, and takes about
 half a minute on twelve cores. `report JOBS FILE` shows the tables again. `teams SEEDS JOBS FILE`
-plays crypts alone and in pairs, to compare them, and `compare FILE` shows its table again. Swords, Maces, Daggers, Mage and
+plays crypts alone and in pairs, to compare them, and `compare FILE` shows its table again. `lag SEEDS`
+plays pairs over pretend lines, and tells how wrong each player's picture gets and what a step costs. Swords, Maces, Daggers, Mage and
 AllRound are builds. Among the talents, the steady and the expert time their blocks, and a
 dodger steps back from blows instead, unless something lunges. All of them get out of a crowd if they can.
 

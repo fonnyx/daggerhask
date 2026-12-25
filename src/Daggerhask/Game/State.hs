@@ -7,6 +7,7 @@ module Daggerhask.Game.State
   , practise, playerAt, mobAt, headAt, between, distTo, angleOff, wrap, lowerThe, capital, fracOf
   ) where
 
+import Prelude hiding (atan2)
 import Data.Char (toUpper)
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
@@ -15,6 +16,7 @@ import qualified Data.Set as S
 import Daggerhask.Dungeon (CryptSpec (..), Goal (..))
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
+import Daggerhask.Trig (atan2)
 import Daggerhask.World
 
 -- | Static levels, rebuilt from the seed rather than saved.
@@ -250,7 +252,7 @@ data Input = Input
   , inChoice :: Maybe Int              -- ^ a number key: a menu option, or a weapon to ready
   , inTravel :: !Bool
   , inPick :: Maybe (Float, Float)     -- ^ a direction key just pressed, east and north, for the travel map
-  }
+  } deriving (Eq, Show, Read)
 
 noInput :: Input
 noInput = Input 0 0 0 0 False False False False False False False False Nothing False False False False False False Nothing False Nothing

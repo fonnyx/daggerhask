@@ -4,7 +4,7 @@ module Main (main) where
 
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
 import Control.Exception (evaluate, finally)
-import Control.Monad (forM, forM_, unless)
+import Control.Monad (foldM, forM, forM_, unless)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Internal as BI
 import Data.Bits (shiftL, shiftR, (.|.))
@@ -28,6 +28,7 @@ import Text.Read (readMaybe)
 import Daggerhask.Cues
 import Daggerhask.Game
 import Daggerhask.Hud
+import Daggerhask.Pace (Pace, begin, glimpse, pace, stepTime)
 import Daggerhask.Palette
 import Daggerhask.Raster
 import Daggerhask.Render
@@ -133,7 +134,14 @@ savePath = (</> "quicksave") <$> getXdgDirectory XdgData "daggerhask"
 
 -- Interactive play --------------------------------------------------------------
 
-data Session = Session { ssWorld :: World, ssGame :: Game, ssDrag :: Drag, ssVolume :: Int }
+data Session = Session
+  { ssWorld :: World
+  , ssGame, ssBefore :: Game  -- ^ now, and one step earlier
+  , ssPace :: Pace, ssDrag :: Drag, ssVolume :: Int }
+
+-- | Start from some game.
+opened :: World -> Game -> Int -> Session
+opened w g = Session w g g begin noDrag
 
 play :: Int -> IO ()
 play seed = do
@@ -148,19 +156,18 @@ play seed = do
   warmUp assets
   audio <- openAudio
   fr <- newFrame
-  session <- newIORef (Session world0 (newGame world0 seed) noDrag 7)
+  session <- newIORef (opened world0 (newGame world0 seed) 7)
   -- SDL.time counts from boot, so it must stay a Double: after days of uptime
   -- a Float can no longer resolve the length of a frame.
   start <- SDL.time :: IO Double
   let loop prev = do
         events <- map SDL.eventPayload <$> SDL.pollEvents
         now <- SDL.time
-        let dt = realToFrac (min 0.05 (now - prev)) :: Float
-            pressed = mapMaybe keyDown events
-        (quit, cues) <- update session dt events pressed
+        let pressed = mapMaybe keyDown events
+        (quit, cues) <- update session (now - prev) events pressed
         s <- readIORef session
         forM_ audio $ \a -> feed a ((fromIntegral (ssVolume s) / 10) ^ (2 :: Int) * 1.6) (bedLevel (ssGame s)) cues
-        let g = ssGame s
+        let g = glimpse (ssPace s) (ssBefore s) (ssGame s)
         _ <- SDL.setMouseLocationMode (if gScreen g == Playing then SDL.RelativeLocation else SDL.AbsoluteLocation)
         renderView assets (ssWorld s) fr (realToFrac (now - start)) g
         drawHud (ssWorld s) fr g
@@ -198,7 +205,7 @@ moveTo w g
   where w' = worldFor w g
 
 -- | Advance the session one frame. Returns whether to quit, and new sounds.
-update :: IORef Session -> Float -> [SDL.EventPayload] -> [SDL.Scancode] -> IO (Bool, [Cue])
+update :: IORef Session -> Double -> [SDL.EventPayload] -> [SDL.Scancode] -> IO (Bool, [Cue])
 update ref dt events pressed = do
   s <- readIORef ref
   held <- SDL.getKeyboardState
@@ -214,13 +221,12 @@ update ref dt events pressed = do
       randomStroke = toEnum (gRolls g `mod` 4)
       blocking = buttons SDL.ButtonRight
       (drag, stroke)
-        | playing = strokes dt randomStroke (committed blocking g) (left SDL.Pressed, left SDL.Released, buttons SDL.ButtonLeft) (mx, my) (ssDrag s)
+        | playing = strokes (realToFrac dt) randomStroke (committed blocking g) (left SDL.Pressed, left SDL.Released, buttons SDL.ButtonLeft) (mx, my) (ssDrag s)
         | otherwise = (noDrag, Nothing)
       look = if steering drag then 0.0026 else 0
       input = Input
         { inForward = axis SDL.ScancodeW SDL.ScancodeS, inStrafe = axis SDL.ScancodeD SDL.ScancodeA
-        , inTurn = mx * look + axis SDL.ScancodeRight SDL.ScancodeLeft * 2.2 * dt
-        , inLook = -my * look + axis SDL.ScancodeUp SDL.ScancodeDown * 1.4 * dt
+        , inTurn = mx * look, inLook = -my * look
         , inRun = held SDL.ScancodeLShift || held SDL.ScancodeRShift, inJump = hit SDL.ScancodeF, inBlink = hit SDL.ScancodeSpace, inBlinkHeld = held SDL.ScancodeSpace
         , inUse = hit SDL.ScancodeE, inCast = hit SDL.ScancodeQ, inDrink = hit SDL.ScancodeH, inSpell = hit SDL.ScancodeR
         , inSwing = fst <$> stroke, inAimed = maybe False snd stroke, inGuard = blocking
@@ -229,11 +235,13 @@ update ref dt events pressed = do
         , inTravel = hit SDL.ScancodeT
         , inPick = listToMaybe [ d | (ks, d) <- [([SDL.ScancodeW, SDL.ScancodeUp], (0, 1)), ([SDL.ScancodeS, SDL.ScancodeDown], (0, -1)), ([SDL.ScancodeD, SDL.ScancodeRight], (1, 0)), ([SDL.ScancodeA, SDL.ScancodeLeft], (-1, 0))], any hit ks ] }
       note msg h = h { gLog = take 4 ((3, msg) : filter ((/= msg) . snd) (gLog h)) }
-      settle h = moveTo (ssWorld s) h >>= \w -> writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = h, ssDrag = drag }
-      restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (Session w h noDrag (ssVolume s))
+      turning = (axis SDL.ScancodeRight SDL.ScancodeLeft * 2.2, axis SDL.ScancodeUp SDL.ScancodeDown * 1.4)
+      (due, pace') = pace dt turning input (ssPace s)
+      settle h = writeIORef ref s { ssVolume = volume, ssGame = h, ssBefore = h, ssPace = begin, ssDrag = drag }
+      restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (opened w h (ssVolume s))
       volume = max 0 (min 10 (ssVolume s + (if hit SDL.ScancodeEquals then 1 else 0) - (if hit SDL.ScancodeMinus then 1 else 0)))
-      stepped = step (ssWorld s) dt input g
-      heard = cuesBetween (ssWorld s) g stepped
+      -- One step, and what is heard of it.
+      onward (w, _, h, cues) i = let h' = step w stepTime i h in (\w' -> (w', h, h', cues ++ cuesBetween w h h')) <$> moveTo w h'
       quiet = ([] <$)
   cues <- if hit SDL.ScancodeF9
     then quiet $ savePath >>= loadFrom >>= \r -> case r of
@@ -244,6 +252,9 @@ update ref dt events pressed = do
       then quiet $ savePath >>= (`saveTo` g { gScreen = Playing }) >>= \ok -> settle (note (if ok then "Game saved." else "The game could not be saved.") g)
       else if gScreen g == Slain && null (living g) && hit SDL.ScancodeReturn
         then quiet $ let w = buildWorld (gSeed g) in restart w (newGame w (gSeed g))
-        else heard <$ settle (if volume /= ssVolume s then note ("Volume " ++ show volume) stepped else stepped)
+        else do
+          (w, before, after, cues) <- foldM onward (ssWorld s, ssBefore s, g, []) due
+          let told = if volume /= ssVolume s then note ("Volume " ++ show volume) else id
+          cues <$ writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = told after, ssBefore = before, ssPace = pace', ssDrag = drag }
   -- In the middle of a game Escape only asks; see 'Leaving'.
   pure (hit SDL.ScancodeEscape && gScreen g `elem` [Title, Slain] || hit SDL.ScancodeReturn && gScreen g == Leaving, cues)

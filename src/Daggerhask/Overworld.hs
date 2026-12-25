@@ -5,6 +5,7 @@ module Daggerhask.Overworld
   , Building (..), Facing (..), Bay (..), buildings, buildingsNear, bayAt, storey, doorOf, halfX, halfZ
   ) where
 
+import Prelude hiding (sin)
 import Data.List (sortOn)
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
@@ -14,6 +15,7 @@ import Daggerhask.Palette
 import Daggerhask.Province
 import Daggerhask.Sprites
 import Daggerhask.Texture (Tex (..))
+import Daggerhask.Trig (sin)
 import Daggerhask.World
 
 data Facing = North | South | East | West deriving (Eq)

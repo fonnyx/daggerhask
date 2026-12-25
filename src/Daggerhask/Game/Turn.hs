@@ -4,10 +4,12 @@ module Daggerhask.Game.Turn
   ( Turn (..), turnOf, inReach, put, become, walk, veer, flee, chase, toPlayer
   ) where
 
+import Prelude hiding (atan2, cos, sin)
 import Daggerhask.Game.Creatures
 import Daggerhask.Game.Space
 import Daggerhask.Game.State
 import Daggerhask.Route (Spot (..), route)
+import Daggerhask.Trig (atan2, cos, sin)
 import Daggerhask.World
 
 data Turn = Turn

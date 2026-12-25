@@ -15,6 +15,7 @@ import System.IO
 
 import Bot
 import Career
+import Lag
 import Team
 import Daggerhask.Game
 import Daggerhask.Sprites (Look (..), Material (..), Weapon (..), weaponMake)
@@ -28,9 +29,10 @@ main = do
     ["report", jobs, file] -> readFile file >>= report (read jobs) . map read . lines
     ["duels", n] -> duels (read n)
     ["teams", seeds, jobs, file] -> teams (read seeds) (read jobs) file >>= compareTeams
+    ["lag", seeds] -> lag spread table (read seeds)
     ["compare", file] -> readFile file >>= compareTeams . map read . lines
     [] -> careers 2 8 "/dev/null" >>= report 8
-    _ -> die "usage: balance [careers SEEDS JOBS FILE | report JOBS FILE | duels N | teams SEEDS JOBS FILE | compare FILE]"
+    _ -> die "usage: balance [careers SEEDS JOBS FILE | report JOBS FILE | duels N | teams SEEDS JOBS FILE | compare FILE | lag SEEDS]"
 
 -- | Work through some tasks on every core, and give the results in order.
 spread :: [IO a] -> IO [a]

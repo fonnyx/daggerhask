@@ -4,6 +4,7 @@ module Daggerhask.Game.Magic
   , blink, spend, setMark, recall, magic, moveShots
   ) where
 
+import Prelude hiding (cos, sin)
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 
@@ -13,6 +14,7 @@ import Daggerhask.Game.Setting
 import Daggerhask.Game.Space
 import Daggerhask.Game.State
 import Daggerhask.Sprites (Look (..))
+import Daggerhask.Trig (cos, sin)
 import Daggerhask.World
 
 -- | Seconds a spell flies before fizzling out.

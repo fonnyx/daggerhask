@@ -64,6 +64,24 @@ Health and potions are for each player, and a try is lost when nobody is left st
 
 Bots never shout, split up or get in each other's way on purpose, and journeys and wolves played no part.
 
+### Over a line
+
+Added with rollback, from `lag 3`: 18 outings of up to two minutes into the story's crypt for each line, 108 in all. The two copies
+never differed. Lag is for both ways together.
+
+| Lag | Steps replayed for each played | Friend out of place, 1 time in 100 | Monsters out of place, 1 time in 1,000 | Bars lost each |
+| --- | ---: | ---: | ---: | ---: |
+| none | 0.33 | 0.00 m | 0.00 m | 0.33 |
+| 50 ms | 0.66 | 0.05 m | 0.00 m | 0.34 |
+| 100 ms | 1.32 | 0.21 m | 0.01 m | 0.37 |
+| 200 ms | 2.38 | 0.41 m | 0.06 m | 0.37 |
+| 300 ms | 3.32 | 0.55 m | 0.10 m | 0.47 |
+| 100 ms, uneven, 15% lost | 1.30 | 0.21 m | 0.04 m | 0.41 |
+
+Players always saw their own place and health as they really were, as near as was measured. A friend jumps further now and then, when they blink or
+leave the crypt. The bars are of few outings, so only the trend counts. A step takes at most
+2.1 of the 16.7 ms there are, going back included. The exception is one of 8.3 ms in the first run, probably while the crypt was still being worked out.
+
 ## Bugs that the bots found
 
 All are fixed, and have tests. The first two fixes alone changed neither the health lost in each job nor the time taken.
