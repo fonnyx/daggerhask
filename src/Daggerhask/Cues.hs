@@ -10,20 +10,27 @@ import Daggerhask.Interior (Room (..), roomAt)
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..))
+import Daggerhask.Weather
 import Daggerhask.World
 
 -- | How loud each ambient loop should be now.
 bedLevel :: Game -> Sound -> Float
 bedLevel g s = case s of
   BedCrypt | gArea g == Crypt -> 0.8
-  BedNight | outdoors && isNight g -> 0.7
-  BedDay | outdoors && not (isNight g) -> 0.6
+  BedNight | outdoors && isNight g -> 0.7 * hushed
+  BedDay | outdoors && not (isNight g) -> 0.6 * hushed
+  BedRain | outdoors -> 0.8 * rain
   -- Indoors the outside is faint, and a tavern has its fire.
-  BedNight | gArea g == Indoors && isNight g -> 0.12
-  BedDay | gArea g == Indoors && not (isNight g) -> 0.12
+  BedNight | gArea g == Indoors && isNight g -> 0.12 * hushed
+  BedDay | gArea g == Indoors && not (isNight g) -> 0.12 * hushed
+  BedRain | gArea g == Indoors -> 0.25 * rain
   BedHearth | roomUse g == Just Tavern -> 0.5
   _ -> 0
-  where outdoors = gArea g == Wilds
+  where
+    outdoors = gArea g == Wilds
+    weather = weatherAt (gClock g)
+    rain = wtFall weather * (1 - snowAt (plX (gPlayer g)) (plZ (gPlayer g)))  -- snow makes no sound
+    hushed = 1 - 0.8 * wtFall weather  -- birds and crickets mostly keep quiet meanwhile
 
 -- | What the building the player is in is for, if they are in one.
 roomUse :: Game -> Maybe Service

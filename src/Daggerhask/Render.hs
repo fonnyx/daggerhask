@@ -1,4 +1,4 @@
--- | Draws the 3D view: level geometry, doors, billboards, birds and sky.
+-- | Draws the 3D view: level geometry, doors, billboards, birds, sky, rain and snow.
 module Daggerhask.Render (Assets, loadAssets, preload, art, renderView, gait, daylight) where
 
 import Control.Monad (forM_, when)
@@ -14,19 +14,23 @@ import Data.Word (Word8)
 
 import Daggerhask.Birds
 import Daggerhask.Game
-import Daggerhask.Noise (ffloor)
+import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Palette
+import Daggerhask.Province (waterLevel)
 import Daggerhask.Raster
 import Daggerhask.Sprites
 import Daggerhask.Dungeon (CryptSpec (..))
 import Daggerhask.Texture
+import Daggerhask.Weather
 import Daggerhask.World
 
 -- | Lazily built images.
 data Assets = Assets
   { asSprites :: ML.Map Sprite Texture
   , asSkies :: V.Vector Texture
-  , asFogs :: V.Vector (U.Vector Word8)
+  , asCover :: Texture
+  , asFogs :: V.Vector (V.Vector (U.Vector Word8))  -- ^ by the sky, and how overcast it is in so many steps
+  , asRains, asSnows :: V.Vector (U.Vector Word8)
   , asDark :: U.Vector Word8
   , asGlooms :: V.Vector (U.Vector Word8)  -- ^ by a crypt's theme
   }
@@ -35,17 +39,27 @@ loadAssets :: Assets
 loadAssets = Assets
   { asSprites = ML.fromList [ (s, sprite s) | s <- allSprites ]
   , asSkies = V.fromList (map skyTexture kinds)
-  , asFogs = V.fromList (map (fogTable . hazeOf) kinds)
+  , asCover = cloudCover
+  , asFogs = V.fromList [ V.fromList [ fogTable (blend (hazeOf k) (hazeOf (overcast k)) (fromIntegral i / fromIntegral fogSteps)) | i <- [0 .. if overcast k == k then 0 else fogSteps] ] | k <- kinds ]
+  , asRains = V.fromList (map (fogTable . rainOf) kinds)
+  , asSnows = V.fromList (map (fogTable . snowOf) kinds)
   , asDark = fogTable (0, 0, 0)
   , asGlooms = V.fromList (map (fogTable . gloomOf) [minBound .. maxBound])
   }
-  where kinds = [minBound .. maxBound]
+  where
+    kinds = [minBound .. maxBound]
+    blend (r, g, b) (r', g', b') t = (mixed r r', mixed g g', mixed b b')
+      where mixed p q = round (fromIntegral p + fromIntegral (q - p) * t :: Float)
+
+-- | How many steps the haze takes in turning from clear to overcast.
+fogSteps :: Int
+fogSteps = 8
 
 -- | Independent actions that each force some assets, to run at startup.
 preload :: Assets -> [IO ()]
 preload a =
-  [ force t | t <- V.toList (asSkies a) ]
-  ++ [ V.mapM_ (`seq` pure ()) (asFogs a V.++ asGlooms a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
+  [ force t | t <- asCover a : V.toList (asSkies a) ]
+  ++ [ V.mapM_ (`seq` pure ()) (V.concat (V.toList (asFogs a)) V.++ asRains a V.++ asSnows a V.++ asGlooms a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
   ++ [ mapM_ force ts | ts <- splitEvery 12 (ML.elems (asSprites a)) ]
   ++ [mapM_ (force . castFrame) [0 .. castFrames - 1]]
   ++ [ mapM_ (\i -> force (weaponFrame w (Swung d i))) [0 .. weaponFrames - 1] | w <- [minBound .. maxBound], d <- [minBound .. maxBound] ]
@@ -70,7 +84,7 @@ gait (x, z) m
     c = cos turn
     turn = mbYaw m - atan2 (x - mbX m) (z - mbZ m)
 
--- | Ambient light and sky for the time of day.
+-- | Ambient light and sky for the time of day, before any clouds.
 daylight :: Game -> (Float, SkyKind)
 daylight g
   | h < 5 || h > 21 = (night, SkyNight)
@@ -82,7 +96,7 @@ daylight g
     night = 0.34
     ramp t = night + (1 - night) * t
 
-data Cam = Cam { cX, _cY, cZ, cSinY, cCosY, cSinP, cCosP :: !Float }
+data Cam = Cam { cX, cY, cZ, cSinY, cCosY, cSinP, cCosP :: !Float }
 
 toCam :: Cam -> Float -> Float -> Float -> Float -> Float -> Float -> V6
 toCam (Cam ex ey ez sy cy sp cp) x y z u v l =
@@ -117,16 +131,22 @@ renderView assets world fr time g = do
   forM_ (gShots g) $ \s -> do
     let size = 0.6 * min 1 (0.3 + 5 * (shotLife - shLife s))
     billboard ((case shSpell s of Frostbind -> SFrost; _ -> SFire) (flicker (shX s))) (shX s) (shY s - size / 2) (shZ s) size size 2
-  when outdoors $ mapM_ drawBird (birdsNear (gClock g) (plX p) (plZ p)) >> drawSky
+  when outdoors $ mapM_ drawBird (birdsNear (gClock g) (plX p) (plZ p)) >> drawSky >> when (raining > 0) (drawSplashes >> drawRain) >> when (snowing > 0) drawSnow
   where
     p = gPlayer g
     lv = level world (gArea g)
     outdoors = gArea g == Wilds
-    (ambient, skyKind) = daylight g
-    shade | outdoors = Shade ambient (asFogs assets V.! fromEnum skyKind) 45 viewDist
+    (clear, skyKind) = daylight g
+    weather = weatherAt (gClock g)
+    snowing = wtFall weather * snowAt (plX p) (plZ p)
+    raining = wtFall weather - snowing
+    ambient = clear * (1 - 0.22 * wtCloud weather)
+    fogs = asFogs assets V.! fromEnum skyKind
+    haze = fogs V.! round (wtCloud weather * fromIntegral (V.length fogs - 1))
+    shade | outdoors = Shade ambient haze (45 - 25 * wtFall weather) viewDist
           | gArea g == Indoors = Shade (0.8 + 0.25 * ambient) (asDark assets) 6 40  -- a little daylight gets in
           | otherwise = Shade 1.1 (asGlooms assets V.! fromEnum (csTheme (wSpec world))) 3 viewDist
-    viewDist = if outdoors then 170 else 30
+    viewDist = if outdoors then 170 - 40 * wtFall weather else 30
     eyeAt = min (lvCeil lv (plX p) (plY p) (plZ p) - 0.15) (plY p + eyeHeight + 0.05 * sin (plBob p))
     cam = Cam (plX p) eyeAt (plZ p) (sin (plYaw p)) (cos (plYaw p)) (sin (plPitch p)) (cos (plPitch p))
     flicker x = ffloor (time * 7 + x) `mod` 2
@@ -325,7 +345,10 @@ renderView assets world fr time g = do
 
     -- Fill every pixel the world left empty by looking up its view direction.
     drawSky = do
-      let sky = asSkies assets V.! fromEnum skyKind
+      let sky = tPix (asSkies assets V.! fromEnum skyKind)
+          clouds = tPix (asSkies assets V.! fromEnum (overcast skyKind))
+          cover = tPix (asCover assets)
+          !covered = round (256 * wtCloud weather) :: Int
           turns = fromIntegral skyWidth / (2 * pi)
           rise = fromIntegral skyHorizon * 2 / pi
       forM_ [0 .. screenH - 1] $ \y -> do
@@ -342,6 +365,70 @@ renderView assets world fr time g = do
                         !flat = sqrt (vx * vx + fwd * fwd)
                         !u = ffloor ((plYaw p + atan2 vx fwd) * turns) .&. (skyWidth - 1)
                         !v = max 0 (min (skyHorizon + 6) (skyHorizon - ffloor (atan2 upw flat * rise)))
-                    SM.unsafeWrite (fColor fr) i (U.unsafeIndex (tPix sky) (v * skyWidth + u))
+                        !o = v * skyWidth + u
+                        !over = covered > 0 && covered > fromIntegral (U.unsafeIndex cover o)
+                    SM.unsafeWrite (fColor fr) i (U.unsafeIndex (if over then clouds else sky) o)
                   row (x + 1)
         row 0
+
+    tint = asRains assets V.! fromEnum skyKind
+    -- The place nearest the eye of something that recurs at such intervals.
+    around c size a = a - size * fromIntegral (ffloor ((a - c) / size + 0.5))
+
+    -- Drops striking the ground nearby, or water: each a fleck that leaps up
+    -- and then spreads, before the next one somewhere else.
+    drawSplashes = forM_ [0 .. ceiling (fromIntegral splashes * raining) - 1] $ \i -> do
+      let beat = gClock g * 5 / 0.16 + realToFrac (hash 813 i 0)
+          nth = floor beat :: Int
+          age = realToFrac (beat - fromIntegral nth) :: Float
+          x = around (cX cam) splashWidth (splashWidth * hash 814 i nth); z = around (cZ cam) splashWidth (splashWidth * hash 815 i nth)
+      when (inView x z 0.2) $ do
+        let y = max waterLevel (groundOf lv x z) + 0.03
+            at r u = toCam cam (x + r * cCosY cam) (y + u) (z - r * cSinY cam) 0 0 0
+        if age < 0.5 then tintLine fr tint 14 (at 0 0) (at 0 0.09)
+          else tintLine fr tint 9 (at (-0.08) 0) (at 0.08 0)
+
+    drawRain = falling rainfall [8.5, 9.5, 11] raining $ \speed _ x y z -> do
+      let foot@(V6 _ _ far _ _ _) = toCam cam x y z 0 0 0
+          (windX, windZ) = wind
+      when (far > 1) $ tintLine fr tint (max 4 (ffloor (15 - far))) foot (toCam cam (x - 0.05 * windX) (y + 0.05 * speed) (z - 0.05 * windZ) 0 0 0)
+
+    -- Flakes sway as they come down.
+    drawSnow = falling snowfall [1.2, 1.6, 2.1] snowing $ \_ own x y z -> do
+      let sway = 2 * pi * (own + drift 0.35 1)
+          flake@(V6 _ _ far _ _ _) = toCam cam (x + 0.25 * sin sway) y (z + 0.25 * cos sway) 0 0 0
+      tintSpot fr (asSnows assets V.! fromEnum skyKind) (max 14 (ffloor (31 - 1.6 * far))) 0.05 flake
+
+    -- Whatever comes down falls through a box around the eye, and wraps round
+    -- as that moves, so that it stays put in the world. Walls and roofs hide it.
+    -- Each sheet has its own speed, and each drop a number of its own.
+    falling :: Shower -> [Float] -> Float -> (Float -> Float -> Float -> Float -> Float -> IO ()) -> IO ()
+    falling (Shower wide high most) speeds amount draw = forM_ (zip [0 ..] speeds) $ \(sheet, speed) -> do
+      let sx = drift (fst wind) wide; sz = drift (snd wind) wide; sy = drift (-speed) high
+      U.forM_ (U.slice (sheet * most) (ceiling (fromIntegral most * amount)) drops) $ \(rx, ry, rz) ->
+        draw speed (rx + rz) (around (cX cam) wide (wide * rx + sx)) (around (cY cam) high (high * ry + sy)) (around (cZ cam) wide (wide * rz + sz))
+    wind = (1.5, -0.8)
+    -- How far something has come at so many metres a second, less any whole
+    -- number of some length. The clock may have been running for years.
+    drift v size = realToFrac (come - long * fromIntegral (floor (come / long) :: Int)) :: Float
+      where come = realToFrac (v :: Float) * gClock g * 5 :: Double; long = realToFrac (size :: Float)
+
+-- | The most splashes at once, and how wide an area they are in.
+splashes :: Int
+splashes = 260
+
+splashWidth :: Float
+splashWidth = 18
+
+-- | How wide and high a box around the eye rain or snow falls in, in metres, and
+-- the most drops in each sheet of it. Snow is thicker, but not seen as far off.
+data Shower = Shower !Float !Float !Int
+
+rainfall, snowfall :: Shower
+rainfall = Shower 26 16 700
+snowfall = Shower 20 13 1500
+
+-- | Where in the box each drop starts, from 0 to 1, for three sheets.
+drops :: U.Vector (Float, Float, Float)
+drops = U.generate (3 * max (most rainfall) (most snowfall)) (\i -> (hash 810 i 0, hash 811 i 0, hash 812 i 0))
+  where most (Shower _ _ n) = n

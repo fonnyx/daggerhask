@@ -2,7 +2,7 @@
 -- buffer, perspective-correct textured triangles, and flat 2D drawing.
 module Daggerhask.Raster
   ( Frame (..), newFrame, clearFrame, screenW, screenH, focalX, focalY
-  , Shade (..), V6 (..), drawTri, drawLine
+  , Shade (..), V6 (..), drawTri, drawLine, tintLine, tintSpot
   , putPx, readPx, fillRect, dimRect, blit, drawText, drawTextShadow, drawCentered
   ) where
 
@@ -170,7 +170,35 @@ fillTri (Frame cbuf dbuf) (Shade amb fog fnear ffar) (Texture tw th pix rip)
 -- | Draw a line one pixel wide in a single colour, for things so thin that
 -- triangles would miss every pixel. Nothing right before the eye is drawn.
 drawLine :: Frame -> Shade -> Word8 -> V6 -> V6 -> IO ()
-drawLine (Frame cbuf dbuf) (Shade amb fog fnear ffar) colour (V6 ax ay az _ _ al) (V6 bx by bz _ _ bl)
+drawLine fr@(Frame cbuf dbuf) (Shade amb fog fnear ffar) colour a@(V6 _ _ _ _ _ al) b@(V6 _ _ _ _ _ bl) =
+  alongLine fr a b $ \i iz t -> do
+    let level v = max 0 (min (tableLevels - 1) (truncate (v * fromIntegral (tableLevels - 1)))) :: Int
+        lit = U.unsafeIndex lightTable (level ((al + (bl - al) * t) * amb) * 256 + fromIntegral colour)
+    SM.unsafeWrite cbuf i (U.unsafeIndex fog (level ((1 / iz - fnear) / (ffar - fnear)) * 256 + fromIntegral lit))
+    UM.unsafeWrite dbuf i iz
+
+-- | Tint what is behind a line one pixel wide, through some level of a fog
+-- table. It hides nothing, so whatever is drawn later may still be behind it.
+tintLine :: Frame -> U.Vector Word8 -> Int -> V6 -> V6 -> IO ()
+tintLine fr tint level a b =
+  alongLine fr a b $ \i _ _ -> SM.unsafeModify (fColor fr) (\c -> U.unsafeIndex tint (level * 256 + fromIntegral c)) i
+
+-- | The same for a little square, so many metres wide but at most three pixels.
+tintSpot :: Frame -> U.Vector Word8 -> Int -> Float -> V6 -> IO ()
+tintSpot (Frame cbuf dbuf) tint level width (V6 cx cy cz _ _ _) = when (cz >= 1) $
+  forM_ [y0 .. y0 + size - 1] $ \y -> forM_ [x0 .. x0 + size - 1] $ \x -> when (x >= 0 && y >= 0 && x < screenW && y < screenH) $ do
+    let i = y * screenW + x
+    old <- UM.unsafeRead dbuf i
+    when (1 / cz > old) $ SM.unsafeModify cbuf (\c -> U.unsafeIndex tint (level * 256 + fromIntegral c)) i
+  where
+    size = max 1 (min 3 (round (width * focalX / cz))) :: Int
+    x0 = ffloor (fromIntegral screenW / 2 + focalX * cx / cz) - size `div` 2
+    y0 = ffloor (fromIntegral screenH / 2 - focalY * cy / cz) - size `div` 2
+
+-- | Visit the pixels of a line that nothing nearer covers: which each is, 1/z
+-- there and how far along it is.
+alongLine :: Frame -> V6 -> V6 -> (Int -> Float -> Float -> IO ()) -> IO ()
+alongLine (Frame _ dbuf) (V6 ax ay az _ _ _) (V6 bx by bz _ _ _) visit
   | az < 1 || bz < 1 = pure ()
   | otherwise = forM_ [0 .. n] $ \k -> do
       let t = fromIntegral k / fromIntegral n
@@ -180,15 +208,12 @@ drawLine (Frame cbuf dbuf) (Shade amb fog fnear ffar) colour (V6 ax ay az _ _ al
           iz = along (1 / az) (1 / bz)
       when (x >= 0 && y >= 0 && x < screenW && y < screenH) $ do
         old <- UM.unsafeRead dbuf i
-        when (iz > old) $ do
-          let level v = max 0 (min (tableLevels - 1) (truncate (v * fromIntegral (tableLevels - 1)))) :: Int
-              lit = U.unsafeIndex lightTable (level (along al bl * amb) * 256 + fromIntegral colour)
-          SM.unsafeWrite cbuf i (U.unsafeIndex fog (level ((1 / iz - fnear) / (ffar - fnear)) * 256 + fromIntegral lit))
-          UM.unsafeWrite dbuf i iz
+        when (iz > old) (visit i iz t)
   where
     x0 = fromIntegral screenW / 2 + focalX * ax / az; y0 = fromIntegral screenH / 2 - focalY * ay / az
     x1 = fromIntegral screenW / 2 + focalX * bx / bz; y1 = fromIntegral screenH / 2 - focalY * by / bz
     n = max 1 (ceiling (max (abs (x1 - x0)) (abs (y1 - y0)))) :: Int
+{-# INLINE alongLine #-}
 
 putPx :: Frame -> Int -> Int -> Word8 -> IO ()
 putPx fr x y c

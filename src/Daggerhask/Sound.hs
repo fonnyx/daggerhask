@@ -17,7 +17,7 @@ data Sound
   | DoorCreak | DoorThud | BarsRise | StoneGrind | LeverClunk | TrapClick | SpikesRise | Landing | WaterDrains | Gate
   | CastFire | FireBurst | CastFrost | FrostBurst | CastBlink | CastSight | CastRecall | SpellDrunk
   | Coins | Glass | Drink | Equip | Page | LevelUp | Fanfare
-  | BedDay | BedNight | BedCrypt | BedHearth   -- ^ looping ambience
+  | BedDay | BedNight | BedCrypt | BedHearth | BedRain   -- ^ looping ambience
   deriving (Eq, Ord, Show, Enum, Bounded)
 
 -- | Mono samples in -1..1.
@@ -181,6 +181,9 @@ synth s = case s of
     ++ [ after at (gain 0.16 (echo 0.21 0.5 5 (drip k))) | (k, at) <- zip [0 ..] [1.7, 4.4, 6.1, 9.6] ]))
   -- A low roar, and sparks snapping.
   BedHearth -> finishLoop 0.5 (mix [gain 1.6 (lowpass 220 (lowpass 500 (white 48 bedLength))), gain 0.5 (shape (\t -> let k = ffloor (t * 300) in if hash 49 k 0 > 0.975 then hash 50 k 0 else 0) (highpass 1200 (white 49 bedLength)))])
+  -- A steady hiss, with single drops pattering close by.
+  BedRain -> finishLoop 0.5 (mix [gain 0.5 (highpass 500 (lowpass 3200 (lowpass 4500 (white 66 bedLength)))), gain 0.4 (lowpass 500 (white 67 bedLength))
+    , resonate 1500 900 (U.generate (samples bedLength) (\i -> if hash 68 i 0 > 0.9985 then 4 * hash 69 i 0 else 0))])
   where
     breath = white 28 1.8
     creak = shape (swell 0.1 0.7) (mix [gain 1 (resonate 560 70 pulses), gain 0.8 (resonate 1180 90 pulses), gain 0.4 (resonate 2300 140 pulses)])
