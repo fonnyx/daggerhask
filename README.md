@@ -76,6 +76,56 @@ turn up beside the host, as able as the host is by then. `--host PORT` and `--jo
 - What is sent is not encrypted. It is what the two of you press, and now and then the whole game. After `--host`, while nobody has joined, anyone who can reach the port
   with the same version of the game can. After `--online`, only those with the code can.
 
+## Build on Windows
+
+Nix does not run on Windows, so build with [GHCup](https://www.haskell.org/ghcup/) there, and say yes to its MSYS2 option. Then open the
+MSYS2 UCRT64 shell (`C:\ghcup\msys64\ucrt64.exe`), and run everything below in it. The package list that comes with it is
+out of date, which makes downloads fail with 404 errors, so update it first:
+
+```bash
+pacman -Syu
+```
+
+If that updates MSYS2's core packages, it asks you to close the shell. Do so, open it again and run `pacman -Syu` once more. Then
+install SDL2, `pkg-config` and Git:
+
+```bash
+pacman -S --needed git mingw-w64-ucrt-x86_64-pkgconf mingw-w64-ucrt-x86_64-SDL2
+```
+
+The game needs GHC 9.10 or later, and GHCup may have installed an older one. This gets the series that the Nix build uses. The
+first line is needed again whenever you open the shell anew:
+
+```bash
+export PATH="/c/ghcup/bin:$PATH"
+ghcup install ghc --set 9.12
+cabal update
+```
+
+Get the source and build the game into `dist/`:
+
+```bash
+git clone https://github.com/fonnyx/daggerhask.git
+cd daggerhask
+cabal install exe:daggerhask --installdir=dist --install-method=copy
+```
+
+To play with a friend, both need the same version, so check out the same commit as they have. After fetching a newer one, build again with
+`--overwrite-policy=always` added to the last command.
+
+Wherever this file says `nix run . --`, use `dist/daggerhask.exe` instead:
+
+```bash
+dist/daggerhask.exe --online join
+```
+
+If Windows Firewall asks about it, allow it for the kind of network that you are on. In this shell, Shift+Insert pastes a friend's code, not Ctrl+V. To run
+the game outside this shell, or on another PC, copy the DLLs that it needs into `dist/` as well:
+
+```bash
+ldd dist/daggerhask.exe | grep -i ucrt64 | awk '{print $3}' | xargs -I{} cp {} dist/
+```
+
 ## Develop
 
 ```bash
