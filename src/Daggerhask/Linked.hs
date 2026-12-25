@@ -1,6 +1,6 @@
 -- | Playing with a friend, frame by frame: what is played, seen and heard. The
 -- other half, "Daggerhask.Line", carries the packets.
-module Daggerhask.Linked (Linked, peer, meet, linkUp, setOut, frame, now, news, stuck, apart, view, alone, slipping) where
+module Daggerhask.Linked (Linked, peer, linkUp, setOut, frame, now, news, stuck, apart, view, alone, slipping) where
 
 import qualified Data.Map.Strict as M
 
@@ -20,11 +20,7 @@ data Linked = Linked
 
 data Who = Fellow !Int | Beast !Int deriving (Eq, Ord)
 
--- | Start as one of two players, 0 or 1, in a new game with some seed.
-meet :: Int -> Int -> Linked
-meet self seed = linkUp self w (setOut w seed) where w = buildWorld seed
-
--- | Start from some game that both have.
+-- | Start from some game that both have, as one of the two players in it.
 linkUp :: Int -> World -> Game -> Linked
 linkUp self w g = Linked (linked self w g) M.empty False
 
@@ -94,6 +90,7 @@ view p l = g { gMobs = M.adjust (map creature') (gArea g) (gMobs g), gFellows = 
     creature' m = case slip (Beast (mbId m)) of Just (x, y, z) -> m { mbX = mbX m + x, mbY = mbY m + y, mbZ = mbZ m + z }; _ -> m
     fellow k m = case slip (Fellow k) of Just (x, y, z) -> let q = mePlayer m in m { mePlayer = q { plX = plX q + x, plY = plY q + y, plZ = plZ q + z } }; _ -> m
 
--- | The game as it is for whoever is left when the other has gone.
-alone :: Linked -> (World, Game)
-alone l = (w, g { gFellows = M.empty, gWish = Nothing, gHelping = Nothing }) where (w, g) = now l
+-- | The game as it is for whoever is left when the other has gone, and what they
+-- were like.
+alone :: Linked -> (World, Game, Maybe Member)
+alone l = (w, g', away) where { (w, g) = now l; (away, g') = setAside g }

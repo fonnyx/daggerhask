@@ -33,6 +33,7 @@ library
                       Daggerhask.Interior
                       Daggerhask.Route
                       Daggerhask.Game
+                      Daggerhask.Bond
                       Daggerhask.Line
                       Daggerhask.Linked
                       Daggerhask.Message
@@ -72,7 +73,7 @@ test-suite spec
     type:             exitcode-stdio-1.0
     hs-source-dirs:   test
     main-is:          Spec.hs
-    other-modules:    Linked, Meeting, Party, Trial, Wire
+    other-modules:    Linked, Meeting, Party, Reunion, Trial, Wire
     build-depends:    daggerhask, bytestring, containers, directory, filepath, network, vector
 
 -- Bots that can die, for judging how hard the game is; see the README.

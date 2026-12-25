@@ -5,7 +5,7 @@ module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
-  , Game (..), Member (..), members, party, seenBy, living, downed, join, helpTime, grit, newPlayer, Wish (..), stepAll, homeOf, shotsHere, nobody, Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, potionStrength, healingPace, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
+  , Game (..), Member (..), members, party, seenBy, living, downed, join, setAside, bringBack, keepable, helpTime, grit, newPlayer, Wish (..), stepAll, homeOf, shotsHere, nobody, Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, potionStrength, healingPace, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
   , Guard (..), guardRest, guardWindow, Flow (..), noFlow, followPace, followWindow, committed
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, themeAt, airOf, mobsIn, step, castTime, castCooldown, shotLife
   , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, casting, chanting, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, Creature (..), Body (..), creature, riteTime, reelTime, wolfRetreat, wolvesBold, choices, focusName, questLine

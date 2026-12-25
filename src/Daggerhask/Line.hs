@@ -1,11 +1,9 @@
--- | A line to a friend's machine over the network. One player hosts, which only
--- means that they can be found, and the other joins. From then on both are
--- equals; see "Daggerhask.Rollback".
+-- | A line to a friend's machine over the network, by UDP. Who is there, and
+-- what the two say to each other, is worked out in "Daggerhask.Bond".
 --
--- It goes by UDP, so messages may be lost, late, doubled or out of order.
 -- Nothing is secret, but whoever does not know the number that the two agreed
 -- on when they met cannot meddle.
-module Daggerhask.Line (Line, Role (..), Report (..), usualPort, address, open, listen, tell, silence, close) where
+module Daggerhask.Line (Line, Role (..), usualPort, address, open, listen, tell, hand, handing, hosts, begins, silence, leave, close) where
 
 import Control.Concurrent (ThreadId, forkIO, killThread, threadDelay)
 import Control.Exception (IOException, bracketOnError, try)
@@ -20,34 +18,20 @@ import Network.Socket.ByteString (recvFrom, sendTo)
 import System.IO (IOMode (ReadMode), withBinaryFile)
 import Text.Read (readMaybe)
 
+import Daggerhask.Bond
 import Daggerhask.Message
 import Daggerhask.Rollback (Packet)
 
 data Role
-  = Host !Int !Int      -- ^ on this port, with this seed
+  = Host !Int           -- ^ on this port
   | Join String !Int    -- ^ whoever hosts at this address and port
 
 data Line = Line
   { lnSocket :: Socket
   , lnReader :: ThreadId
   , lnInbox :: IORef (Int, [(SockAddr, B.ByteString)])  -- ^ how many, and latest first
-  , lnStage :: IORef Stage
-  , lnHeard :: IORef Double                      -- ^ when the friend was last heard
+  , lnBond :: IORef (Bond SockAddr)
   }
-
-data Stage
-  = Waiting !Int                          -- ^ for anyone to call, with the seed
-  | Answered !Int !SockAddr !Word64 !Word64  -- ^ the seed, who called, their number and the meeting's
-  | Calling !SockAddr !Word64 !Double     -- ^ whom, with what number, and when last
-  | Meeting !SockAddr !Word64 (Maybe (Word64, Int))  -- ^ with whom, the meeting's number, and what to tell them if they still call
-  | Over
-
-data Report
-  = Met !Int !Int     -- ^ the two have found each other. Which player this is, and the seed of their game
-  | Heard Packet
-  | HungUp            -- ^ the friend hung up
-  | Refused String
-  deriving (Eq, Show)
 
 usualPort :: Int
 usualPort = 27272
@@ -65,78 +49,81 @@ open :: Role -> IO (Either String Line)
 open role = either (Left . explained) Right <$> try (bracketOnError (socket AF_INET Datagram defaultProtocol) N.close start)
   where
     explained e = case role of
-      Host port _ -> "Cannot listen on port " ++ show port ++ ": " ++ show (e :: IOException)
+      Host port -> "Cannot listen on port " ++ show port ++ ": " ++ show (e :: IOException)
       Join host _ -> "Cannot find " ++ host ++ ": " ++ show e
     start sock = do
-      stage <- case role of
-        Host port seed -> Waiting seed <$ bind sock (SockAddrInet (fromIntegral port) 0)
+      bond <- case role of
+        Host port -> hosting <$ bind sock (SockAddrInet (fromIntegral port) 0)
         Join host port -> do
           found <- getAddrInfo (Just defaultHints { addrFamily = AF_INET, addrSocketType = Datagram }) (Just host) (Just (show port))
           to <- case found of
             a : _ -> pure (addrAddress a)
             [] -> ioError (userError "no such address")
           bind sock (SockAddrInet 0 0)
-          (\n -> Calling to n (-1)) <$> anyNumber
+          (`joining` to) <$> anyNumber
       inbox <- newIORef (0, [])
       reader <- forkIO . forever $ try (recvFrom sock 2048) >>= \r -> case r of
         -- Nobody may be listening for a while. Then the latest message is
         -- enough, for it repeats whatever was not yet known to have arrived.
         Right (bytes, from) -> atomicModifyIORef' inbox (\(n, ms) -> (if n >= 256 then (1, [(from, bytes)]) else (n + 1, (from, bytes) : ms), ()))
         Left e -> const (threadDelay 20000) (e :: IOException)
-      Line sock reader inbox <$> newIORef stage <*> (getMonotonicTime >>= newIORef)
+      Line sock reader inbox <$> newIORef bond
 
 anyNumber :: IO Word64
 anyNumber = B.foldl' (\n b -> n * 256 + fromIntegral b) 0 <$> withBinaryFile "/dev/urandom" ReadMode (`B.hGet` 8)
 
 -- | What has come of it since the last time, in the order that it arrived. Call
--- it often, even while nobody is there yet, for it also does the calling.
+-- it often, even while nobody is there, for it also does the calling.
 listen :: Line -> IO [Report]
 listen line = do
-  now <- getMonotonicTime
-  called <- readIORef (lnStage line)
-  case called of
-    Calling to n before | now - before > 0.25 -> send line to (Hello version n) >> writeIORef (lnStage line) (Calling to n now)
-    _ -> pure ()
   ms <- atomicModifyIORef' (lnInbox line) (\(_, ms) -> ((0, []), reverse ms))
-  concat <$> mapM (\(from, bytes) -> maybe (pure []) (got now from) (unpack bytes)) ms
+  reports <- concat <$> mapM (\(from, bytes) -> maybe (pure []) (got from) (unpack bytes)) ms
+  now <- getMonotonicTime
+  (out, bond) <- tick now <$> readIORef (lnBond line)
+  writeIORef (lnBond line) bond
+  reports <$ send line out
   where
-    become = writeIORef (lnStage line)
-    got now from m = readIORef (lnStage line) >>= \stage -> case (stage, m) of
-      (Waiting seed, Hello v n) -> answer seed from v n
-      -- They may have given up and be trying again.
-      (Answered seed to theirs key, Hello v n) | from == to && n == theirs && v == version -> [] <$ send line from (Welcome n key seed)
-                                               | otherwise -> answer seed from v n
-      (Answered seed to theirs key, News k p) | from == to, k == key -> [Met 0 seed, Heard p] <$ (become (Meeting to key (Just (theirs, seed))) >> writeIORef (lnHeard line) now)
-      (Calling to n _, Welcome n' key seed) | from == to, n' == n -> [Met 1 seed] <$ (become (Meeting to key Nothing) >> writeIORef (lnHeard line) now)
-      (Calling to n _, Unlike n') | from == to, n' == n -> [Refused "The two of you have different versions of the game."] <$ become Over
-      (Meeting to key (Just (n, seed)), Hello _ n') | from == to, n' == n -> [] <$ send line to (Welcome n key seed)
-      (Meeting to key _, News k p) | from == to, k == key -> [Heard p] <$ writeIORef (lnHeard line) now
-      (Meeting to key _, Bye k) | from == to, k == key -> [HungUp] <$ become Over
-      _ -> pure []
-    answer seed from v n
-      | v /= version = [] <$ send line from (Unlike n)
-      | otherwise = anyNumber >>= \key -> [] <$ (become (Answered seed from n key) >> send line from (Welcome n key seed))
+    got from m = do
+      now <- getMonotonicTime
+      key <- case m of Hello {} -> anyNumber; _ -> pure 0
+      (reports, out, bond) <- hear key now from m <$> readIORef (lnBond line)
+      writeIORef (lnBond line) bond
+      reports <$ send line out
 
 -- | Failing to send is no worse than a message lost on the way.
-send :: Line -> SockAddr -> Message -> IO ()
-send line to m = void (try (sendTo (lnSocket line) (pack m) to) :: IO (Either IOException Int))
+send :: Line -> [(SockAddr, Message)] -> IO ()
+send line = mapM_ (\(to, m) -> void (try (sendTo (lnSocket line) (pack m) to) :: IO (Either IOException Int)))
 
 tell :: Line -> Packet -> IO ()
-tell line p = readIORef (lnStage line) >>= \stage -> case stage of
-  Meeting to key _ -> send line to (News key p)
-  _ -> pure ()
+tell line p = readIORef (lnBond line) >>= send line . news p
+
+-- | Give the friend a game to go on from, and find out whether it is still on its way.
+hand :: Line -> Reason -> B.ByteString -> IO ()
+hand line why bytes = modifyIORef' (lnBond line) (give why bytes)
+
+handing :: Line -> IO Bool
+handing line = giving <$> readIORef (lnBond line)
+
+-- | Is this the one that can be found?
+hosts :: Line -> IO Bool
+hosts line = isHost <$> readIORef (lnBond line)
+
+-- | See 'begun'.
+begins :: Line -> Bool -> IO ()
+begins line yes = modifyIORef' (lnBond line) (begun yes)
 
 -- | Seconds since the friend was last heard.
 silence :: Line -> IO Double
-silence line = (-) <$> getMonotonicTime <*> readIORef (lnHeard line)
+silence line = silentFor <$> getMonotonicTime <*> readIORef (lnBond line)
+
+-- | Do without the friend, who may come back if this is the host.
+leave :: Line -> IO ()
+leave line = modifyIORef' (lnBond line) forget
 
 -- | Hang up. That is said a few times, as it might get lost.
 close :: Line -> IO ()
 close line = do
-  stage <- readIORef (lnStage line)
-  case stage of
-    Meeting to key _ -> replicateM_ 3 (send line to (Bye key))
-    _ -> pure ()
-  writeIORef (lnStage line) Over
+  bond <- readIORef (lnBond line)
+  replicateM_ 3 (send line (farewell bond))
   killThread (lnReader line)
   N.close (lnSocket line)

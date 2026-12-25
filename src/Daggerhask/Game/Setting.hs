@@ -1,7 +1,7 @@
 -- | Where a game is set: its levels, which crypt it needs, who and what is
 -- there to begin with, and what places are called.
 module Daggerhask.Game.Setting
-  ( buildWorld, worldWith, worldFor, newGame, newPlayer, join, mobsIn, itemsIn, cryptLayout, peopled, placeName, whereabouts
+  ( buildWorld, worldWith, worldFor, newGame, newPlayer, join, setAside, bringBack, keepable, mobsIn, itemsIn, cryptLayout, peopled, placeName, whereabouts
   , neighbours, cryptSpec, themeAt, openSite, cryptName, airOf, menace, grit, nearVillage, here
   ) where
 
@@ -67,6 +67,33 @@ join k p g
       { meArea = gArea g, mePlayer = p { plX = plX at, plY = plY at, plZ = plZ at, plYaw = plYaw at, plPitch = 0, plVelY = 0 }
       , meSwing = Nothing, meFlow = noFlow, meGuard = Guard Nothing 0 0, meCast = Nothing, meLog = [], meScreen = Playing
       , meHurt = 0, meBlink = 0, meMark = Nothing, meTown = gTown g, meHelping = Nothing, meWish = Nothing }
+
+-- | The game without whoever else is in it, for as long as they are away, and
+-- what they were like.
+setAside :: Game -> (Maybe Member, Game)
+setAside g = (snd <$> M.lookupMin (gFellows g), g { gFellows = M.empty, gWish = Nothing, gHelping = Nothing })
+
+-- | Let a friend in, or back in. They turn up where the player is, for much may
+-- have changed since they left. Somebody new is as able as the player, or they
+-- would be of little help in the middle of a game.
+bringBack :: Maybe Member -> Game -> Game
+bringBack away g
+  | not (M.null (gFellows g)) = g
+  | otherwise = begun (seenBy (gSelf g) (begun (seenBy k (join k (maybe new mePlayer away) g))))
+  where
+    k = if gSelf g == 0 then 1 else 0
+    p = gPlayer g
+    new = p { plHealth = plMaxHealth p, plFatigue = plMaxFatigue p, plMagicka = plMaxMagicka p, plHealing = 0, plSight = False }
+    begun h | gSelf h == k = h { gScreen = if fmap meScreen away == Just Slain then Slain else Playing, gMark = away >>= meMark >>= lasting, gPlayer = (gPlayer h) { plHealing = 0 } }
+            | otherwise = h { gScreen = if gScreen h == Title then Playing else gScreen h }
+    -- The last crypt that they knew may be another one by now.
+    lasting m = if mkArea m == Crypt then Nothing else Just m
+
+-- | The game as it should be kept, with nobody in the middle of a menu. Those who have
+-- fallen stay down.
+keepable :: Game -> Game
+keepable g = asEach (party g) up g { gWish = Nothing, gFellows = M.map (\m -> m { meWish = Nothing }) (gFellows g) }
+  where up h = if gScreen h == Slain then h else h { gScreen = Playing }
 
 -- | A level's creatures and loot as they are before anyone disturbs them.
 mobsIn :: CryptSpec -> Level -> [Mob]

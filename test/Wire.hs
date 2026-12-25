@@ -42,7 +42,7 @@ converse line ticks act mind (a, b) w g = iterate onward (Two 0 (side a, side b)
         (y', toA) = turn b a y
         out = toB ++ toA
         turn me friend s
-          | ticks me t = (done, [(friend, pack (News 0 (packet (sdPeer done))))])
+          | ticks me t = (done, [(friend, pack (News 0 1 (packet (sdPeer done))))])
           | otherwise = (s, [])
           where
             peer = receive [ read' p | (at, to, p) <- mail, to == me, at <= t ] (sdPeer s)
@@ -50,7 +50,7 @@ converse line ticks act mind (a, b) w g = iterate onward (Two 0 (side a, side b)
             done = case play inp peer of
               (True, p) -> s { sdPeer = p, sdMind = mind', sdDid = IM.insert (played peer) inp (sdDid s) }
               (False, p) -> s { sdPeer = p, sdWaits = sdWaits s + 1 }
-    read' bytes = case unpack bytes of Just (News _ p) -> p; _ -> error "wire: a packet that cannot be read"
+    read' bytes = case unpack bytes of Just (News _ _ p) -> p; _ -> error "wire: a packet that cannot be read"
     -- What arrives while a side's clock stands still is there when it next looks.
     delivered t i (to, p)
       | luck 0 < lnLoss line || t >= fst (lnCut line) && t < snd (lnCut line) = []

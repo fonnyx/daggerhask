@@ -28,16 +28,22 @@ nix run . -- --host
 nix run . -- --join ADDRESS
 ```
 
-It makes no difference who starts first, or who hosts: once the game is running, both are equals. `--host PORT` and
-`--join ADDRESS:PORT` use another port than 27272, and `--seed N` goes with `--host`.
+It makes no difference who starts first. Whoever hosts can play on alone meanwhile, and the friend can join at any time: they
+turn up beside the host, as able as the host is by then. `--host PORT` and `--join ADDRESS:PORT` use another port than 27272, and
+`--seed N` goes with `--host`.
 
 - The host must be reachable by UDP on that port, by IPv4. In the same house that just works. Over the internet, either forward the
   port in the host's router, or put both machines on a private network such as Tailscale or WireGuard.
 - Both need the same version of the game, built from the same source. If not, whoever joins is told.
+- F5 saves the game with both of you in it, on your own machine only. It is kept apart from games that you play alone, as `together`
+  beside `quicksave`. F9 loads it for both. To go on another day, whoever has it hosts, presses F9, and the other joins.
+- When both have been slain, either can press Enter to start over, or F9.
 - If the line breaks, both games stop, and go on by themselves when it is back. After five seconds you can also go on alone.
-- If one leaves, the other plays on alone, and can save from then on.
-- A game with a friend always starts anew. It cannot be saved or loaded yet, nor started over when both have been slain.
-- What is sent is not encrypted. It is only what the two of you press.
+- If either program ends or crashes, start it again in the same way as before. As long as the other is still running, the game goes on
+  from there. Whoever was away is as they were when they left, and turns up beside the other.
+- If whoever joined goes on alone, they hang up, and have to start with `--join` again to come back. They then play the host's game, not their own.
+- What is sent is not encrypted. It is what the two of you press, and now and then the whole game. While nobody has joined, anyone who can reach the port
+  with the same version of the game can.
 
 ## Develop
 
@@ -75,7 +81,7 @@ Two linked copies of a game keep in step by rollback, in `Daggerhask.Rollback`. 
 neither copy is in charge. Each sends the other only what its player does, guesses what the friend is doing
 until it hears, and goes back to play again from the first wrong guess. What you do
 yourself never waits. If nothing has been heard for half a second, both stop until the line is back. Once a second the two compare
-checksums, and notice if they have come apart, though nothing mends that yet.
+checksums. If they have come apart the host gives its game to the other, at most once in five seconds. That should never happen, and is always a fault to look into.
 
 This only works if both copies work out exactly the same, so:
 
@@ -93,13 +99,17 @@ Around that core:
 
 - `Daggerhask.Message` packs what is sent, about 200 bytes 60 times a second. It throws away anything that is not exactly right, and
   holds a fingerprint of all of `src`, by which two games tell whether their rules are the same.
-- `Daggerhask.Line` is the real line, over UDP: how the two find each other, and how they hang up.
+- `Daggerhask.Bond` is how the two find each other, hang up and meet again. Whenever they need to start from the same game, one gives it
+  to the other whole, as it would be saved, in about a dozen parts. That begins a new round, and packets of any other round are dropped. It serves for joining, loading, starting over,
+  coming back and mending alike. If both give a game at once, the host's counts.
+- `Daggerhask.Line` carries that over UDP.
 - `Daggerhask.Linked` ties it to a frame of the game. A friend who has to be put right glides to where they really are, and
   what they did a moment ago is heard once it is known. Nothing but input may change a linked game, so
   `app/Main.hs` keeps messages of its own, such as the volume, outside it.
 - Friends are painted in `Daggerhask.Sprites`, with their armour, weapon and what they are doing, seen from four sides.
 
-`test/Meeting.hs` checks these, partly with real sockets on this machine.
+`test/Meeting.hs` checks these, partly with real sockets on this machine, and `test/Reunion.hs` lets the two lose, leave and find each
+other again over a pretend network.
 
 ## Balance
 

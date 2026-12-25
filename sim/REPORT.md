@@ -85,6 +85,9 @@ leave the crypt. The bars are of few outings, so only the trend counts. A step t
 Two real copies of the program, with made-up input and a relay in between, were also run at 100 ms with 3% lost and the line cut for three
 seconds. Both stopped at the same step, went on by themselves, and every checksum that could be compared was the same.
 
+So were joining midway, saving, loading, starting over, going on alone during a cut, killing either program and starting it again, and
+making one of the two work something out wrong on purpose, which was mended within two seconds.
+
 ## Bugs that the bots found
 
 All are fixed, and have tests. The first two fixes alone changed neither the health lost in each job nor the time taken.

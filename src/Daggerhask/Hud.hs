@@ -72,7 +72,7 @@ drawHud world fr g = case gScreen g of
     if null (living g)
       then do
         drawCentered fr 84 (col Red 12) (if length (party g) > 1 then "You have all been slain." else "You have been slain.")
-        drawCentered fr 104 dimText (if length (party g) > 1 then "[Esc] Quit" else "[F9] Load last save     [Enter] New game")
+        drawCentered fr 104 dimText "[F9] Load last save     [Enter] New game"
       else do
         drawCentered fr 84 (col Red 12) "You have fallen."
         drawCentered fr 104 dimText "The others can still help you up.     [Esc] Quit"
@@ -82,7 +82,7 @@ drawHud world fr g = case gScreen g of
     panel fr 54 70 212 60
     drawCentered fr 80 gold "Leave the game?"
     drawCentered fr 96 parchment (if length (party g) > 1 then "Your friend will go on without you." else "What you have not saved will be lost.")
-    drawCentered fr 113 dimText (if length (party g) > 1 then "[Enter] Quit   [Esc] Go back" else "[Enter] Quit   [F5] Save   [Esc] Go back")
+    drawCentered fr 113 dimText "[Enter] Quit   [F5] Save   [Esc] Go back"
     messages
   Victory -> do
     panel fr 34 58 252 76

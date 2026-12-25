@@ -6,10 +6,11 @@ import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, ta
 import Control.Exception (evaluate, finally)
 import Control.Monad (foldM, forM, forM_, unless, void, when)
 import qualified Data.ByteString as B
+import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Internal as BI
 import Data.Bits (shiftL, shiftR, (.|.))
 import Data.IORef
-import Data.Maybe (listToMaybe, mapMaybe)
+import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import qualified Data.Vector.Storable.Mutable as SM
 import qualified Data.Vector.Unboxed as U
 import Data.Word (Word32, Word8)
@@ -28,13 +29,17 @@ import Text.Read (readMaybe)
 import Daggerhask.Cues
 import Daggerhask.Game
 import Daggerhask.Hud
+import Daggerhask.Line (Line)
 import qualified Daggerhask.Line as Line
+import Daggerhask.Bond (Report (..))
 import Daggerhask.Linked (Linked)
 import qualified Daggerhask.Linked as Linked
 import Daggerhask.Pace (Pace, begin, glimpse, pace, putBack, stepTime)
+import Daggerhask.Message (Reason (..))
 import Daggerhask.Palette
 import Daggerhask.Raster
 import Daggerhask.Render
+import Daggerhask.Rollback (Packet, settled)
 import Daggerhask.Save
 import Daggerhask.Sound (Cue, isBed, wave)
 import Daggerhask.World (Level (..))
@@ -50,7 +55,7 @@ main = do
   case args of
     [] -> play defaultSeed Nothing
     ["--seed", s] | Just n <- readMaybe s -> play n Nothing
-    "--host" : more | Just (port, seed) <- hosting more -> play seed (Just (Line.Host port seed))
+    "--host" : more | Just (port, seed) <- hosting more -> play seed (Just (Line.Host port))
     ["--join", at] | Just (host, port) <- Line.address at -> play defaultSeed (Just (Line.Join host port))
     "--screenshots" : dir : names -> screenshots dir names
     ["--bench"] -> bench
@@ -143,8 +148,13 @@ toRGBA fr hurt blink = BI.create (screenW * screenH * 4) $ \ptr -> do
 
 -- Saves -----------------------------------------------------------------------
 
-savePath :: IO FilePath
-savePath = (</> "quicksave") <$> getXdgDirectory XdgData "daggerhask"
+-- | A game that has a friend in it is kept apart from those played alone.
+savePath :: Bool -> IO FilePath
+savePath shared = (</> (if shared then "together" else "quicksave")) <$> getXdgDirectory XdgData "daggerhask"
+
+-- | The last game saved with a friend, or else the last one alone.
+lastSaved :: Bool -> IO Loaded
+lastSaved shared = savePath shared >>= loadFrom >>= \r -> if shared && r == Missing then lastSaved False else pure r
 
 -- Interactive play --------------------------------------------------------------
 
@@ -152,29 +162,33 @@ data Session = Session
   { ssWorld :: World
   , ssGame, ssBefore :: Game  -- ^ now, and one step earlier
   , ssPace :: Pace, ssDrag :: Drag, ssVolume :: Int
-  , ssBond :: Bond
+  , ssLine :: Maybe Line
+  -- | What is played with a friend. Their game must stay the same as this one,
+  -- so then nothing but input may change it.
+  , ssLinked :: Maybe Linked
+  , ssAway :: Maybe Member            -- ^ a friend who has left, as they were
+  , ssCalling :: Maybe String         -- ^ for whoever joins and has no game yet, what there is to say meanwhile
   , ssTold :: Maybe (Double, String)  -- ^ seconds to go on showing something that is no part of the game
+  , ssMended :: Double                -- ^ seconds since the two games last had to be made the same
   }
-
--- | Whether this is played with a friend. Their game must stay the same as this
--- one, so then nothing but input may change it.
-data Bond
-  = Solo
-  | Awaited Line.Line String  -- ^ and what there is to say meanwhile
-  | Bonded Line.Line Linked
 
 -- | Start from some game.
 opened :: World -> Game -> Int -> Session
-opened w g volume = Session w g g begin noDrag volume Solo Nothing
+opened w g volume = Session { ssWorld = w, ssGame = g, ssBefore = g, ssPace = begin, ssDrag = noDrag, ssVolume = volume
+  , ssLine = Nothing, ssLinked = Nothing, ssAway = Nothing, ssCalling = Nothing, ssTold = Nothing, ssMended = 0 }
+
+-- | Go on from another game in the same session, alone.
+turnedTo :: World -> Game -> Session -> Session
+turnedTo w g s = (opened w g (ssVolume s)) { ssLine = ssLine s, ssAway = ssAway s }
+
+-- | Go on from a game that both have, as whoever sees it like this.
+linkedIn :: World -> Game -> Session -> Session
+linkedIn w g s = (turnedTo w g s) { ssLinked = Just (Linked.linkUp (gSelf g) w g), ssAway = Nothing }
 
 play :: Int -> Maybe Line.Role -> IO ()
 play seed role = do
   -- Before there is a window, so that whatever is wrong can be read at once.
-  bond <- case role of
-    Nothing -> pure Solo
-    Just r -> Line.open r >>= either die (\l -> pure (Awaited l (case r of
-      Line.Host port _ -> "Waiting for your friend on port " ++ show port
-      Line.Join _ _ -> "Calling your friend")))
+  line <- maybe (pure Nothing) (fmap Just . (either die pure =<<) . Line.open) role
   SDL.initialize [SDL.InitVideo]
   window <- SDL.createWindow "Daggerhask" SDL.defaultWindow { SDL.windowInitialSize = SDL.V2 1280 960, SDL.windowResizable = True }
   renderer <- SDL.createRenderer window (-1) SDL.defaultRenderer { SDL.rendererType = SDL.AcceleratedVSyncRenderer }
@@ -186,7 +200,10 @@ play seed role = do
   warmUp assets
   audio <- openAudio
   fr <- newFrame
-  session <- newIORef (opened world0 (newGame world0 seed) 7) { ssBond = bond }
+  session <- newIORef (opened world0 (newGame world0 seed) 7)
+    { ssLine = line
+    , ssCalling = case role of Just (Line.Join _ _) -> Just calling; _ -> Nothing
+    , ssTold = case role of Just (Line.Host port) -> Just (20, "Your friend can join you on port " ++ show port ++ "."); _ -> Nothing }
   worn <- newIORef []
   -- SDL.time counts from boot, so it must stay a Double: after days of uptime
   -- a Float can no longer resolve the length of a frame.
@@ -204,9 +221,7 @@ play seed role = do
         when (garb g /= before) $ writeIORef worn (garb g) >> void (forkIO (dress assets (garb g)))
         _ <- SDL.setMouseLocationMode (if gScreen g == Playing then SDL.RelativeLocation else SDL.AbsoluteLocation)
         renderView assets (ssWorld s) fr (realToFrac (now - start)) g
-        case ssBond s of
-          Awaited _ how -> drawWaiting fr g how
-          _ -> drawHud (ssWorld s) fr g
+        maybe (drawHud (ssWorld s) fr g) (drawWaiting fr g) (ssCalling s)
         when (lost > 0.7) $ drawNotice fr ("Waiting for your friend..." : [ "[Enter] Go on alone     [Esc] Quit" | lost > givenUp ])
         pixels <- toRGBA fr (gHurt g) (blinkFlash g)
         _ <- SDL.updateTexture target Nothing pixels (fromIntegral (screenW * 4))
@@ -219,7 +234,7 @@ play seed role = do
         SDL.present renderer
         unless (quit || SDL.QuitEvent `elem` events) (loop now)
   loop start
-  readIORef session >>= hangUp
+  readIORef session >>= mapM_ Line.close . ssLine
   mapM_ closeAudio audio
   SDL.destroyWindow window
   SDL.quit
@@ -233,28 +248,18 @@ play seed role = do
 pictured :: Session -> Game
 pictured s = g { gLog = take 4 (maybe id (:) told (gLog g)) }
   where
-    g = case ssBond s of
-      Bonded _ l -> Linked.view (ssPace s) l
-      _ -> glimpse False (ssPace s) (ssBefore s) (ssGame s)
-    told = case ssBond s of
-      Bonded _ l | Linked.apart l -> Just (1, "The two games no longer match.")
-      _ -> (\(t, msg) -> (realToFrac t, msg)) <$> ssTold s
+    g = maybe (glimpse False (ssPace s) (ssBefore s) (ssGame s)) (Linked.view (ssPace s)) (ssLinked s)
+    told = (\(t, msg) -> (realToFrac t, msg)) <$> ssTold s
 
 -- | For how many seconds the friend has not been heard, if the game stands still.
 outOfReach :: Session -> IO Double
-outOfReach s = case ssBond s of
-  Bonded line l | Linked.stuck l -> Line.silence line
+outOfReach s = case (ssLine s, ssLinked s) of
+  (Just line, Just l) -> Line.handing line >>= \busy -> if busy || Linked.stuck l then Line.silence line else pure 0
   _ -> pure 0
 
 -- | After so many seconds of that, the player may do something about it.
 givenUp :: Double
 givenUp = 5
-
-hangUp :: Session -> IO ()
-hangUp s = case ssBond s of
-  Solo -> pure ()
-  Awaited line _ -> Line.close line
-  Bonded line _ -> Line.close line
 
 keyDown :: SDL.EventPayload -> Maybe SDL.Scancode
 keyDown (SDL.KeyboardEvent e)
@@ -273,21 +278,57 @@ moveTo w g
 dug :: World -> IO ()
 dug w = void (forkIO (mapM_ evaluate (lvChunksNear (wCrypt w) 0 0 0)))
 
+-- | Give the friend a game to go on from, and go on from it as well.
+handOver :: Line -> Reason -> World -> Game -> Session -> IO Session
+handOver line why w g s = do
+  Line.hand line why (BC.pack (show g))
+  (\w' -> linkedIn w' g s) <$> moveTo w g
+
+-- | What whoever joins gets to see while nobody answers.
+calling :: String
+calling = "Calling your friend"
+
+-- | Take in what came over the line. Gives the packets that are still of use.
+attend :: Line -> Session -> IO (Session, [Packet])
+attend line s0 = do
+  Line.begins line (gScreen (ssGame s0) /= Title)
+  reports <- Line.listen line
+  fmap reverse <$> foldM taken (s0, []) reports
+  where
+    tell s msg = s { ssTold = Just (4, msg) }
+    taken (s, ps) r = case r of
+      Heard p -> pure (s, p : ps)
+      -- Also when they had to start their program again, and are still in the game.
+      Met True -> (\s' -> (tell s' "Your friend is here.", [])) <$> handOver line Joining (ssWorld s) (if gScreen (ssGame s) == Title then Linked.setOut (ssWorld s) (gSeed (ssGame s)) else bringBack (ssAway s) (ssGame s)) s
+      Met False -> pure (s { ssCalling = "Your friend is getting the game ready" <$ ssCalling s }, [])
+      Given why bytes | Just g <- readSave (BC.unpack bytes), k : _ <- [ k | k <- party g, k /= gSelf g ] -> do
+        let g' = seenBy k g
+        w <- moveTo (ssWorld s) g'
+        pure (tell (linkedIn w g' s) (case why of
+          Joining -> "Your friend is here."
+          Reloading -> "Your friend has loaded a saved game."
+          StartingOver -> "Your friend has started a new game."
+          Mending -> "The two games had come apart, and are the same again."), [])
+      Given _ _ -> pure (tell s "Your friend's game cannot be read.", ps)
+      -- Whoever was called is gone, but whoever hosts can be called again.
+      HungUp | Just l <- ssLinked s -> pure (tell (parted l s) "Your friend has left.", [])
+             | otherwise -> pure (s { ssCalling = calling <$ ssCalling s }, [])
+      Refused why -> pure (if ssCalling s /= Nothing then s { ssCalling = "Press Esc to quit" <$ ssCalling s, ssTold = Just (3600, why) } else tell s why, ps)
+
+-- | Alone again, for now.
+parted :: Linked -> Session -> Session
+parted l s = (turnedTo w g s) { ssAway = away } where (w, g, away) = Linked.alone l
+
 -- | Advance the session one frame. Returns whether to quit, and new sounds.
 update :: IORef Session -> Double -> [SDL.EventPayload] -> [SDL.Scancode] -> IO (Bool, [Cue])
 update ref dt events pressed = do
   s <- readIORef ref
-  case ssBond s of
-    Awaited line _ -> (SDL.ScancodeEscape `elem` pressed, []) <$ (Line.listen line >>= mapM_ (meeting line))
-    _ -> playing ref dt events pressed
-  where
-    meeting line r = modifyIORef' ref $ \s -> case (r, ssBond s) of
-      (Line.Met self seed, _) | l <- Linked.meet self seed, (w, g) <- Linked.now l -> (opened w g (ssVolume s)) { ssBond = Bonded line l, ssTold = Just (4, "Your friend is here.") }
-      (Line.Refused why, _) -> s { ssBond = Awaited line "Press Esc to quit", ssGame = (ssGame s) { gLog = [(1, why)] } }
-      _ -> s
+  (s', ps) <- maybe (pure (s, [])) (`attend` s) (ssLine s)
+  writeIORef ref s' { ssTold = ssTold s' >>= \(t, msg) -> if t > dt then Just (t - dt, msg) else Nothing, ssMended = ssMended s' + dt }
+  if ssCalling s' /= Nothing then pure (SDL.ScancodeEscape `elem` pressed, []) else playing ref ps dt events pressed
 
-playing :: IORef Session -> Double -> [SDL.EventPayload] -> [SDL.Scancode] -> IO (Bool, [Cue])
-playing ref dt events pressed = do
+playing :: IORef Session -> [Packet] -> Double -> [SDL.EventPayload] -> [SDL.Scancode] -> IO (Bool, [Cue])
+playing ref packets dt events pressed = do
   s <- readIORef ref
   held <- SDL.getKeyboardState
   buttons <- SDL.getMouseButtons
@@ -319,45 +360,61 @@ playing ref dt events pressed = do
       turning = (axis SDL.ScancodeRight SDL.ScancodeLeft * 2.2, axis SDL.ScancodeUp SDL.ScancodeDown * 1.4)
       (due, pace') = pace dt turning input (ssPace s)
       settle h = writeIORef ref s { ssVolume = volume, ssGame = h, ssBefore = h, ssPace = begin, ssDrag = drag }
-      restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (opened w h (ssVolume s))
+      restart w0 h = moveTo w0 h >>= \w -> writeIORef ref (turnedTo w h s)
       volume = max 0 (min 10 (ssVolume s + (if hit SDL.ScancodeEquals then 1 else 0) - (if hit SDL.ScancodeMinus then 1 else 0)))
       -- One step, and what is heard of it.
       onward (w, _, h, cues) i = let h' = step w stepTime i h in (\w' -> (w', h, h', cues ++ cuesBetween w h h')) <$> moveTo w h'
       quiet = ([] <$)
-      -- With a friend. Going on alone starts from what there is by then.
-      together line l = do
-        reports <- Line.listen line
-        lost <- outOfReach s
-        let (cues, unplayed, l') = Linked.frame dt [ p | Line.Heard p <- reports ] due l
-            (w, h) = Linked.now l'
-            told | hit SDL.ScancodeF5 || hit SDL.ScancodeF9 = Just (3, "A game with a friend cannot be saved or loaded.")
-                 | volume /= ssVolume s = Just (3, "Volume " ++ show volume)
-                 | otherwise = case ssTold s of Just (t, msg) | t > dt -> Just (t - dt, msg); _ -> Nothing
-            alone msg = do
-              Line.close line
-              let (w', h') = Linked.alone l'
-              writeIORef ref (opened w' (note msg h') volume)
-        when (wSpec w /= wSpec (ssWorld s)) (dug w)
-        cues <$ if Line.HungUp `elem` reports then alone "Your friend has left."
-          else if lost > givenUp && hit SDL.ScancodeReturn then alone "You go on alone."
-          else do
-            unless (null due) (Line.tell line (Linked.news l'))
-            writeIORef ref s { ssWorld = w, ssGame = h, ssVolume = volume, ssPace = putBack unplayed pace', ssDrag = drag, ssBond = Bonded line l', ssTold = told }
+      -- Played with a friend now, or kept for one.
+      shared = isJust (ssLine s) || ssAway s /= Nothing
+      saving = hit SDL.ScancodeF5 && gScreen g `elem` [Playing, Leaving]
+      over = gScreen g == Slain && null (living g) && hit SDL.ScancodeReturn
+      keep h = savePath shared >>= (`saveTo` keepable h) >>= \ok -> pure (if ok then "Game saved." else "The game could not be saved.")
+      none = "There is no saved game to load."
+      damaged = "The saved game is damaged, and cannot be loaded."
+      told msg s' = s' { ssTold = Just (3, msg) }
+
+      -- With a friend. Whatever is said must stay out of the game.
+      together line l
+        | hit SDL.ScancodeF9 = quiet $ lastSaved True >>= \r -> case r of
+            Loaded h -> handOver line Reloading (ssWorld s) (bringBack friend h) s >>= writeIORef ref . told "Game loaded."
+            Missing -> writeIORef ref (told none s)
+            Damaged -> writeIORef ref (told damaged s)
+        | over = quiet $ let w = buildWorld (gSeed g) in handOver line StartingOver w (seenBy (gSelf g) (Linked.setOut w (gSeed g))) s >>= writeIORef ref
+        | otherwise = do
+            lost <- outOfReach s
+            busy <- Line.handing line
+            hosts <- Line.hosts line
+            msg <- if saving then Just <$> keep (snd (settled (Linked.peer l))) else pure (if volume /= ssVolume s then Just ("Volume " ++ show volume) else Nothing)
+            -- Until the friend has the game that this one starts from, it waits.
+            let (cues, unplayed, l') = if busy then ([], [], l) else Linked.frame dt packets due l
+                (w, h) = Linked.now l'
+                s' = maybe id told msg s { ssWorld = w, ssGame = h, ssVolume = volume, ssPace = if busy then begin else putBack unplayed pace', ssDrag = drag, ssLinked = Just l' }
+            when (wSpec w /= wSpec (ssWorld s)) (dug w)
+            unless (busy || null due) (Line.tell line (Linked.news l'))
+            cues <$ if lost > givenUp && hit SDL.ScancodeReturn
+              then do
+                if hosts then Line.leave line else Line.close line
+                writeIORef ref (told "You go on alone." (parted l' s') { ssLine = if hosts then Just line else Nothing })
+              else if Linked.apart l' && hosts && not busy && ssMended s > 5
+                then handOver line Mending w h s' >>= writeIORef ref . told "The two games had come apart, and are the same again."
+                else writeIORef ref s'
+        where friend = fst (setAside g)
   lost <- outOfReach s
-  cues <- case ssBond s of
-   Bonded line l -> together line l
+  cues <- case (ssLine s, ssLinked s) of
+   (Just line, Just l) -> together line l
    _ -> if hit SDL.ScancodeF9
-    then quiet $ savePath >>= loadFrom >>= \r -> case r of
-      Loaded h -> restart (ssWorld s) (note "Game loaded." h)
-      Missing -> settle (note "There is no saved game to load." g)
-      Damaged -> settle (note "The saved game is damaged, and cannot be loaded." g)
-    else if hit SDL.ScancodeF5 && gScreen g `elem` [Playing, Leaving]
-      then quiet $ savePath >>= (`saveTo` g { gScreen = Playing }) >>= \ok -> settle (note (if ok then "Game saved." else "The game could not be saved.") g)
-      else if gScreen g == Slain && null (living g) && hit SDL.ScancodeReturn
+    then quiet $ lastSaved shared >>= \r -> case r of
+      Loaded h | (away, h') <- setAside h -> restart (ssWorld s) (note "Game loaded." h') >> modifyIORef' ref (\s' -> s' { ssAway = away })
+      Missing -> settle (note none g)
+      Damaged -> settle (note damaged g)
+    else if saving
+      then quiet $ keep (if ssAway s == Nothing then g else bringBack (ssAway s) g) >>= \msg -> settle (note msg g)
+      else if over
         then quiet $ let w = buildWorld (gSeed g) in restart w (newGame w (gSeed g))
         else do
           (w, before, after, cues) <- foldM onward (ssWorld s, ssBefore s, g, []) due
-          let told = if volume /= ssVolume s then note ("Volume " ++ show volume) else id
-          cues <$ writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = told after, ssBefore = before, ssPace = pace', ssDrag = drag }
+          let louder = if volume /= ssVolume s then note ("Volume " ++ show volume) else id
+          cues <$ writeIORef ref s { ssWorld = w, ssVolume = volume, ssGame = louder after, ssBefore = before, ssPace = pace', ssDrag = drag }
   -- In the middle of a game Escape only asks; see 'Leaving'.
   pure (hit SDL.ScancodeEscape && (gScreen g `elem` [Title, Slain] || lost > givenUp) || hit SDL.ScancodeReturn && gScreen g == Leaving, cues)

@@ -2,7 +2,7 @@
 -- | What two linked games say to each other, packed small enough for one
 -- datagram each. They come from outside, so whatever is not exactly as it should
 -- be is thrown away.
-module Daggerhask.Message (Message (..), pack, unpack, version, largest) where
+module Daggerhask.Message (Message (..), Reason (..), pack, unpack, version, largest, partSize) where
 
 import Control.Monad (guard, replicateM, unless)
 import Data.Binary.Get
@@ -10,6 +10,7 @@ import Data.Binary.Put
 import Data.Bits (setBit, shiftR, testBit)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Lazy as BL
+import qualified Data.IntSet as IS
 import Data.Maybe (isJust)
 import Data.Word (Word32, Word64)
 
@@ -18,12 +19,19 @@ import Daggerhask.Game
 import Daggerhask.Rollback (Packet (..))
 
 data Message
-  = Hello !Word64 !Word64        -- ^ from whoever joins: their 'version', and a number that they made up
-  | Welcome !Word64 !Word64 !Int  -- ^ from the host: that number, one for this meeting, and the seed of the game
-  | Unlike !Word64               -- ^ from the host: that number again, as their versions differ
-  | News !Word64 !Packet         -- ^ with the meeting's number
+  = Hello !Word64 !Word64 !Bool    -- ^ from whoever joins: their 'version', a number that they made up, and whether they have a game to go on with
+  | Welcome !Word64 !Word64 !Bool  -- ^ from the host: that number, one for this meeting, and whether it is up to the caller to give the game
+  | Unlike !Word64                 -- ^ from the host: the caller's number, as their versions differ
+  -- From here on, all begin with the meeting's number.
+  | News !Word64 !Int !Packet      -- ^ in some round
+  | Part !Word64 !Int !Reason !Int !Int !B.ByteString  -- ^ of the game that a round starts from: why there is one, how many parts, and which this is
+  | Got !Word64 !Int !IS.IntSet    -- ^ the parts of a round's game that have arrived
   | Bye !Word64
   deriving (Eq, Show)
+
+-- | Why a new round begins.
+data Reason = Joining | Reloading | StartingOver | Mending
+  deriving (Eq, Show, Enum, Bounded)
 
 -- | Differs between any two versions of the game's code. Two games stay alike
 -- only if they go by the very same rules.
@@ -34,13 +42,25 @@ version = $(fingerprint "src")
 largest :: Int
 largest = 1232
 
+-- | Bytes of a game in one message, and how many of those a game may take. Real
+-- ones need about twenty.
+partSize, mostParts :: Int
+partSize = 1100
+mostParts = 1000
+
 pack :: Message -> B.ByteString
 pack m = BL.toStrict . runPut $ putByteString "DGHK" >> case m of
-  Hello v n -> putWord8 0 >> putWord64le v >> putWord64le n
-  Welcome n k seed -> putWord8 1 >> putWord64le n >> putWord64le k >> putInt64le (fromIntegral seed)
+  Hello v n has -> putWord8 0 >> putWord64le v >> putWord64le n >> whether has
+  Welcome n k lead -> putWord8 1 >> putWord64le n >> putWord64le k >> whether lead
   Unlike n -> putWord8 2 >> putWord64le n
-  News k p -> putWord8 3 >> putWord64le k >> putPacket p
+  News k r p -> putWord8 3 >> putWord64le k >> count r >> putPacket p
+  Part k r why n i bytes -> putWord8 5 >> putWord64le k >> count r >> putWord8 (fromIntegral (fromEnum why)) >> short n >> short i >> short (B.length bytes) >> putByteString bytes
+  Got k r there -> putWord8 6 >> putWord64le k >> count r >> let n = maybe 0 ((+ 1) . fst) (IS.maxView there) in short n >> mapM_ (\i -> putWord8 (foldl setBit 0 [ b | b <- [0 .. 7], IS.member (8 * i + b) there ])) [0 .. (n + 7) `div` 8 - 1]
   Bye k -> putWord8 4 >> putWord64le k
+  where
+    whether yes = putWord8 (if yes then 1 else 0)
+    short = putWord16le . fromIntegral
+    count = putWord32le . fromIntegral
 
 unpack :: B.ByteString -> Maybe Message
 unpack bytes
@@ -54,12 +74,30 @@ unpack bytes
       guard (magic == "DGHK")
       kind <- getWord8
       case kind of
-        0 -> Hello <$> getWord64le <*> getWord64le
-        1 -> Welcome <$> getWord64le <*> getWord64le <*> (fromIntegral <$> getInt64le)
+        0 -> Hello <$> getWord64le <*> getWord64le <*> whether
+        1 -> Welcome <$> getWord64le <*> getWord64le <*> whether
         2 -> Unlike <$> getWord64le
-        3 -> News <$> getWord64le <*> getPacket
+        3 -> News <$> getWord64le <*> number <*> getPacket
         4 -> Bye <$> getWord64le
+        5 -> do
+          k <- getWord64le; r <- number
+          why <- getWord8 >>= \w -> guard (fromIntegral w <= fromEnum (maxBound :: Reason)) >> pure (toEnum (fromIntegral w))
+          n <- short; i <- short
+          guard (n <= mostParts && i < n)
+          content <- short >>= \size -> guard (size <= partSize) >> getByteString size
+          pure (Part k r why n i content)
+        6 -> do
+          k <- getWord64le; r <- number
+          n <- short
+          guard (n <= mostParts)
+          bits <- replicateM ((n + 7) `div` 8) getWord8
+          pure (Got k r (IS.fromDistinctAscList [ i | (j, w) <- zip [0 ..] bits, b <- [0 .. 7], testBit w b, let i = 8 * j + b, i < n ]))
         _ -> fail "no such message"
+    whether = getWord8 >>= \w -> guard (w <= 1) >> pure (w == 1)
+    short = fromIntegral <$> getWord16le :: Get Int
+
+number :: Get Int
+number = getWord32le >>= \n -> guard (n < 2 ^ (31 :: Int)) >> pure (fromIntegral n)
 
 putPacket :: Packet -> Put
 putPacket p = do
@@ -70,12 +108,11 @@ putPacket p = do
 
 getPacket :: Get Packet
 getPacket = do
-  from <- count; heard <- count; now <- count; ahead <- getFloatle
+  from <- number; heard <- number; now <- number; ahead <- getFloatle
   guard (abs ahead < 1e6)
-  sums <- getWord8 >>= \n -> guard (n <= 8) >> replicateM (fromIntegral n) ((,) <$> count <*> getWord64le)
+  sums <- getWord8 >>= \n -> guard (n <= 8) >> replicateM (fromIntegral n) ((,) <$> number <*> getWord64le)
   inputs <- getWord8 >>= \n -> replicateM (fromIntegral n) getInput
   pure (Packet from inputs heard now ahead sums)
-  where count = getWord32le >>= \n -> guard (n < 2 ^ (31 :: Int)) >> pure (fromIntegral n)
 
 -- | A bit for each thing pressed, and then only those numbers that are not 0.
 putInput :: Input -> Put
