@@ -31,6 +31,17 @@ nix run . -- --online join
 Each gets a code, in the terminal or by pressing C in the game, and sends it to the other by chat or however they like. Each then pastes
 the other's into the terminal, or copies it and presses V in the game. Within a few seconds of both having done so, they are connected.
 
+To try the connection first, add `--headless` on a machine that has no screen, such as a rented server, or in a second terminal:
+
+```bash
+nix run . -- --online host --headless
+```
+
+It needs no window, sound or keys, and is the real thing apart from that. Swap codes with it in its terminal, and join it with the game as usual.
+You should see a friend walking round in a small square, and it tells every five seconds how many packets have arrived, how long they take there and back, and
+whether the two games are still the same. Once it says "The connection works", they have been for five seconds or more. Ctrl-C stops it.
+`--headless` also goes with `--host`, `--join` and `--online join`. A server usually has no router in front of it, so this tests your router, but not your friend's.
+
 In the same house, or wherever the host can be reached directly, the host's address is enough:
 
 ```bash
