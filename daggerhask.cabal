@@ -27,6 +27,7 @@ library
                       Daggerhask.Province
                       Daggerhask.Atlas
                       Daggerhask.Overworld
+                      Daggerhask.Birds
                       Daggerhask.Interior
                       Daggerhask.Route
                       Daggerhask.Game

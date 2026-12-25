@@ -1,4 +1,4 @@
--- | Draws the 3D view: level geometry, doors, billboards and sky.
+-- | Draws the 3D view: level geometry, doors, billboards, birds and sky.
 module Daggerhask.Render (Assets, loadAssets, preload, art, renderView, gait, daylight) where
 
 import Control.Monad (forM_, when)
@@ -12,6 +12,7 @@ import qualified Data.Vector.Unboxed.Mutable as UM
 import Data.Bits ((.&.))
 import Data.Word (Word8)
 
+import Daggerhask.Birds
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor)
 import Daggerhask.Palette
@@ -116,7 +117,7 @@ renderView assets world fr time g = do
   forM_ (gShots g) $ \s -> do
     let size = 0.6 * min 1 (0.3 + 5 * (shotLife - shLife s))
     billboard ((case shSpell s of Frostbind -> SFrost; _ -> SFire) (flicker (shX s))) (shX s) (shY s - size / 2) (shZ s) size size 2
-  when outdoors drawSky
+  when outdoors $ mapM_ drawBird (birdsNear (gClock g) (plX p) (plZ p)) >> drawSky
   where
     p = gPlayer g
     lv = level world (gArea g)
@@ -289,6 +290,38 @@ renderView assets world fr time g = do
                | mbAnim m == 0 -> FIdle
                | l `elem` monsters -> FIdle
                | otherwise -> walking
+
+    -- Two jointed wings, a body and a tail. The lines keep a bird whole when it
+    -- is far off or seen edge on.
+    drawBird b = when (depth (at 0 0 0) > 1) $ do
+      forM_ [-1, 1] $ \side -> do
+        let wing f r u = at f (side * r) u
+            root f = wing f 0 0 light
+            elbow f = wing f (0.45 * half * cos (bdInner b)) (0.45 * half * sin (bdInner b)) (light + 0.25 * bdInner b)
+            tip = wing (-0.12 * half) (half * (0.45 * cos (bdInner b) + 0.55 * cos (bdOuter b))) (half * (0.45 * sin (bdInner b) + 0.55 * sin (bdOuter b))) (light + 0.25 * bdOuter b)
+        tri (root (0.22 * half)) (elbow (0.28 * half)) (elbow (-0.16 * half))
+        tri (root (0.22 * half)) (elbow (-0.16 * half)) (root (-0.24 * half))
+        tri (elbow (0.28 * half)) tip (elbow (-0.16 * half))
+        line (root 0) (elbow 0.06)
+        line (elbow 0.06) tip
+      let beak = at (0.5 * half) 0 0 light; rump = at (-0.4 * half) 0 0 light
+      forM_ [(0.12 * half, 0), (0, 0.12 * half)] $ \(r, u) -> do
+        tri beak (at 0 r u light) (at 0 (-r) (-u) light)
+        tri rump (at 0 r u light) (at 0 (-r) (-u) light)
+      tri (at (-0.2 * half) 0 0 light) (at (-0.7 * half) (0.16 * half) 0 light) (at (-0.7 * half) (-0.16 * half) 0 light)
+      line beak rump
+      where
+        half = wingspan (bdFowl b) / 2
+        light = 0.8
+        plumage = case bdFowl b of Rook -> col Grey 2; Gull -> col Grey 14; Buzzard -> col Brown 5
+        air = shade { shNear = 60, shFar = birdRange }
+        tri = drawTri fr air (mkTexture 1 1 (\_ _ -> plumage))
+        line = drawLine fr air plumage
+        depth v = let V6 _ _ z _ _ _ = v 1 in z
+        (sy, cy, sb, cb) = (sin (bdYaw b), cos (bdYaw b), sin (bdBank b), cos (bdBank b))
+        -- So far ahead of its middle, to its right and above it.
+        at f r u = let r' = r * cb + u * sb; u' = u * cb - r * sb
+                   in toCam cam (bdX b + f * sy + r' * cy) (bdY b + u') (bdZ b + f * cy - r' * sy) 0 0
 
     -- Fill every pixel the world left empty by looking up its view direction.
     drawSky = do

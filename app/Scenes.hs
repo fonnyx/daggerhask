@@ -7,6 +7,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Vector as V
 
+import Daggerhask.Birds (Bird (..), Fowl (..), birdsNear)
 import Daggerhask.Dungeon (Cell (..), Chamber (..), Goal (..), Plan (..), cellSize, cryptPlan)
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomAt, roomBehind)
@@ -41,6 +42,7 @@ scenes world seed =
   , ("city-night", (visit [ t | t <- towns, tnKind t == City ]) { gClock = 22 * 60 })
   , ("ambush", ambushed)
   , ("sky", lookUp 0.55 playing)
+  , ("rooks", watching Rook 45), ("rooks-overhead", watching Rook 6), ("rooks-far", watching Rook 150), ("gulls", watching Gull 45), ("buzzard", watching Buzzard 30)
   , ("crypt-gate", at Wilds 257 366 0 playing)
   , ("hills", at Wilds 180 330 2.4 playing)
   , ("talk", settled (step world 0.01 noInput { inUse = True } (at Wilds 259 250.4 0 playing)))
@@ -157,6 +159,11 @@ scenes world seed =
     head' d xs = case xs of (y : _) -> y; [] -> d
     ambushed = let g = head' playing [ h | k <- [0 .. 40], let h = step world 0.01 noInput { inUse = True } playing { gScreen = Travel 5, gClock = 21 * 60, gRolls = k }, "Wolves have your scent!" `elem` map snd (gLog h) ]
                in iterate (step world 0.05 noInput { inTurn = 0.11 }) g !! 29
+    -- Looking up at one of some birds, from in the open and so far to the south.
+    watching f d = head' playing [ lookUp (atan2 (bdY b - plY (gPlayer g) - eyeHeight) d - 0.1) g { gClock = noon }
+                                 | t <- towns, i <- [-3 .. 3 :: Int], j <- [-3 .. 3 :: Int], b <- birdsNear noon (tnX t + 400 * fromIntegral i) (tnZ t + 400 * fromIntegral j), bdFowl b == f
+                                 , let x = bdX b, let z = bdZ b - d, groundAt x z > waterLevel + 1, and [ (a - x) ^ (2 :: Int) + (c - z) ^ (2 :: Int) > 90 | Prop _ a _ c _ _ <- lvPropsNear (wWilds world) x z 10 ], let g = at Wilds x z 0.12 playing ]
+      where noon = 12 * 60
     settled g = iterate (step world 0.05 noInput) g !! 4
     sighted g = step world 0.01 noInput { inCast = True } g { gPlayer = (gPlayer g) { plSpell = TrueSight } }
     lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }

@@ -2,7 +2,7 @@
 -- buffer, perspective-correct textured triangles, and flat 2D drawing.
 module Daggerhask.Raster
   ( Frame (..), newFrame, clearFrame, screenW, screenH, focalX, focalY
-  , Shade (..), V6 (..), drawTri
+  , Shade (..), V6 (..), drawTri, drawLine
   , putPx, readPx, fillRect, dimRect, blit, drawText, drawTextShadow, drawCentered
   ) where
 
@@ -166,6 +166,29 @@ fillTri (Frame cbuf dbuf) (Shade amb fog fnear ffar) (Texture tw th pix rip)
               SM.unsafeWrite cbuf i (U.unsafeIndex fog (fi * 256 + fromIntegral lit))
               UM.unsafeWrite dbuf i iz
           spanLoop (i + 1) end (iz + zx) (uz + ux) (vz + vx) (lz + lx)
+
+-- | Draw a line one pixel wide in a single colour, for things so thin that
+-- triangles would miss every pixel. Nothing right before the eye is drawn.
+drawLine :: Frame -> Shade -> Word8 -> V6 -> V6 -> IO ()
+drawLine (Frame cbuf dbuf) (Shade amb fog fnear ffar) colour (V6 ax ay az _ _ al) (V6 bx by bz _ _ bl)
+  | az < 1 || bz < 1 = pure ()
+  | otherwise = forM_ [0 .. n] $ \k -> do
+      let t = fromIntegral k / fromIntegral n
+          along p q = p + (q - p) * t
+          x = ffloor (along x0 x1); y = ffloor (along y0 y1)
+          i = y * screenW + x
+          iz = along (1 / az) (1 / bz)
+      when (x >= 0 && y >= 0 && x < screenW && y < screenH) $ do
+        old <- UM.unsafeRead dbuf i
+        when (iz > old) $ do
+          let level v = max 0 (min (tableLevels - 1) (truncate (v * fromIntegral (tableLevels - 1)))) :: Int
+              lit = U.unsafeIndex lightTable (level (along al bl * amb) * 256 + fromIntegral colour)
+          SM.unsafeWrite cbuf i (U.unsafeIndex fog (level ((1 / iz - fnear) / (ffar - fnear)) * 256 + fromIntegral lit))
+          UM.unsafeWrite dbuf i iz
+  where
+    x0 = fromIntegral screenW / 2 + focalX * ax / az; y0 = fromIntegral screenH / 2 - focalY * ay / az
+    x1 = fromIntegral screenW / 2 + focalX * bx / bz; y1 = fromIntegral screenH / 2 - focalY * by / bz
+    n = max 1 (ceiling (max (abs (x1 - x0)) (abs (y1 - y0)))) :: Int
 
 putPx :: Frame -> Int -> Int -> Word8 -> IO ()
 putPx fr x y c

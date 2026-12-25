@@ -16,6 +16,7 @@ import System.Exit (exitFailure)
 import System.IO (BufferMode (..), hClose, hSetBuffering, openTempFile, stdout)
 import Text.Read (readMaybe)
 
+import Daggerhask.Birds
 import Daggerhask.Cues
 import Daggerhask.Dungeon
 import Daggerhask.Font (textWidth, wrapText)
@@ -192,6 +193,9 @@ tests =
     , ("jobs: a relic is worth nothing once its job is given up", relicForsaken)
     , ("jobs: descriptions fit their panels", jobTextFits)
     , ("jobs: only the right gate opens", jobSites)
+    , ("birds: are over every settlement by day, and gone by night", birdsByDay)
+    , ("birds: fly clear of hills and roofs", birdsClear)
+    , ("birds: never jump, even at dawn and dusk or after years", birdsGlide)
     , ("province: roads join every settlement, and names are not reused", provinceJoined)
     , ("province: roads are dry and clear of buildings", null badRoads)
     , ("province: every settlement has its crypts, on dry ground with clear gates", null badSites)
@@ -2162,3 +2166,21 @@ oldJobLoads = fmap gJob (readSave (strip' (show g))) == Just (gJob g)
     drop' f t | take (length f) t == f = drop (length f) t
     drop' f (c : t) = c : drop' f t
     drop' _ [] = []
+
+-- Birds ---------------------------------------------------------------------
+
+birdsByDay :: Bool
+birdsByDay = and [ not (null (over 8 t)) && not (null (over 18 t)) && null (over 4 t) && null (over 21 t) | t <- towns ]
+  where over hour t = birdsNear (hour * 60) (tnX t) (tnZ t)
+
+birdsClear :: Bool
+birdsClear = and [ bdY b > groundAt (bdX b) (bdZ b) + 18 | x <- [-3600, -3000 .. 4000], z <- [-3600, -3000 .. 4000], minute <- [600, 607 .. 660], b <- birdsNear minute x z ]
+
+-- From one frame to the next, as seen from Harrowmere. Those just coming into
+-- sight or leaving it are not compared.
+birdsGlide :: Bool
+birdsGlide = and [ length bs /= length cs || and (zipWith follows bs cs) | (bs, cs) <- pairs ] && length (filter (\(bs, cs) -> not (null bs) && length bs == length cs) pairs) > 500
+  where
+    pairs = [ (birdsNear t 256 256, birdsNear (t + 0.2 / 60) 256 256) | day <- [0, 3000], minute <- [330, 330.7 .. 380] ++ [600, 603.1 .. 1100] ++ [1140, 1140.7 .. 1200], let t = 1440 * day + minute ]
+    follows b c = abs (bdX b - bdX c) < 0.4 && abs (bdY b - bdY c) < 0.4 && abs (bdZ b - bdZ c) < 0.4
+      && cos (bdYaw b - bdYaw c) > 0.99 && abs (bdBank b - bdBank c) < 0.1 && abs (bdInner b - bdInner c) < 0.3 && abs (bdOuter b - bdOuter c) < 0.4
