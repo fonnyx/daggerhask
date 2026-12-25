@@ -4,6 +4,7 @@ module Daggerhask.Game.Monsters
   ) where
 
 import Data.List (partition, sortOn)
+import qualified Data.Map.Strict as M
 import Data.Maybe (fromMaybe)
 
 import Daggerhask.Game.Combat
@@ -24,43 +25,58 @@ wolvesBold :: Game -> Bool
 wolvesBold g = isNight g && gArea g == Wilds && not (nearVillage (plX p) (plZ p)) where p = gPlayer g
 
 -- | Coming up to another settlement, meet its people. Those of the last one
--- are forgotten, but wolves on the player's trail are not.
+-- are forgotten, unless they are about because of someone else in the party.
+-- Wolves on the player's trail are not.
 gather :: Game -> Game
 gather g
   | gArea g /= Wilds || tnId t == gTown g || d > townRadius (tnKind t) + 120 = g
-  | otherwise = setMobs (folk ++ [ m | m <- mobsHere g, mbLook m == LWolf ]) g { gTown = tnId t }
+  | otherwise = setMobs ((if tnId t `elem` met then [] else folk) ++ [ m | m <- mobsHere g, mbLook m == LWolf || maybe False (`elem` met) (homeOf m) ]) g { gTown = tnId t }
   where
     p = gPlayer g
     (t, d) = townNear (plX p) (plZ p)
-    folk = [ Mob l x (groundAt x z) z (crHealth (creature l)) (hash 3 i 0) 0 False [] Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
+    met = map meTown (M.elems (gFellows g))
+    folk = [ Mob l x (groundAt x z) z (crHealth (creature l)) (hash 3 i 0) 0 False [] (folkId (tnId t) i) nobody Calm | (i, (l, x, z)) <- zip [0 ..] (folkOf t) ]
 
--- | Now and then a wolf pack picks up the player's trail, given the time
--- before this step. A pack left far behind is forgotten.
+-- | Now and then a wolf pack picks up someone's trail, given the time before
+-- this step. A pack that everyone has left far behind is forgotten.
 prowl :: World -> Double -> Game -> Game
-prowl world before g
-  | gArea g /= Wilds = g
+prowl world before g0 = case livingIn Wilds g0 of
+  [] -> g0
+  ks -> asEach [ks !! (preyBeat (gClock g0) `mod` length ks)] (trail world before [ playerOf k g0 | k <- ks ]) g0
+
+-- | Which wait for a pack this is. The members of a party take turns to have
+-- one after them, so that there are no more wolves for there being more people.
+preyBeat :: Double -> Int
+preyBeat t = floor (t / 5)  -- every 25 seconds of play
+
+-- | A pack on the player's trail, given everyone who is outdoors.
+trail :: World -> Double -> [Player] -> Game -> Game
+trail world before outdoors g
   | not (null wolves) = if all far wolves then setMobs others g else g
-  | not (wolvesBold g) || beat before == beat (gClock g) = g
+  | not (wolvesBold g) || preyBeat before == preyBeat (gClock g) = g
   | r1 < 0.25 && length lairs >= 2 = setMobs (others ++ take (if r3 < 0.5 then 2 else 3) lairs) g3
   | otherwise = g1
   where
-    p = gPlayer g
     (wolves, others) = partition ((== LWolf) . mbLook) (mobsHere g)
-    far m = distTo p (mobAt m) > 60
-    beat t = floor (t / 5) :: Int  -- every 25 seconds of play
+    far m = and [ distTo p (mobAt m) > 60 | p <- outdoors ]
     (r1, g1) = roll g; (r2, g2) = roll g1; (r3, g3) = roll g2
     lairs = lairsBehind world r2 g
 
 -- | Places for a pack to come from: behind the player, a few metres apart.
 lairsBehind :: World -> Float -> Game -> [Mob]
-lairsBehind world r g = [ Mob LWolf x y z (crHealth (creature LWolf)) 0 0 False [] Hunting | k <- [0 .. 7]
-            , let a = plYaw p + pi + (r - 0.5) * 1.5 + (k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a, let y = groundOf (wWilds world) x z
+lairsBehind world r g = [ Mob LWolf x y z (crHealth (creature LWolf)) 0 0 False [] (wolfId (gRolls g) k) nobody Hunting | k <- [0 .. 7]
+            , let a = plYaw p + pi + (r - 0.5) * 1.5 + (fromIntegral k - 3.5) * 0.14, let x = plX p + 24 * sin a, let z = plZ p + 24 * cos a, let y = groundOf (wWilds world) x z
             , not (nearVillage x z), not (blockedAt world g x y z), null (lvObstacles (wWilds world) x z) ]
   where p = gPlayer g
 
--- | Give every creature here its turn.
+-- | Give every creature its turn, wherever there are players.
 moveMobs :: World -> Float -> Game -> Game
-moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
+moveMobs world dt g0 = foldl (\g a -> asEach (take 1 (livingIn a g)) (moveHere world dt) g) g0 [minBound .. maxBound]
+
+-- | Give every creature in the player's area its turn, against whichever
+-- player it has its mind on.
+moveHere :: World -> Float -> Game -> Game
+moveHere world dt g0 = foldl (\g (i, m) -> asEach [heeded world g m] (\h -> act h (i, m)) g) g0 (zip [0 ..] (mobsHere g0))
   where
     -- An earlier mob's turn never changes this one, so m is current. The
     -- exception is being raised from the dead, and then this turn is lost.
@@ -72,6 +88,27 @@ moveMobs world dt g0 = foldl act g0 (zip [0 ..] (mobsHere g0))
       | hostile (mbLook m) = fromMaybe (hunt t) (habit t)
       | otherwise = wander t
       where t = turnOf world dt g i m
+
+-- | The player that a creature in this area has its mind on. It sees a blow
+-- through once it has begun, notices whoever is in plain sight first, and
+-- does not turn from one to another that is hardly any nearer.
+heeded :: World -> Game -> Mob -> Int
+heeded world g m = case livingIn (gArea g) g of
+  [] -> gSelf g
+  [k] -> k
+  ks | busy && known' -> prey
+     | mbState m == Calm, hostile (mbLook m), k : _ <- filter noticed near -> k
+     | known' && mbState m /= Calm && away prey < 1.5 * away nearest -> prey
+     | otherwise -> nearest
+    where
+      prey = mbPrey m
+      known' = prey `elem` ks
+      near = sortOn away ks
+      nearest = foldr const prey near
+  where
+    away k = distTo (playerOf k g) (mobAt m)
+    noticed k = away k < 12 && sightline world g (headAt (mobAt m)) (headAt (playerAt (playerOf k g)))
+    busy = case mbState m of Winding _ -> True; Striking _ -> True; Reeling _ -> True; _ -> False
 
 -- | What a creature does in its own way, if this is the time for it. For the
 -- rest of its turn it does as the others do; see 'hunt'.
@@ -176,7 +213,7 @@ callerHabit t = case mbState m of
       [ (j, o) | (j, o) <- zip [0 :: Int ..] (mobsHere g), j > 0, mbState o == Dead, mbLook o `elem` [LSkeleton, LGhoul]
       , apart o < 12, sightline (tuWorld t) g (headAt (mobAt m)) (headAt (mobAt o)) ]
     apart o = between (mobAt o) (mobAt m)
-    raise j h = say "The gravecaller raises the dead!"
+    raise j h = sayHere "The gravecaller raises the dead!"
       (setMobs [ if k == j then o { mbState = Hunting, mbHealth = 0.5 * crHealth (creature (mbLook o)) } else o | (k, o) <- zip [0 ..] (mobsHere h) ] h)
 
 -- | A lich throws fire at anyone out of its reach.
@@ -188,7 +225,7 @@ lichHabit t
     g = tuGame t; m = tuMob t; d = tuAway t; p = gPlayer g
     y = mbY m + 1.5
     k = 8 / max 0.1 d
-    hex = Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife False Firebolt False
+    hex = Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife False Firebolt nobody (gArea g) False
 
 -- | What those who mean no harm do. They stop for the player.
 wander :: Turn -> Game
@@ -200,7 +237,7 @@ wander t
     g = tuGame t; m = tuMob t; i = tuIndex t
     -- Pick a new heading every few seconds; stand still a third of the time.
     beat = ffloor (mbAnim m / 4) + i * 57
-    town = townAt (gTown g)
+    town = townAt (fromMaybe (gTown g) (homeOf m))
     (hx, hz) = halfExtent (tnKind town)
     homeward = atan2 (tnX town - mbX m) (tnZ town - mbZ m)
     far = abs (mbX m - tnX town) > hx - 10 || abs (mbZ m - tnZ town) > hz + 2

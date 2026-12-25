@@ -128,7 +128,7 @@ renderView assets world fr time g = do
     LootRelic -> billboard SRelic x (y + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
   forM_ (M.findWithDefault [] (gArea g) (gMobs g)) drawMob
   -- Bolts kindle small in the hand and swell to full size as they leave it.
-  forM_ (gShots g) $ \s -> do
+  forM_ (shotsHere g) $ \s -> do
     let size = 0.6 * min 1 (0.3 + 5 * (shotLife - shLife s))
     billboard ((case shSpell s of Frostbind -> SFrost; _ -> SFire) (flicker (shX s))) (shX s) (shY s - size / 2) (shZ s) size size 2
   when outdoors $ mapM_ drawBird (birdsNear (gClock g) (plX p) (plZ p)) >> drawSky >> when (raining > 0) (drawSplashes >> drawRain) >> when (snowing > 0) drawSnow

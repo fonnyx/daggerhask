@@ -54,8 +54,13 @@ drawHud world fr g = case gScreen g of
       else forM_ (zip [0 ..] opts) $ \(i, l) -> drawTextShadow fr 42 (y' + i * 10) gold l
   Slain -> do
     dimRect fr 0 0 screenW screenH 12
-    drawCentered fr 84 (col Red 12) "You have been slain."
-    drawCentered fr 104 dimText "[F9] Load last save     [Enter] New game"
+    if null (living g)
+      then do
+        drawCentered fr 84 (col Red 12) (if length (party g) > 1 then "You have all been slain." else "You have been slain.")
+        drawCentered fr 104 dimText "[F9] Load last save     [Enter] New game"
+      else do
+        drawCentered fr 84 (col Red 12) "You have fallen."
+        drawCentered fr 104 dimText "The others can still help you up."
     messages
   Leaving -> do
     dimRect fr 0 0 screenW screenH 14

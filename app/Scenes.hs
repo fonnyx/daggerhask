@@ -134,7 +134,7 @@ scenes world seed =
   , ("sight-map", (sighted crypt) { gScreen = Automap 0, gSeen = gSeen explored })
   , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap 0 })
   , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
-  , ("slain", crypt { gScreen = Slain }), ("leaving", crypt { gScreen = Leaving, gLog = [(3, "Game saved.")] })
+  , ("slain", crypt { gScreen = Slain }), ("fallen", seenBy 1 helping), ("all-slain", friend { gScreen = Slain }), ("helping", helping), ("leaving", crypt { gScreen = Leaving, gLog = [(3, "Game saved.")] })
   ]
   where
     start = newGame world seed
@@ -186,14 +186,16 @@ scenes world seed =
     ((cx, _, cz), cyaw) = lvStart (wCrypt world)
     crypt = settled (at Crypt cx (cz + 0.6) cyaw playing)
     explored = foldl (\g q -> step world 0.01 noInput (standing q 0 g) { gScreen = Playing }) crypt (concat [ [a, b] | (a, b, _) <- runs ] ++ map snd (take 14 (lvSpawns (wCrypt world))))
+    friend = seenBy 0 (seenBy 1 (join 1 (gPlayer crypt) crypt)) { gScreen = Slain }
+    helping = foldl (\g _ -> step world 0.05 noInput { inUse = True } g) friend [1 .. 10 :: Int]
     withMobs ms g =
       let p = gPlayer g
-      in g { gMobs = M.insert Crypt [ Mob l x (lvFloor (wCrypt world) x 1000 z) z 20 (if st == Dead then 9 else 0.1) 0 False [] st | (l, s, f, st) <- ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
+      in g { gMobs = M.insert Crypt [ Mob l x (lvFloor (wCrypt world) x 1000 z) z 20 (if st == Dead then 9 else 0.1) 0 False [] i nobody st | (i, (l, s, f, st)) <- zip [0 ..] ms, let x = plX p + s, let z = plZ p + f ] (gMobs g) }
     aged as g = g { gMobs = M.adjust (zipWith (\a m -> m { mbAnim = a }) as) Crypt (gMobs g) }
     charged g = g { gMobs = M.map (map (\m -> m { mbCharged = True })) (gMobs g) }
     facingBy yaws g = g { gMobs = M.adjust (zipWith (\y m -> m { mbYaw = y }) yaws) Wilds (gMobs g) }
     pack ms = let g = (at Wilds 256 345 0 playing) { gClock = 22 * 60 }
-              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (groundOf (wWilds world) (256 + x) (345 + z)) (345 + z) 16 a 0 False [] st | (x, z, st, a) <- ms ] (gMobs g) }
+              in g { gMobs = M.insert Wilds [ Mob LWolf (256 + x) (groundOf (wWilds world) (256 + x) (345 + z)) (345 + z) 16 a 0 False [] i nobody st | (i, (x, z, st, a)) <- zip [0 ..] ms ] (gMobs g) }
     door = case V.toList (lvDoors (wCrypt world)) of
       (d : _) | dSpansX d -> facing (dX d, dY d, dZ d - 3) 0
               | otherwise -> facing (dX d - 3, dY d, dZ d) 1.57

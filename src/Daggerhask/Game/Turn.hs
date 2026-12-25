@@ -1,5 +1,5 @@
--- | A creature's turn to act: what it knows of the player, and the ways it
--- can move.
+-- | A creature's turn to act: what it knows of the player it has its mind on,
+-- and the ways it can move.
 module Daggerhask.Game.Turn
   ( Turn (..), turnOf, inReach, put, become, walk, veer, flee, chase, toPlayer
   ) where
@@ -24,7 +24,7 @@ data Turn = Turn
 
 turnOf :: World -> Float -> Game -> Int -> Mob -> Turn
 turnOf world dt g i m0 = Turn
-  { tuWorld = world, tuDt = dt, tuGame = g, tuIndex = i, tuMob = m0 { mbAnim = mbAnim m0 + dt }, tuKind = creature (mbLook m0)
+  { tuWorld = world, tuDt = dt, tuGame = g, tuIndex = i, tuMob = m0 { mbAnim = mbAnim m0 + dt, mbPrey = gSelf g }, tuKind = creature (mbLook m0)
   , tuAway = d
   , tuSees = d < 15 && sightline world g (headAt (mobAt m0)) (headAt (playerAt p))
   , tuLevel = abs (mbY m0 - plY p) < 1.6 }

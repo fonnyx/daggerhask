@@ -242,7 +242,7 @@ update ref dt events pressed = do
       Damaged -> settle (note "The saved game is damaged, and cannot be loaded." g)
     else if hit SDL.ScancodeF5 && gScreen g `elem` [Playing, Leaving]
       then quiet $ savePath >>= (`saveTo` g { gScreen = Playing }) >>= \ok -> settle (note (if ok then "Game saved." else "The game could not be saved.") g)
-      else if gScreen g == Slain && hit SDL.ScancodeReturn
+      else if gScreen g == Slain && null (living g) && hit SDL.ScancodeReturn
         then quiet $ let w = buildWorld (gSeed g) in restart w (newGame w (gSeed g))
         else heard <$ settle (if volume /= ssVolume s then note ("Volume " ++ show volume) stepped else stepped)
   -- In the middle of a game Escape only asks; see 'Leaving'.

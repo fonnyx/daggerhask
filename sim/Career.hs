@@ -1,7 +1,7 @@
 -- | Whole careers: the story, and then one job after another, with rest,
 -- shopping and journeys between them. Whoever dies goes back to when they set out,
 -- as a player with a saved game would, and a job that kills them too often is given up.
-module Career (Attempt (..), career, Duel (..), duel) where
+module Career (Attempt (..), career, Duel (..), duel, shop, settle, menu, pick, knock) where
 
 import Data.List (isPrefixOf)
 import qualified Data.Map.Strict as M
@@ -232,7 +232,7 @@ duel bot weapon armour skill tier look n = Duel (alive && beaten) (taSeconds (rn
              , plFatigue = plMaxFatigue p0 + 5 * fromIntegral levels, plMaxFatigue = plMaxFatigue p0 + 5 * fromIntegral levels }
     spot = case [ q | d <- [6, 5, 4, 3], a <- [0, 0.4, -0.4, 0.8, -0.8, 1.2, -1.2], let (qx, qz) = (x + d * sin (yaw + a), z + d * cos (yaw + a)), let q = (qx, lvFloor (wCrypt w) qx y qz, qz)
                     , not (lvSolid (wCrypt w) qx y qz), sightline w base { gArea = Crypt } (headAt (x, y, z)) (headAt q) ] of q : _ -> q; [] -> (x, y, z)
-    foe = let (fx, fy, fz) = spot in Mob look fx fy fz (crHealth (creature look) * (1 + 0.12 * fromIntegral tier)) (hash 3 n 0) (yaw + pi) False [] Hunting
+    foe = let (fx, fy, fz) = spot in Mob look fx fy fz (crHealth (creature look) * (1 + 0.12 * fromIntegral tier)) (hash 3 n 0) (yaw + pi) False [] 0 nobody Hunting
     g = base { gArea = Crypt, gJob = Just job, gPlayer = fit, gMobs = M.fromList [(Crypt, [foe])], gItems = M.empty, gRolls = n * 1000 }
     r = skirmish bot w 120 (newRun (n * 7 + 1) g)
     alive = gScreen (rnGame r) /= Slain

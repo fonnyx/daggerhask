@@ -46,6 +46,7 @@ library
                       Daggerhask.Game.Magic
                       Daggerhask.Game.Turn
                       Daggerhask.Game.Monsters
+                      Daggerhask.Game.Together
                       Daggerhask.Game.Travel
                       Daggerhask.Game.Jobs
                       Daggerhask.Game.Use
@@ -65,7 +66,7 @@ test-suite spec
     type:             exitcode-stdio-1.0
     hs-source-dirs:   test
     main-is:          Spec.hs
-    other-modules:    Trial
+    other-modules:    Party, Trial
     build-depends:    daggerhask, containers, directory, filepath, vector
 
 -- Bots that can die, for judging how hard the game is; see the README.
@@ -74,6 +75,6 @@ benchmark balance
     type:             exitcode-stdio-1.0
     hs-source-dirs:   sim
     main-is:          Main.hs
-    other-modules:    Bot, Career
+    other-modules:    Bot, Career, Team
     ghc-options:      -threaded -rtsopts "-with-rtsopts=-N12 -A64m -qn4"
     build-depends:    daggerhask, containers

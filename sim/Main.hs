@@ -15,6 +15,7 @@ import System.IO
 
 import Bot
 import Career
+import Team
 import Daggerhask.Game
 import Daggerhask.Sprites (Look (..), Material (..), Weapon (..), weaponMake)
 
@@ -26,8 +27,10 @@ main = do
     ["careers", seeds, jobs, file] -> careers (read seeds) (read jobs) file >>= report (read jobs)
     ["report", jobs, file] -> readFile file >>= report (read jobs) . map read . lines
     ["duels", n] -> duels (read n)
+    ["teams", seeds, jobs, file] -> teams (read seeds) (read jobs) file >>= compareTeams
+    ["compare", file] -> readFile file >>= compareTeams . map read . lines
     [] -> careers 2 8 "/dev/null" >>= report 8
-    _ -> die "usage: balance [careers SEEDS JOBS FILE | report JOBS FILE | duels N]"
+    _ -> die "usage: balance [careers SEEDS JOBS FILE | report JOBS FILE | duels N | teams SEEDS JOBS FILE | compare FILE]"
 
 -- | Work through some tasks on every core, and give the results in order.
 spread :: [IO a] -> IO [a]
@@ -136,6 +139,30 @@ report jobs rows = do
     show' :: Maybe Int -> String
     show' = maybe "-" show
     geared r = rArmour r == Plate && snd (weaponMake (rWeapon r)) == Silver
+
+-- | Every bot by itself, and with each other build of the same talent for company.
+teams :: Int -> Int -> FilePath -> IO [Effort]
+teams seeds jobs file = do
+  done <- newMVar (0 :: Int)
+  let builds = [minBound .. maxBound]
+      squads = [ (bots, s) | s <- [1 .. seeds], t <- [minBound .. maxBound], (b, c) <- zip builds (drop 1 builds ++ builds), bots <- [[Bot b t], [Bot b t, Bot c t]] ]
+  efforts <- spread [ do let es = teamwork bots s jobs
+                         _ <- evaluate (length (show es))
+                         modifyMVar_ done (\n -> hPutStr stderr ("\r" ++ show (n + 1) ++ " of " ++ show (length squads)) >> pure (n + 1))
+                         pure es
+                    | (bots, s) <- squads ]
+  hPutStrLn stderr ""
+  writeFile file (unlines (map show (concat efforts)))
+  pure (concat efforts)
+
+compareTeams :: [Effort] -> IO ()
+compareTeams es = table "Alone and together, by danger" ["Danger", "Players", "First tries lost", "All tries lost", "Falls a try", "Helped up", "Bars lost each", "Potions each", "Minutes", "Trips out", "Kills", "Level", "Gave up or lost"]
+  [ [name, show n, rate firsts, rate rs, dp 2 (mean [ fromIntegral (siFalls s) | r <- rs, s <- efShares r ] * fromIntegral n), dp 2 (mean [ fromIntegral (efHelped r) | r <- rs ]), dp 2 (mean [ siBars s | r <- rs, s <- efShares r ])
+    , dp 2 (mean [ fromIntegral (siPotions s) | r <- rs, s <- efShares r ]), dp 1 (mean (map efSeconds rs) / 60), dp 2 (mean [ fromIntegral (efTrips r) | r <- rs ]), dp 0 (mean [ fromIntegral (maximum (map siKills (efShares r))) | r <- rs ])
+    , maybe "-" show (middleOf [ siLevel s | r <- rs, s <- efShares r ]), show (length [ () | r <- rs, efOutcome r `elem` [Lost, Withdrew] ])]
+  | (name, tiers) <- [("Story", [0]), ("1 to 3", [1 .. 3]), ("4 to 7", [4 .. 7]), ("8 to 10", [8 .. 10])], n <- [1, 2 :: Int]
+  , let rs = [ r | r <- es, efTier r `elem` tiers, length (efTeam r) == n ], not (null rs), let firsts = filter ((== 1) . efTry) rs ]
+  where rate rs = show (length (filter ((== Died) . efOutcome) rs)) ++ " of " ++ show (length rs)
 
 duels :: Int -> IO ()
 duels n = do

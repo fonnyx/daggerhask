@@ -140,7 +140,7 @@ recall world k g
   | inDanger world g = say "You cannot recall with enemies about." g
   | otherwise = say ("You are back at your mark: " ++ mkName k ++ ".") $ peopled $ spend Recall $
       onPlayer (\p -> p { plX = mkX k, plY = mkY k, plZ = mkZ k, plYaw = mkYaw k, plPitch = 0, plVelY = 0 })
-        g { gArea = mkArea k, gShots = [], gSwing = Nothing, gBlink = blinkCooldown, gDoors = foldr open (gDoors g) (zip [0 ..] (V.toList (lvDoors (level world (mkArea k))))) }
+        (dropShots g) { gArea = mkArea k, gWish = Nothing, gSwing = Nothing, gBlink = blinkCooldown, gDoors = foldr open (gDoors g) (zip [0 ..] (V.toList (lvDoors (level world (mkArea k))))) }
   where
     -- A door shut since on the very spot would hold the player fast.
     -- Bars never come down again, and nobody can have been inside a secret door
@@ -165,7 +165,7 @@ magic world inp g0 = drink (cast g)
       TrueSight -> say "Nothing can hide from you." (onPlayer (\q -> q { plSight = True }) h)
       Recall -> setMark h
       _ -> h { gShots = bolt : gShots h }
-    bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife False spell True
+    bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife False spell (gSelf g) (gArea g) True
       where k = boltSpeed / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
     (sy, cy, sp, cp) = (sin (plYaw p), cos (plYaw p), sin (plPitch p), cos (plPitch p))
     -- A point ahead of the eye, offset right and up as fractions of the depth.
@@ -200,34 +200,44 @@ moveShots world dt g = iterate (flight world (dt / fromIntegral n)) g !! n
   where n = max 1 (ceiling (dt * boltSpeed / 0.2)) :: Int
 
 flight :: World -> Float -> Game -> Game
-flight world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
+flight world dt g0 = foldl (\g s -> asEach (take 1 (thrower g s)) (fly s) g) g0 { gShots = [] } (gShots g0)
   where
-    go g s
-      | shLife s <= 0 || stopsBolt world g x y z = g
-      | i : _ <- struck, any warded (take 1 (drop i (mobsHere g))) =
-          (if shMine s then studyDestruction . say "The ironbound drinks your spell." else say "The ironbound drinks the fire.")
-            (setMobs [ if j == i then m { mbCharged = True, mbState = if mbState m == Calm then Hunting else mbState m } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g)
+    -- As whoever threw it, for their skill and what they learn. Failing that,
+    -- as someone who is there to see it.
+    thrower g s = [ k | k <- [shFrom s], k `elem` party g ] ++ livingIn (shArea s) g
+    fly s g
+      | shLife s <= 0 || stopsBolt world spot x y z = g
+      | i : _ <- struck, any warded (take 1 (drop i (mobsHere spot))) = there
+          ((if shMine s then studyDestruction . say "The ironbound drinks your spell." else sayHere "The ironbound drinks the fire.")
+            . changed i (\m -> m { mbCharged = True, mbState = if mbState m == Calm then Hunting else mbState m })) g
       | shMine s, i : _ <- struck = studyDestruction $ case shSpell s of
-          Firebolt -> damageMob i dmg g'
-          Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
+          Firebolt -> there (damageMob i dmg) g'
+          Frostbind -> there (changed i (\m -> m { mbState = Frozen (frostTime p) })) g
           _ -> g  -- the others are not thrown
-      | i : _ <- struck = damageMob i burn g'
-      | not (shMine s), distTo p (x, y, z) < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
-          TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife False (shSpell s) True : gShots g })
-          HeldBlock -> takeOnGuard 0.8 burn g'  -- steel does little against flames
-          Unguarded -> hurtPlayer burn g'
+      | i : _ <- struck = there (damageMob i burn) g'
+      | not (shMine s), k : _ <- filter reached (livingIn (shArea s) g) = asEach [k] scorch g
       | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }
       where
         p = gPlayer g
+        there = asIn (shArea s)
+        spot = g { gArea = shArea s }  -- only to look at
+        changed i f h = setMobs [ if j == i then f m else m | (j, m) <- zip [0 ..] (mobsHere h) ] h
         x = shX s + shDX s * dt; y = shY s + shDY s * dt; z = shZ s + shDZ s * dt
         -- Fire from traps flies at chest height, and is wide enough to catch
         -- rats as well. Sorcerers take care not to hit their own side.
-        struck | shMine s = struckAt g x y z
-               | shWild s = struckAt g x (y - 0.4) z
+        struck | shMine s = struckAt spot x y z
+               | shWild s = struckAt spot x (y - 0.4) z
                | otherwise = []
+        reached k = let q = playerOf k g in distTo q (x, y, z) < 0.6 && y > plY q && y < plY q + 2
         (r, g') = roll g
         dmg = 9 + 9 * r + plDestruction p / 8
-        burn = (6 + 8 * r) * menace g
+        burn = (6 + 8 * r) * menace spot
+        -- As the one it hits.
+        scorch h = case guardAgainst (plX q - shDX s) (plZ q - shDZ s) h of
+          TimedBlock -> say "You knock the fire back." (jolt 2 h { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife False (shSpell s) (gSelf h) (shArea s) True : gShots h })
+          HeldBlock -> takeOnGuard 0.8 burn (snd (roll h))  -- steel does little against flames
+          Unguarded -> hurtPlayer burn (snd (roll h))
+          where q = gPlayer h
 
 -- | Living monsters whose bodies contain a point.
 struckAt :: Game -> Float -> Float -> Float -> [Int]

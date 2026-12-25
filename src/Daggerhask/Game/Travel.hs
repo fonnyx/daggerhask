@@ -12,6 +12,7 @@ import Daggerhask.Game.Magic
 import Daggerhask.Game.Monsters
 import Daggerhask.Game.Setting
 import Daggerhask.Game.State
+import Daggerhask.Game.Together
 import Daggerhask.Overworld (arrival)
 import Daggerhask.Province
 import Daggerhask.Sprites (Look (..))
@@ -55,17 +56,22 @@ journey g q = (d, d * 1.25 / 3.2 * 0.2) where p = gPlayer g; d = distTo p (dsX q
 afterDark :: Game -> Dest -> [Float]
 afterDark g q = [ f | k <- [1 .. 19 :: Int], let f = fromIntegral k / 20, nightAt (gClock g + realToFrac (f * snd (journey g q))) ]
 
--- | Walk to a place, unless wolves have other ideas.
+-- | Walk to a place, unless wolves have other ideas. A party goes together,
+-- and so has to be together.
 setOut :: World -> Dest -> Game -> Game
 setOut world q g
-  | inDanger world g = say "You cannot set out with enemies about." g
+  | or [ inDanger world (seenBy k g) | k <- living g ] = say "You cannot set out with enemies about." g
   | d < 120 = say "You are already there." g
+  | not (all (beside . (`seenBy` g)) (living g)) = say "The others are too far off to set out with you." g
+  | not (agreed wish beside g) = propose ("set out for " ++ lowerThe (dsName q)) wish g
   | d > 500, r1 < 0.35, f : _ <- drop (floor (r2 * fromIntegral (length dark))) dark, spot : _ <- stretches f =
       let g' = goTo spot (gClock g + realToFrac (f * minutes)) g3
-      in say "Wolves have your scent!" (setMobs (mobsHere g' ++ take 3 (lairsBehind world r3 g')) g')
-  | otherwise = say ("You reach " ++ lowerThe (dsName q) ++ " after " ++ hours ++ ".") (goTo (dsArrive q) (gClock g + realToFrac minutes) g3)
+      in sayHere "Wolves have your scent!" (setMobs (mobsHere g' ++ take 3 (lairsBehind world r3 g')) g')
+  | otherwise = sayHere ("You reach " ++ lowerThe (dsName q) ++ " after " ++ hours ++ ".") (goTo (dsArrive q) (gClock g + realToFrac minutes) g3)
   where
     (d, minutes) = journey g q
+    wish = JourneyTo (dsName q)
+    beside h = gArea h == Wilds && distTo p (playerAt (gPlayer h)) < 30
     dark = afterDark g q
     (r1, g1) = roll g; (r2, g2) = roll g1; (r3, g3) = roll g2
     hours = case round (minutes / 60) :: Int of 0 -> "a short walk"; 1 -> "an hour"; n -> show n ++ " hours"
@@ -77,5 +83,5 @@ setOut world q g
       in case [ c | r <- roads, c@(a, b) <- rdPath r, not (nearVillage a b) ] of
            [] -> []
            cs -> let (a, b) = minimumBy (comparing gap) cs in [(a, b, atan2 (dsX q - a) (dsZ q - b))]
-    goTo (x, z, yaw) t h = onPlayer (\v -> v { plX = x, plZ = z, plY = groundOf (wWilds world) x z, plYaw = yaw, plPitch = 0, plVelY = 0, plFatigue = plMaxFatigue v, plMagicka = magickaCap v })
-      (setMobs [ m | m <- mobsHere h, mbLook m /= LWolf ] h) { gClock = t, gShots = [], gSwing = Nothing, gCast = Nothing }
+    goTo (x, z, yaw) t h = asEach (living h) (\k -> onPlayer (\v -> v { plX = x, plZ = z, plY = groundOf (wWilds world) x z, plYaw = yaw, plPitch = 0, plVelY = 0, plFatigue = plMaxFatigue v, plMagicka = magickaCap v }) k { gSwing = Nothing, gCast = Nothing })
+      (settled (setMobs [ m | m <- mobsHere h, mbLook m /= LWolf ] h)) { gClock = t, gShots = [ s | s <- gShots h, shArea s /= Wilds ] }

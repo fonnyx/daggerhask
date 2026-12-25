@@ -55,7 +55,7 @@ steering d = maybe True (< 0.15) (drHeld d) && not (drStruck d)
 -- | Is anything after the player? Monsters that have not noticed them do not
 -- count, nor do distant pursuers that have lost sight of them.
 inDanger :: World -> Game -> Bool
-inDanger world g = any (not . shMine) (gShots g) || any threat (mobsHere g)
+inDanger world g = any (not . shMine) (shotsHere g) || any threat (mobsHere g)
   where
     p = gPlayer g
     -- Something on another storey is no danger until it comes into sight.
@@ -150,8 +150,9 @@ swinging world dt inp g = case gSwing g of
     rouse i h = setMobs [ if j == i && mbState m == Calm then m { mbState = Hunting } else m | (j, m) <- zip [0 ..] (mobsHere h) ] h
 
 damageMob :: Int -> Float -> Game -> Game
-damageMob i dmg g = foldr say (spill (setMobs (map snd results) g)) [ "You have slain " ++ victim j (mbLook m) ++ "." | (j, (True, m)) <- zip [0 :: Int ..] results ]
+damageMob i raw g = foldr say (spill (setMobs (map snd results) g)) [ "You have slain " ++ victim j (mbLook m) ++ "." | (j, (True, m)) <- zip [0 :: Int ..] results ]
   where
+    dmg = raw / grit g
     results = [ if j == i && mbState m /= Dead then hit m else (False, m) | (j, m) <- zip [0 ..] (mobsHere g) ]
     hit m | mbHealth m <= dmg = (True, m { mbHealth = 0, mbAnim = 0, mbState = Dead })
           | otherwise = (False, m { mbHealth = mbHealth m - dmg, mbState = case mbState m of Winding t -> Winding (t + 0.15); Calm -> Hunting; s -> s })
@@ -212,4 +213,4 @@ hurtPlayer raw g = harm (raw * armourLets (plArmour (gPlayer g))) g
 
 -- | Whatever they are wearing.
 harm :: Float -> Game -> Game
-harm dmg g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }
+harm dmg g = onPlayer (\p -> p { plHealth = max 0 (plHealth p - dmg) }) g { gHelping = Nothing, gHurt = min 1 (gHurt g + 0.35 + dmg / 30) }

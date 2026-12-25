@@ -1,8 +1,9 @@
 -- | What a game consists of, and the small things that every rule needs.
 module Daggerhask.Game.State
-  ( World (..), level, Armour (..), Spell (..), Player (..), MobState (..), Mob (..), Shot (..), Item (..)
-  , Guard (..), Flow (..), noFlow, DoorState (..), Screen (..), Mark (..), Quest (..), JobState (..), Job (..)
-  , Game (..), Input (..), noInput, charLevel, isNight, nightAt, roll, withArticle, say, onPlayer, mobsHere, setMobs
+  ( World (..), level, Armour (..), Spell (..), Player (..), MobState (..), Mob (..), Shot (..), nobody, Item (..)
+  , Guard (..), Flow (..), noFlow, DoorState (..), Screen (..), Mark (..), Quest (..), JobState (..), Job (..), Wish (..)
+  , Game (..), Member (..), member, members, playerOf, party, seenBy, asEach, asIn, fellowsIn, living, livingIn, downed
+  , Input (..), noInput, charLevel, isNight, nightAt, roll, withArticle, say, sayHere, sayAll, onPlayer, mobsHere, setMobs, shotsHere, dropShots
   , practise, playerAt, mobAt, headAt, between, distTo, angleOff, wrap, lowerThe, capital, fracOf
   ) where
 
@@ -57,6 +58,8 @@ data Mob = Mob
   { mbLook :: !Look, mbX, mbY, mbZ, mbHealth, mbAnim, mbYaw :: !Float
   , mbCharged :: !Bool     -- ^ whether an ironbound has drunk a spell since its last blow
   , mbPath :: [(Float, Float)]  -- ^ where to walk next to get round something in the way; see 'route'
+  , mbId :: !Int           -- ^ its own number among those in its area, whoever else comes and goes; see 'folkId'
+  , mbPrey :: !Int         -- ^ the player that it last had its mind on
   , mbState :: !MobState }
   deriving (Eq, Show, Read)
 
@@ -64,8 +67,14 @@ data Shot = Shot
   { shX, shY, shZ, shDX, shDY, shDZ, shLife :: !Float
   , shWild :: !Bool   -- ^ whether a trap spat it, so that it burns whoever is in the way
   , shSpell :: !Spell
-  , shMine :: !Bool }  -- ^ whether it is the player's, and hurts only monsters
+  , shFrom :: !Int    -- ^ the player who threw it, or 'nobody'
+  , shArea :: !Area
+  , shMine :: !Bool }  -- ^ whether it is a player's, and hurts only monsters
   deriving (Eq, Show, Read)
+
+-- | In place of a player, where there is none.
+nobody :: Int
+nobody = -1
 
 data Item = Item { itLoot :: !Loot, itX, itY, itZ :: !Float } deriving (Eq, Show, Read)
 
@@ -115,6 +124,16 @@ data Job = Job
   , jbState :: !JobState
   } deriving (Eq, Show, Read)
 
+-- | Something that takes everyone's time, and so happens only when the whole
+-- party has asked for it.
+data Wish
+  = RestUntil !Float  -- ^ minutes since midnight
+  | JourneyTo String  -- ^ the name of the place
+  deriving (Eq, Show, Read)
+
+-- | A game as one of its players sees it. The fields that 'Member' has as well
+-- are that player's own, and everything else belongs to the whole party.
+-- 'seenBy' turns to another player, so rules need only ever deal with one.
 data Game = Game
   { gSeed :: !Int
   , gArea :: !Area
@@ -138,10 +157,85 @@ data Game = Game
   , gSeen :: S.Set (Int, Int, Int)     -- ^ explored crypt cells: x, z and storey
   , gJob :: Maybe Job
   , gJobsDone, gJobsOffered :: !Int
-  , gTown :: !Int                      -- ^ the settlement whose people are about
+  , gTown :: !Int                      -- ^ the settlement whose people are about because of this player
   , gLayout :: !Int                    -- ^ see 'cryptLayout'
+  , gHelping :: Maybe (Int, Float)     -- ^ the fallen player that this one is helping up, and for how many seconds
+  , gWish :: Maybe Wish                -- ^ what this player has asked the others to join in
+  , gSelf :: !Int                      -- ^ which player this is
+  , gFellows :: M.Map Int Member       -- ^ all the others
   , gRolls :: !Int                     -- ^ random numbers drawn so far
   } deriving (Eq, Show, Read)
+
+-- | What each player has to themselves. The fields are those of 'Game' that
+-- are named alike.
+data Member = Member
+  { meArea :: !Area
+  , mePlayer :: !Player
+  , meSwing :: Maybe (SwingDir, Float)
+  , meFlow :: !Flow
+  , meGuard :: !Guard
+  , meCast :: Maybe Float
+  , meLog :: [(Float, String)]
+  , meScreen :: Screen
+  , meHurt, meBlink :: !Float
+  , meMark :: Maybe Mark
+  , meTown :: !Int
+  , meHelping :: Maybe (Int, Float)
+  , meWish :: Maybe Wish
+  } deriving (Eq, Show, Read)
+
+-- | The player whose view this is.
+member :: Game -> Member
+member g = Member
+  { meArea = gArea g, mePlayer = gPlayer g, meSwing = gSwing g, meFlow = gFlow g, meGuard = gGuard g, meCast = gCast g, meLog = gLog g
+  , meScreen = gScreen g, meHurt = gHurt g, meBlink = gBlink g, meMark = gMark g, meTown = gTown g, meHelping = gHelping g, meWish = gWish g }
+
+members :: Game -> M.Map Int Member
+members g = M.insert (gSelf g) (member g) (gFellows g)
+
+-- | What one of the players is like now. Without such a player, this one.
+playerOf :: Int -> Game -> Player
+playerOf k g | k == gSelf g = gPlayer g
+             | otherwise = maybe (gPlayer g) mePlayer (M.lookup k (gFellows g))
+
+-- | Every player there is, always in the same order.
+party :: Game -> [Int]
+party g = M.keys (M.insert (gSelf g) () (() <$ gFellows g))
+
+-- | The same game as another player sees it, if there is such a player.
+seenBy :: Int -> Game -> Game
+seenBy k g
+  | k == gSelf g = g
+  | otherwise = case M.lookup k (gFellows g) of
+      Nothing -> g
+      Just m -> g
+        { gSelf = k, gFellows = M.insert (gSelf g) (member g) (M.delete k (gFellows g))
+        , gArea = meArea m, gPlayer = mePlayer m, gSwing = meSwing m, gFlow = meFlow m, gGuard = meGuard m, gCast = meCast m, gLog = meLog m
+        , gScreen = meScreen m, gHurt = meHurt m, gBlink = meBlink m, gMark = meMark m, gTown = meTown m, gHelping = meHelping m, gWish = meWish m }
+
+-- | Do something as each of some players in turn, and then turn back.
+asEach :: [Int] -> (Game -> Game) -> Game -> Game
+asEach ks f g = seenBy (gSelf g) (foldl (\h k -> f (seenBy k h)) g ks)
+
+-- | Do something as if the player were in another area. It must not be
+-- anything that would move them.
+asIn :: Area -> (Game -> Game) -> Game -> Game
+asIn a f g | a == gArea g = f g
+           | otherwise = (f g { gArea = a }) { gArea = gArea g }
+
+-- | The other players in some area, even if they have fallen.
+fellowsIn :: Area -> Game -> [Member]
+fellowsIn a g = [ m | m <- M.elems (gFellows g), meArea m == a ]
+
+-- | Those who have not fallen.
+living :: Game -> [Int]
+living g = [ k | (k, m) <- M.toAscList (members g), meScreen m /= Slain ]
+
+downed :: Game -> [Int]
+downed g = [ k | (k, m) <- M.toAscList (members g), meScreen m == Slain ]
+
+livingIn :: Area -> Game -> [Int]
+livingIn a g = [ k | (k, m) <- M.toAscList (members g), meScreen m /= Slain, meArea m == a ]
 
 data Input = Input
   { inForward, inStrafe :: !Float      -- ^ -1..1
@@ -183,6 +277,14 @@ withArticle s = (if take 1 s `elem` map pure "aeiou" then "an " else "a ") ++ s
 say :: String -> Game -> Game
 say s g = g { gLog = take 4 ((5, s) : gLog g) }
 
+-- | Tell everyone in the player's area, or the whole party wherever they are.
+sayHere, sayAll :: String -> Game -> Game
+sayHere s g = say s g { gFellows = M.map (\m -> if meArea m == gArea g then told s m else m) (gFellows g) }
+sayAll s g = say s g { gFellows = M.map (told s) (gFellows g) }
+
+told :: String -> Member -> Member
+told s m = m { meLog = take 4 ((5, s) : meLog m) }
+
 onPlayer :: (Player -> Player) -> Game -> Game
 onPlayer f g = g { gPlayer = f (gPlayer g) }
 
@@ -191,6 +293,16 @@ mobsHere g = M.findWithDefault [] (gArea g) (gMobs g)
 
 setMobs :: [Mob] -> Game -> Game
 setMobs ms g = g { gMobs = M.insert (gArea g) ms (gMobs g) }
+
+-- | Whatever flies through the area that the player is in.
+shotsHere :: Game -> [Shot]
+shotsHere g = [ s | s <- gShots g, shArea s == gArea g ]
+
+-- | Forget what flies about here, as the player leaves or time passes, unless
+-- others stay behind.
+dropShots :: Game -> Game
+dropShots g | null (fellowsIn (gArea g) g) = g { gShots = [ s | s <- gShots g, shArea s /= gArea g ] }
+            | otherwise = g
 
 -- | Raise a skill, much more slowly as it improves, and handle levelling up. A
 -- hit teaches half as much at 32 as it would from nothing, and a tenth at 75.

@@ -40,14 +40,39 @@ All of these are the present bots:
 5. **Lunges make jobs no deadlier.** There were fewer deaths with them than without, 22 against 35 of 1,080, which may be chance.
 6. **Gear still runs out early.** Everyone has silver and plate by the fourth job, and gold piles up after that.
 
+## Two players
+
+Added on 25 December 2026, from `teams`: the story's crypt and ten jobs, alone and in pairs of the same talent. These are four
+seeds that were not used to choose the numbers. In pairs, one bot leads and the other follows, both fight, and they help each other up.
+Health and potions are for each player, and a try is lost when nobody is left standing.
+
+| Danger | Players | First tries lost | Falls a try | Bars lost each | Potions each | Minutes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Story | 1 | 1 of 60 | 0.03 | 1.18 | 1.76 | 6.5 |
+| Story | 2 | 1 of 60 | 0.20 | 1.05 | 1.41 | 7.3 |
+| 1 to 3 | 1 | 0 of 216 | 0.00 | 0.60 | 0.98 | 6.0 |
+| 1 to 3 | 2 | 0 of 247 | 0.01 | 0.59 | 1.01 | 6.4 |
+| 4 to 7 | 1 | 5 of 304 | 0.03 | 0.79 | 1.57 | 7.6 |
+| 4 to 7 | 2 | 0 of 303 | 0.04 | 0.76 | 1.58 | 7.9 |
+| 8 to 10 | 1 | 4 of 80 | 0.12 | 0.93 | 2.27 | 10.6 |
+| 8 to 10 | 2 | 1 of 50 | 0.12 | 1.00 | 2.59 | 10.8 |
+
+1. **Pairs are hurt as much as one alone.** That takes monsters with twice the health whose blows are half as strong again. With twice the
+   health alone, pairs lost only about two thirds as much each.
+2. **Pairs lose fewer jobs.** They fall about as often at jobs, but are nearly always helped up: 1 of 600 first tries was lost, against 9 of 600 alone.
+3. **Falls are commoner in the story**, about one in five tries, when nobody has much health yet.
+
+Bots never shout, split up or get in each other's way on purpose, and journeys and wolves played no part.
+
 ## Bugs that the bots found
 
-Both are fixed, and have tests. The fixes alone changed neither the health lost in each job nor the time taken.
+All are fixed, and have tests. The first two fixes alone changed neither the health lost in each job nor the time taken.
 
 - **Doors did not open for anyone right up against them.** Walking into a door and pressing E failed on all 720 sides of
   hinged doors in 20 crypts.
 - **Some stairs trapped the player for good.** Beside a passage with a lower ceiling, walking up while hugging the
   side wedged the player in 53 of 180 crypts. It now happens in none of 360.
+- **Nobody could help up a friend who fell in a doorway.** E went to the door, which was nearer, and which the body kept from shutting.
 
 ## What to bear in mind
 

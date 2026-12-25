@@ -1,8 +1,8 @@
 -- | Where a game is set: its levels, which crypt it needs, who and what is
 -- there to begin with, and what places are called.
 module Daggerhask.Game.Setting
-  ( buildWorld, worldWith, worldFor, newGame, mobsIn, itemsIn, cryptLayout, peopled, placeName, whereabouts
-  , neighbours, cryptSpec, themeAt, openSite, cryptName, airOf, menace, nearVillage, here
+  ( buildWorld, worldWith, worldFor, newGame, newPlayer, join, mobsIn, itemsIn, cryptLayout, peopled, placeName, whereabouts
+  , neighbours, cryptSpec, themeAt, openSite, cryptName, airOf, menace, grit, nearVillage, here
   ) where
 
 import qualified Data.Map.Strict as M
@@ -37,24 +37,41 @@ worldFor w g
 newGame :: World -> Int -> Game
 newGame world seed = Game
   { gSeed = seed, gArea = Wilds
-  , gPlayer = Player { plX = x, plY = y, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
-                     , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
-                     , plGold = 20, plPotions = 1, plHealing = 0, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plSight = False
-                     , plSlashing = 32, plBludgeoning = 32, plStabbing = 32, plAthletics = 25, plMysticism = 28, plDestruction = 28 }
+  , gPlayer = newPlayer (lvStart (wWilds world))
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gTraps = M.empty, gShots = [], gSwing = Nothing, gFlow = noFlow, gGuard = Guard Nothing 0 0
   , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gLayout = cryptLayout, gRolls = 0
+  , gHelping = Nothing, gWish = Nothing, gSelf = 0, gFellows = M.empty
   }
+  where areas = [minBound .. maxBound]
+
+-- | Someone just setting out, from a place and facing some way.
+newPlayer :: (Place, Float) -> Player
+newPlayer ((x, y, z), yaw) = Player
+  { plX = x, plY = y, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
+  , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
+  , plGold = 20, plPotions = 1, plHealing = 0, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plSight = False
+  , plSlashing = 32, plBludgeoning = 32, plStabbing = 32, plAthletics = 25, plMysticism = 28, plDestruction = 28 }
+
+-- | Let someone join the party, where the player is standing. Whoever has
+-- that number already stays as they are.
+join :: Int -> Player -> Game -> Game
+join k p g
+  | k `elem` party g = g
+  | otherwise = g { gFellows = M.insert k new (gFellows g) }
   where
-    ((x, y, z), yaw) = lvStart (wWilds world)
-    areas = [minBound .. maxBound]
+    at = gPlayer g
+    new = Member
+      { meArea = gArea g, mePlayer = p { plX = plX at, plY = plY at, plZ = plZ at, plYaw = plYaw at, plPitch = 0, plVelY = 0 }
+      , meSwing = Nothing, meFlow = noFlow, meGuard = Guard Nothing 0 0, meCast = Nothing, meLog = [], meScreen = Playing
+      , meHurt = 0, meBlink = 0, meMark = Nothing, meTown = gTown g, meHelping = Nothing, meWish = Nothing }
 
 -- | A level's creatures and loot as they are before anyone disturbs them.
 mobsIn :: CryptSpec -> Level -> [Mob]
 mobsIn (CryptSpec _ tier goal _) lv =
-  [ Mob l x y z (health i l) (hash 3 i 0) 0 False [] Calm | (i, (l, (x, y, z))) <- zip [0 ..] (lvSpawns lv) ]
+  [ Mob l x y z (health i l) (hash 3 i 0) 0 False [] i nobody Calm | (i, (l, (x, y, z))) <- zip [0 ..] (lvSpawns lv) ]
   where
     health i l | Slay _ <- goal, i == 0 = 40 + 14 * fromIntegral tier
                | hostile l && lvArea lv == Crypt = crHealth (creature l) * (1 + 0.12 * fromIntegral tier)
@@ -68,11 +85,18 @@ itemsIn lv = [ Item l x y z | (l, (x, y, z)) <- lvLoot lv ]
 cryptLayout :: Int
 cryptLayout = 4
 
--- | Fill the room the player is in with whoever is there at this hour.
+-- | Fill the room the player is in with whoever is there at this hour. Those
+-- in rooms that others of the party are in stay there.
 peopled :: Game -> Game
 peopled g = case roomAt (plX (gPlayer g)) (plZ (gPlayer g)) of
-  Just r | gArea g == Indoors -> setMobs [ Mob l x (rmFloor r x z) z (crHealth (creature l)) 0 0 False [] Calm | (l, x, z) <- rmFolk r (gClock g) ] g
+  Just r | gArea g == Indoors -> setMobs ([ Mob l x (rmFloor r x z) z (crHealth (creature l)) 0 0 False [] (inRoom r i) nobody Calm | (i, (l, x, z)) <- zip [0 ..] (rmFolk r (gClock g)) ] ++ elsewhere r) g
   _ -> g
+  where
+    elsewhere r = [ m | let others = [ q | f <- fellowsIn Indoors g, Just q <- [placed (plX (mePlayer f)) (plZ (mePlayer f))], q /= rmInside r ], not (null others)
+                      , m <- mobsHere g, Just q <- [placed (mbX m) (mbZ m)], q `elem` others ]
+    placed x z = rmInside <$> roomAt x z
+    -- Numbered by where the door is on the surface, which no two rooms share.
+    inRoom r i = let (x, z, _) = rmOutside r in (round (2 * x) * 100000 + round (2 * z)) * 100 + i
 
 -- | What to call the place the player is in.
 placeName :: Game -> String
@@ -125,9 +149,25 @@ airOf t = case t of
   Drowned -> "Water drips in the dark, and slime coats the walls."
   Mine -> "Cold comes off the bare rock. Something glitters in it."
 
--- | How much harder monsters hit in tougher crypts.
+-- | How much harder monsters hit in tougher crypts, and when there are more
+-- people for them to deal with.
 menace :: Game -> Float
-menace g = if gArea g == Crypt then 1 + 0.07 * fromIntegral (csTier (cryptSpec g)) else 1
+menace g = (if gArea g == Crypt then 1 + 0.07 * fromIntegral (csTier (cryptSpec g)) else 1) * (1 + furyEach * company g)
+
+-- | How many others are up and about in the player's area.
+company :: Game -> Float
+company g = fromIntegral (max 0 (length (livingIn (gArea g) g) - 1))
+
+-- | How many times their usual strength it takes to bring down monsters here,
+-- which hold out longer against more people. Those who have fallen do not count.
+grit :: Game -> Float
+grit g = 1 + gritEach * company g
+
+-- | How much each player after the first adds to the strength that monsters
+-- have, and to that of their blows.
+gritEach, furyEach :: Float
+gritEach = 1
+furyEach = 0.5
 
 -- | Too close to any settlement for beasts.
 nearVillage :: Float -> Float -> Bool

@@ -18,18 +18,20 @@ import Daggerhask.Game.Magic
 import Daggerhask.Game.Setting
 import Daggerhask.Game.Space
 import Daggerhask.Game.State
+import Daggerhask.Game.Together
 import Daggerhask.Interior (Room (..), roomAt, roomBehind)
 import Daggerhask.Province
 import Daggerhask.Sprites (Look (..), weaponMake)
 import Daggerhask.World
 
-data Target = AtDoor Int | AtLever Lever | AtPortal Portal | AtMob Mob
+data Target = AtDoor Int | AtLever Lever | AtPortal Portal | AtMob Mob | AtFallen Int
 
--- | The nearest usable thing in front of the player.
+-- | The nearest usable thing in front of the player. Someone who has fallen comes
+-- before all else, or nobody could help them up from a doorway.
 focus :: World -> Game -> Maybe Target
 focus world g
   | null near = Nothing
-  | otherwise = Just (snd (minimumBy (comparing fst) near))
+  | otherwise = Just (snd (minimumBy (comparing (\(d, t) -> (not (lies t), d))) near))
   where
     p = gPlayer g
     lv = level world (gArea g)
@@ -41,16 +43,20 @@ focus world g
           ++ [ ((leX l, leY l, leZ l), 2.6, AtLever l) | l <- lvLevers lv, M.notMember (leDoor l) (gDoors g) ]
           ++ [ ((ptX q, ptY q, ptZ q), 3, AtPortal q) | q <- lvPortalsNear lv (plX p) (plZ p) ]
           ++ [ (mobAt m, 3, AtMob m) | m <- mobsHere g, not (hostile (mbLook m)) ]
+          ++ [ (playerAt (playerOf k g), helpReach, AtFallen k) | k <- fallenHere g ]
+    lies t = case t of AtFallen _ -> True; _ -> False
     ajar i = case M.lookup i (gDoors g) of Just (DoorState _ opening) -> opening; Nothing -> False
 
 focusName :: World -> Game -> Maybe String
 focusName world g = case focus world g of
+  _ | gHelping g /= Nothing -> Just "Helping them up"
   Just (AtPortal q) -> Just (ptName q)
   Just (AtMob m) | Just j <- gJob g, gArea g == Crypt -> Just (jbTarget j)
                  | otherwise -> Just (nameOf (mbLook m))
   Just (AtDoor i) | Just d <- lvDoors (level world (gArea g)) V.!? i, known g i d -> Just (case dMake d of Hinged -> "Door"; Portcullis -> "Portcullis"; Flood _ -> "Deep water"; Secret _ _ -> "Secret door")
                   | otherwise -> Nothing
   Just (AtLever _) -> Just "Lever"
+  Just (AtFallen _) -> Just "Help them up"
   Nothing -> Nothing
 
 useThing :: World -> Input -> Game -> Game
@@ -69,12 +75,13 @@ useThing world inp g
       Just (AtMob m) | Just j <- gJob g, gArea g == Crypt -> meetCaptive j g
                      | otherwise -> talkTo (mbLook m) g
       Just (AtPortal q) -> enter q
+      Just (AtFallen k) -> kneel k g
   where
     doors = lvDoors (level world (gArea g))
     open i = g { gDoors = M.insert i (DoorState 0 True) (gDoors g) }
     bearing d = bearingName (dX d - plX p) (dZ d - plZ p) ++ (if not (storeysApart (dY d) (plY p)) then "" else if dY d < plY p then ", further down" else ", higher up")
       where p = gPlayer g
-    occupied i = any (inDoorway (doors V.! i)) (playerAt (gPlayer g) : [ mobAt m | m <- mobsHere g, mbState m /= Dead ])
+    occupied i = any (inDoorway (doors V.! i)) (playerAt (gPlayer g) : map (playerAt . mePlayer) (fellowsIn Crypt g) ++ [ mobAt m | m <- mobsHere g, mbState m /= Dead ])
     enter q = case ptService q of
       EnterCrypt i | i == openSite g -> say (airOf (csTheme (wSpec world))) (travel Crypt (lvStart (wCrypt world)))
                    | otherwise -> say "The way is barred. You have no business here." g
@@ -91,7 +98,7 @@ useThing world inp g
       [] -> lvStart lv
     onto lv (x, z, yaw) = ((x, groundOf lv x z, z), yaw)
     travel a ((x, y, z), yaw) = onPlayer (\p -> p { plX = x, plZ = z, plY = y, plYaw = yaw, plPitch = 0, plVelY = 0 })
-                             g { gArea = a, gShots = [], gSwing = Nothing, gCast = Nothing }
+                             (dropShots g) { gArea = a, gWish = Nothing, gSwing = Nothing, gCast = Nothing }
 
 -- | Open a service's menu.
 serve :: String -> Service -> Game -> Game
@@ -112,8 +119,8 @@ greeting s = case s of
 -- | Numbered options offered by a service.
 choices :: Service -> Game -> [(String, World -> Game -> Game)]
 choices s g = case s of
-  Tavern -> [ ("Rest until morning (8 gold)", \_ -> pay 8 (sleepTill 7 "You wake at first light, rested."))
-            , ("Rest until night (8 gold)", \_ -> pay 8 (sleepTill 21 "You wake after dark, rested."))
+  Tavern -> [ ("Rest until morning (8 gold)", \_ -> rest 7 "morning" "You wake at first light, rested.")
+            , ("Rest until night (8 gold)", \_ -> rest 21 "night" "You wake after dark, rested.")
             , work, leave ]
   JobOffer -> [("Take the job", const takeJob), ("Hear about another", const (showOffer . passOver)), ("Not today", const id)]
   JobTerms -> [("Get back to it", const id), ("Give up the job", const (say "You give up the job." . closeJob))]
@@ -150,15 +157,26 @@ choices s g = case s of
     pay n act h
       | plGold (gPlayer h) >= n = act (onPlayer (\p -> p { plGold = plGold p - n }) h)
       | otherwise = say "You cannot afford that." h
-    sleepTill hour s h = say s (peopled (onPlayer refresh h { gClock = nextTime (hour * 60) (gClock h) }))
+    -- Everyone pays for their own bed.
+    rest hour name waking h
+      | not (paying h) = say "You cannot afford that." h
+      | agreed wish paying h = asEach (downed h) (carriedTo h) (asEach (living h) (say waking . peopled . onPlayer (refresh . charge)) (settled h) { gClock = nextTime (hour * 60) (gClock h) })
+      | otherwise = propose ("rest until " ++ name) wish h
+      where wish = RestUntil (hour * 60)
+    paying h = plGold (gPlayer h) >= bed
+    charge p = p { plGold = max 0 (plGold p - bed) }
+    -- Anyone left lying somewhere is found meanwhile, so that no fall is for good.
+    carriedTo h f = say "You were found, and carried to where the others slept." $ onPlayer (\p -> (refresh (charge p)) { plX = plX q, plY = plY q, plZ = plZ q, plYaw = plYaw q, plPitch = 0 }) (risen f) { gArea = gArea h }
+      where q = gPlayer h
+    bed = 8
     refresh p = p { plHealth = plMaxHealth p, plHealing = 0, plFatigue = plMaxFatigue p, plMagicka = magickaCap p }
-    nextTime m t = fromIntegral (floor ((t - m) / 1440) + 1 :: Int) * 1440 + m
+    nextTime m t = fromIntegral (floor ((t - realToFrac m) / 1440) + 1 :: Int) * 1440 + realToFrac (m :: Float)
 
 talkTo :: Look -> Game -> Game
 talkTo LElder g = case gQuest g of
   Unasked -> talk "\"You carry a sword, so perhaps you'll listen. Veldrane lies in the crypt north of here, and he does not lie still. He has taken the Ashen Chalice from our chapel. Bring it back to me, and what gold the village has is yours.\"" g { gQuest = Seeking }
   Seeking -> talk "\"The road north leads straight to the crypt. He will be in the deepest chamber, furthest from the light.\"" g
-  Recovered -> say "You receive 200 gold." (onPlayer (\p -> p { plGold = plGold p + 200 }) g { gQuest = Rewarded, gScreen = Victory })
+  Recovered -> asEach (party g) (say "You receive 200 gold." . onPlayer (\p -> p { plGold = plGold p + 200 })) g { gQuest = Rewarded, gScreen = Victory }
   Rewarded -> talk "\"Harrowmere sleeps soundly, thanks to you. If you want more work, ask at the Drowned Lantern.\"" g
   where talk s h = h { gScreen = Talk (nameOf LElder) s Nothing }
 talkTo LInnkeeper g = serve (tnTavern (here g)) Tavern g

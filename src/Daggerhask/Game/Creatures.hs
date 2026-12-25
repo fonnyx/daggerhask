@@ -2,6 +2,7 @@
 -- it takes over things. What it does with them is in "Daggerhask.Game.Monsters".
 module Daggerhask.Game.Creatures
   ( Creature (..), Body (..), creature, bodyHeight, hostile, nameOf, casting, chanting, riteTime, reelTime, lungeTime, wolfRetreat
+  , folkId, wolfId, homeOf
   ) where
 
 import Daggerhask.Game.State
@@ -126,3 +127,18 @@ lungeTime = 0.25
 -- | Seconds a wolf spends darting away after a bite.
 wolfRetreat :: Float
 wolfRetreat = 1
+
+-- | Numbers for creatures, each different from all others in its area. In a
+-- crypt, they are numbered as they lie. People go by their settlement, and
+-- wolves by how many random numbers had been drawn when their pack appeared.
+folkId, wolfId :: Int -> Int -> Int
+folkId town i = 100 * town + i
+wolfId rolls k = firstWolf + 10 * rolls + k
+
+firstWolf :: Int
+firstWolf = 10000
+
+-- | The settlement that someone on the surface belongs to.
+homeOf :: Mob -> Maybe Int
+homeOf m | mbId m < firstWolf = Just (mbId m `div` 100)
+         | otherwise = Nothing

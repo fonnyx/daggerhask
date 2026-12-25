@@ -27,6 +27,28 @@ This provides GHC, cabal, HLS and ghcid. Then use `cabal run daggerhask` and
 spread the suite over several processes. `nix build` also runs the tests. In a git repository, Nix only
 sees files that have been `git add`ed.
 
+### Several players
+
+The rules allow for a party of players in one game, though there is no way to join one yet:
+nothing is sent over a network, and the others are neither drawn nor heard. A `Game` is the
+game as one player sees it. `seenBy` turns to another's view, `join` adds someone, and
+`stepAll` takes what each of them does. The party shares its quest, job, crypt and clock:
+
+- Menus stop time only when everyone has one open.
+- Sleeping and setting out wait until everyone still standing has asked for the same. Journeys
+  start with the party together.
+- Nobody can take a new job while someone else is in the last crypt.
+- Whoever falls can be helped up. Press E beside them and hold still for three seconds; moving,
+  fighting or being hit breaks it off. They get up with a third of their health. Anyone still
+  down when the others sleep at a tavern is found and brought there. The game is only lost when
+  everyone is down.
+- Gold and potions that anyone finds, pay and rewards go to each player in full, near or far, so everyone gets
+  on as fast as they would alone.
+- For each player beyond the first who is in the same place and on their feet, monsters take twice
+  the killing and hit half as hard again. Bots in pairs then lose as much health each as bots alone.
+
+`cabal test` checks all this in `test/Party.hs`.
+
 ## Balance
 
 `sim/` holds bots that can die. They see only what is in sight, explore crypts room by
@@ -39,7 +61,8 @@ cabal run balance -- careers 3 7 careers.txt
 ```
 
 That is 45 careers of seven jobs, one for each seed, build and talent, and takes about
-half a minute on twelve cores. `report JOBS FILE` shows the tables again. Swords, Maces, Daggers, Mage and
+half a minute on twelve cores. `report JOBS FILE` shows the tables again. `teams SEEDS JOBS FILE`
+plays crypts alone and in pairs, to compare them, and `compare FILE` shows its table again. Swords, Maces, Daggers, Mage and
 AllRound are builds. Among the talents, the steady and the expert time their blocks, and a
 dodger steps back from blows instead, unless something lunges. All of them get out of a crowd if they can.
 

@@ -29,7 +29,9 @@ jobOnOffer g = Job
     t = here g
     pick k salt = hashI k (gSeed g + 7000 + salt) n 3
     choose xs salt = xs !! pick (length xs) salt
-    tier = min 10 (1 + (charLevel (gPlayer g) - 1 + gJobsDone g) `div` 2)
+    tier = min 10 (1 + (level' - 1 + gJobsDone g) `div` 2)
+    -- Of the party on average, whoever asks.
+    level' = sum [ charLevel (playerOf k g) | k <- party g ] `div` length (party g)
     -- Mostly the settlement's own crypts, and now and then a neighbour's.
     (nearby, further) = ([ i | (i, s) <- crypts, stTown s == tnId t ], [ i | (i, s) <- crypts, stTown s `elem` map tnId (neighbours t) ])
     crypts = drop 1 (zip [0 ..] sites)
@@ -71,13 +73,16 @@ passOver :: Game -> Game
 passOver g = g { gJobsOffered = gJobsOffered g + 1 }
 
 -- | Accept the job on offer: its crypt replaces the last one, along with any
--- mark set in there.
+-- marks set in there. That has to wait until everyone is out of it.
 takeJob :: Game -> Game
-takeJob g = (if lost then say "You feel your mark fade away." else id) $ say ("Your compass points to " ++ target ++ ".") g'
+takeJob g
+  | not (null (fellowsIn Crypt g)) = innkeeper "\"You've left somebody down that last crypt. See to them first.\"" Nothing g
+  | otherwise = asEach (party g) fade $ sayAll ("Your compass points to " ++ target ++ ".") g'
     { gMobs = M.insert Crypt (mobsIn spec crypt) (gMobs g), gItems = M.insert Crypt (itemsIn crypt) (gItems g) }
   where
-    lost = fmap mkArea (gMark g) == Just Crypt
-    g' = passOver g { gJob = Just (jobOnOffer g), gDoors = M.empty, gTraps = M.empty, gSeen = S.empty, gMark = if lost then Nothing else gMark g }
+    fade h | fmap mkArea (gMark h) == Just Crypt = say "You feel your mark fade away." h { gMark = Nothing }
+           | otherwise = h
+    g' = passOver g { gJob = Just (jobOnOffer g), gDoors = M.empty, gTraps = M.empty, gSeen = S.empty }
     target = case jbGoal (jobOnOffer g) of Deliver i -> tnName (townAt i); _ -> lowerThe (cryptName g')
     spec = cryptSpec g'
     crypt = buildCrypt spec
@@ -86,11 +91,10 @@ closeJob :: Game -> Game
 closeJob g = g { gJob = fmap (\j -> j { jbState = Closed }) (gJob g) }
 
 getPaid :: Job -> Game -> Game
-getPaid j g = say ("You are paid " ++ show (jbPay j) ++ " gold.")
-  (onPlayer (\p -> p { plGold = plGold p + jbPay j }) (closeJob g) { gJobsDone = gJobsDone g + 1 })
+getPaid j g = asEach (party g) (say ("You are paid " ++ show (jbPay j) ++ " gold.") . onPlayer (\p -> p { plGold = plGold p + jbPay j })) (closeJob g) { gJobsDone = gJobsDone g + 1 }
 
 fulfil :: String -> Game -> Game
-fulfil s g = say (s ++ " Return to " ++ lowerThe (tnTavern (townAt (maybe 0 jbHome (gJob g)))) ++ ".") g { gJob = fmap (\j -> j { jbState = Fulfilled }) (gJob g) }
+fulfil s g = sayAll (s ++ " Return to " ++ lowerThe (tnTavern (townAt (maybe 0 jbHome (gJob g)))) ++ ".") g { gJob = fmap (\j -> j { jbState = Fulfilled }) (gJob g) }
 
 meetCaptive :: Job -> Game -> Game
 meetCaptive j g

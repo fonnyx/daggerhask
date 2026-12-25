@@ -16,6 +16,7 @@ import Daggerhask.Game.Creatures
 import Daggerhask.Game.Gear
 import Daggerhask.Game.Setting
 import Daggerhask.Game.State
+import Daggerhask.Sprites (Look (..))
 import Daggerhask.World
 
 -- | What came of looking for a saved game.
@@ -41,24 +42,34 @@ loadFrom path = either failed (maybe Damaged Loaded . readSave) <$> try (readFil
 relaid :: Game -> Game
 relaid g
   | gLayout g == cryptLayout = g
-  | gArea g == Crypt = say "The passages are not as you remember them." (onPlayer atGate g') { gShots = [] }
-  | otherwise = g'
+  | otherwise = asEach (party g) (unmarked . shown) g'
   where
     spec = cryptSpec g
     crypt = buildCrypt spec
     met = maybe (gQuest g `elem` [Recovered, Rewarded]) ((/= Underway) . jbState) (gJob g)
-    fallen ms = case ms of m : rest | met, hostile (mbLook m) -> m { mbHealth = 0, mbState = Dead } : rest; _ -> ms
+    quarry ms = case ms of m : rest | met, hostile (mbLook m) -> m { mbHealth = 0, mbState = Dead } : rest; _ -> ms
     ((x, y, z), yaw) = lvStart crypt
+    shown h | gArea h == Crypt = say "The passages are not as you remember them." (onPlayer atGate h)
+            | otherwise = h
     atGate p = p { plX = x, plY = y, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0 }
-    g' = g { gMobs = M.insert Crypt (fallen (mobsIn spec crypt)) (gMobs g)
+    unmarked h = if fmap mkArea (gMark h) == Just Crypt then h { gMark = Nothing } else h
+    g' = g { gMobs = M.insert Crypt (quarry (mobsIn spec crypt)) (gMobs g)
            , gItems = M.insert Crypt [ i | i <- itemsIn crypt, not (met && itLoot i == LootRelic) ] (gItems g)
-           , gDoors = M.empty, gTraps = M.empty, gSeen = S.empty, gLayout = cryptLayout
-           , gMark = if fmap mkArea (gMark g) == Just Crypt then Nothing else gMark g }
+           , gDoors = M.empty, gTraps = M.empty, gShots = [ s | s <- gShots g, shArea s /= Crypt ], gSeen = S.empty, gLayout = cryptLayout }
+
+-- | Say what older versions had no need to, with only one player: which
+-- creature is which, and where each shot is and whose.
+numbered :: Game -> Game
+numbered g = g { gMobs = M.mapWithKey (\a -> zipWith (number a) [0 ..]) (gMobs g), gShots = [ s { shFrom = if shMine s then gSelf g else nobody, shArea = gArea g } | s <- gShots g ] }
+  where
+    number a i m = m { mbId = case a of Wilds | mbLook m == LWolf -> wolfId 0 i
+                                              | otherwise -> folkId (gTown g) i
+                                        _ -> i }
 
 -- | Parse a saved game, filling in fields that older versions did not have.
 -- Blink was once a spell to be readied like the others.
 readSave :: String -> Maybe Game
-readSave s0 = relaid . (if flat then grounded else id) . (if unsplit then onPlayer split else id) <$> readMaybe (foldl upgrade (swap "plBlade = " "plSlashing = " (swap "plSpell = Blink" "plSpell = Firebolt" (if single then unseen s0 else s0)))
+readSave s0 = relaid . (if flat then grounded else id) . (if unsplit then onPlayer split else id) . (if alone then numbered else id) <$> readMaybe (foldl upgrade (swap "plBlade = " "plSlashing = " (swap "plSpell = Blink" "plSpell = Firebolt" (if single then unseen s0 else s0)))
   [ ("gCast = ", "Nothing, ", "gLog = ")
   , ("gGuard = ", "Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, ", "gCast = ")
   , ("gFlow = ", "Flow {flDir = Nothing, flLeft = 0.0, flQuick = False, flNext = Nothing}, ", "gGuard = ")
@@ -82,8 +93,15 @@ readSave s0 = relaid . (if flat then grounded else id) . (if unsplit then onPlay
   , ("gJob = ", "Nothing, gJobsDone = 0, gJobsOffered = 0, ", "gRolls = ")
   , ("gTown = ", "0, ", "gRolls = ")
   , ("gLayout = ", "0, ", "gRolls = ")
-  , ("jbHome = ", "0, ", "jbGoal = ") ])  -- there was only Harrowmere
+  , ("jbHome = ", "0, ", "jbGoal = ")  -- there was only Harrowmere
+  , ("mbId = ", "0, mbPrey = -1, ", "mbState = ")
+  , ("shFrom = ", "0, shArea = Wilds, ", "shMine = ")
+  , ("gFellows = ", "fromList [], ", "gRolls = ")
+  , ("gSelf = ", "0, ", "gFellows = ")
+  , ("gWish = ", "Nothing, ", "gSelf = ")
+  , ("gHelping = ", "Nothing, ", "gWish = ") ])
   where
+    alone = not ("gFellows = " `isInfixOf` s0)
     -- Creatures and loot once had no height of their own, and there was only
     -- one floor for them to be on.
     flat = not (any (`isInfixOf` s0) ["mbY = ", "itY = "])

@@ -62,37 +62,38 @@ draught world before after
         distTo (gPlayer g) at < 3.5 && sightline world g (headAt (playerAt (gPlayer g))) (headAt at)
       _ -> False
 
--- | Set off the traps that the player treads on, and see to those that were set
+-- | Set off the traps that players tread on, and see to those that were set
 -- off before. A step onto a plate gives a moment to get clear of it. A trap is
 -- ready again some time after, once nobody is standing on it. Monsters know
 -- where to put their feet, but neither spikes nor fire make an exception for them.
 springTraps :: World -> Float -> Game -> Game -> Game
-springTraps world dt before after
-  | gArea after /= Crypt = after
-  | otherwise = V.ifoldl' go after (lvTraps (wCrypt world))
+springTraps world dt before after = case livingIn Crypt after of
+  [] -> after
+  inside -> asEach (take 1 inside) (\h -> V.ifoldl' (go inside) h (lvTraps (wCrypt world))) after
   where
-    go g i t = case M.lookup i (gTraps g) of
+    go inside g i t = case M.lookup i (gTraps g) of
       Just s | s < rearm ->
         let s' = s + dt; due at = s < at && s' >= at
         in (case tpMake t of
-              Spikes | due 0.4 -> foldr (stabMob t) (if over t g then stab g else g) [0 .. length (mobsHere g) - 1]
-                     | s >= 0.4 && s < 1.5 && over t g && not (over t before) -> stab g
+              Spikes | due 0.4 -> foldr (stabMob t) (asEach (filter (over g) inside) stab g) [0 .. length (mobsHere g) - 1]
+                     | s >= 0.4 && s < 1.5 -> asEach [ k | k <- inside, over g k, not (over before k) ] stab g
               Spitter x y z _ | due 0.3 -> spit t (x, y, z) g
               _ -> g)
-           `then'` M.insert i (if s' >= rearm && treading t g then rearm - 0.01 else min rearm s')
-      _ | treading t g -> say "Something clicks underfoot." g `then'` M.insert i 0
+           `then'` M.insert i (if s' >= rearm && not (null treading) then rearm - 0.01 else min rearm s')
+      _ | not (null treading) -> asEach treading (say "Something clicks underfoot.") g `then'` M.insert i 0
         | otherwise -> g
+      where
+        treading = [ k | k <- inside, on 0.65 0.12 t (playerAt (playerOf k g)) ]
+        over h k = on 0.85 0.5 t (playerAt (playerOf k h))
     then' g f = g { gTraps = f (gTraps g) }
     on r h t (x, y, z) = abs (x - tpX t) < r && abs (z - tpZ t) < r && y > tpY t - 0.5 && y < tpY t + h
-    treading t = on 0.65 0.12 t . playerAt . gPlayer
-    over t = on 0.85 0.5 t . playerAt . gPlayer
     stab g = let (n, g') = roll g in say "Spikes shoot up from the floor!" (hurtPlayer ((8 + 8 * n) * menace g) g')
     stabMob t i g = case drop i (mobsHere g) of
       m : _ | hostile (mbLook m), mbState m /= Dead, on 0.85 0.5 t (mobAt m) -> damageMob i (12 * menace g) g
       _ -> g
-    -- At chest height over the plate, wherever the player has got to.
+    -- At chest height over the plate, wherever anyone has got to.
     spit t (x, y, z) g = let (dx, dy, dz) = (tpX t - x, tpY t + 1.2 - y, tpZ t - z); k = 9 / sqrt (dx * dx + dy * dy + dz * dz)
-                         in g { gShots = Shot x y z (dx * k) (dy * k) (dz * k) shotLife True Firebolt False : gShots g }
+                         in g { gShots = Shot x y z (dx * k) (dy * k) (dz * k) shotLife True Firebolt nobody Crypt False : gShots g }
 
 -- | Seconds after which a trap is ready again.
 rearm :: Float
@@ -119,11 +120,12 @@ pickUp g = foldl collect g { gItems = M.insert (gArea g) rest (gItems g) } taken
     p = gPlayer g
     (taken, rest) = partition (\i -> distTo p (itX i, itY i, itZ i) < 1) (M.findWithDefault [] (gArea g) (gItems g))
     collect h i = case itLoot i of
-      LootGold n -> say ("You find " ++ show n ++ " gold.") (onPlayer (\q -> q { plGold = plGold q + n }) h)
-      LootPotion -> say "You find a healing potion." (onPlayer (\q -> q { plPotions = plPotions q + 1 }) h)
+      -- As much for everyone as for someone alone, so that nobody has to be first.
+      LootGold n -> asEach (party h) (say ("You find " ++ show n ++ " gold.") . onPlayer (\q -> q { plGold = plGold q + n })) h
+      LootPotion -> asEach (party h) (say "You find a healing potion." . onPlayer (\q -> q { plPotions = plPotions q + 1 })) h
       LootRelic | Just j <- gJob h -> if jbState j == Underway then fulfil ("You have " ++ jbTarget j ++ "!") h
                                         else say ("You have " ++ jbTarget j ++ ", but gave up the job.") h
-      LootRelic -> say "You have the Ashen Chalice! Return to the elder." h { gQuest = Recovered }
+      LootRelic -> sayAll "You have the Ashen Chalice! Return to the elder." h { gQuest = Recovered }
 
 -- | Mark crypt cells near the player as seen, for the automap.
 explore :: World -> Game -> Game

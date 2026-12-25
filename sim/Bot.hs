@@ -2,7 +2,8 @@
 -- room by room, and fights with a human's reactions, or lack of them. It acts
 -- only through 'step', as the game itself does.
 module Bot
-  ( Build (..), Talent (..), Bot (..), Run (..), Tally (..), Mind (..), newRun, noTally, Outcome (..), delve, decide, advance, roam, skirmish, tick
+  ( Build (..), Talent (..), Bot (..), Run (..), Tally (..), Mind (..), newRun, noTally, Outcome (..), delve, decide, decideBy, advance, roam, skirmish, tick
+  , Want (..), noted, freshMind, finished, wedged, combat, choose, pursue, pathTo, lookRound, middle, mobs, distance
   ) where
 
 import Data.List (isPrefixOf, minimumBy, sortOn)
@@ -93,10 +94,13 @@ wobble m0 = (sqrt (-2 * log (max 1e-4 a)) * cos (2 * pi * b), m2)
 
 -- | Take one step, and keep count of what it did.
 advance :: World -> (Mind, Input) -> Run -> Run
-advance w (mind, inp) r = settled `seq` Run g' mind' tally'
+advance w (mind, inp) r = noted mind (step w tick inp (rnGame r)) r
+
+-- | Keep count of what a step did, given the game after it.
+noted :: Mind -> Game -> Run -> Run
+noted mind g' r = settled `seq` Run g' mind' tally'
   where
     g = rnGame r
-    g' = step w tick inp g
     -- Nothing may pile up unevaluated over tens of thousands of steps.
     settled = foldl' (flip seq) () (concat (M.elems (gMobs g'))) `seq` foldl' (flip seq) () (concat (M.elems (gItems g'))) `seq` foldl' (flip seq) () (gShots g') `seq` length (gLog g')
     (lost, who) = harmDone g g'
@@ -208,12 +212,18 @@ pathTo pl m furthest q@(x, _, z) = case M.lookup node (miDist m) of
              | otherwise = n
 
 decide :: Bot -> World -> Plan -> Mind -> Game -> (Mind, Input)
-decide bot w pl mind0 g
+decide bot w pl mind0 g = decideBy (const Nothing) (pursue bot w pl g . choose w pl g) bot w pl mind0 g
+
+-- | The same, given what matters more than anything but a fight, and where to
+-- go when there is nothing else to see to.
+decideBy :: (Mind -> Maybe (Mind, Input)) -> (Mind -> (Mind, Input)) -> Bot -> World -> Plan -> Mind -> Game -> (Mind, Input)
+decideBy urgent onward bot w pl mind0 g
   | gScreen g /= Playing = (mind0, noInput { inUse = True })
   | Right r <- fighting = r
+  | Just r <- urgent mind = r
   | not (inDanger w g), plPotions p > 0, plHealth p + plHealing p < 0.55 * plMaxHealth p = (mind, noInput { inDrink = True })
   | not (inDanger w g), weary = (mind, noInput)
-  | otherwise = pursue bot w pl g (choose w pl g mind)
+  | otherwise = onward mind
   where
     p = gPlayer g
     exitGate = case [ (ptX q, ptY q, ptZ q) | q <- lvPortals (wCrypt w), ptService q == LeaveCrypt ] of q : _ -> q; [] -> fst (lvStart (wCrypt w))
