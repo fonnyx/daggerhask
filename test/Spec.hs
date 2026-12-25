@@ -32,6 +32,7 @@ import Daggerhask.Sprites (Look (..), Material (..), Sprite (..), SwingDir (..),
 import qualified Daggerhask.Sprites as Motion (Motion (..))
 import Daggerhask.Palette (Ramp (Fire, Violet), paletteRGB)
 import Daggerhask.Texture (Texture (..), Theme (..), Dressing (..), dressing, gloomOf, halved, mkTexture, ripAt, textures)
+import Daggerhask.Weather
 import Daggerhask.World
 import Trial (trial)
 
@@ -197,6 +198,11 @@ tests =
     , ("birds: are over every settlement by day, and gone by night", birdsByDay)
     , ("birds: fly clear of hills and roofs", birdsClear)
     , ("birds: never jump, even at dawn and dusk or after years", birdsGlide)
+    , ("weather: it rains now and then, for a while, and never before the clouds are in", rainsSometimes)
+    , ("weather: never changes all at once, even after years", weatherEases)
+    , ("weather: a new game starts dry", null [ m | m <- [540 .. 720], weatherAt m /= Weather 0 0 ])
+    , ("weather: rain is loud outdoors, faint indoors and never heard in crypts", rainHeard)
+    , ("weather: showers fall as snow where it lies, without a sound, and as sleet just below", snowsUpHigh)
     , ("province: roads join every settlement, and names are not reused", provinceJoined)
     , ("province: roads are dry and clear of buildings", null badRoads)
     , ("province: every settlement has its crypts, on dry ground with clear gates", null badSites)
@@ -2189,6 +2195,41 @@ oldJobLoads = fmap gJob (readSave (strip' (show g))) == Just (gJob g)
     drop' f t | take (length f) t == f = drop (length f) t
     drop' f (c : t) = c : drop' f t
     drop' _ [] = []
+
+-- Weather -------------------------------------------------------------------
+
+-- Over a year.
+rainsSometimes :: Bool
+rainsSometimes = share > 0.08 && share < 0.2 && minimum spells >= 40 && maximum spells <= 100 && and [ wtCloud w == 1 | w <- year, wtFall w > 0 ]
+  where
+    year = [ weatherAt m | m <- [0 .. 1440 * 365] ]
+    share = fromIntegral (sum spells) / (1440 * 365) :: Double
+    spells = lengths (map ((> 0) . wtFall) year)
+    lengths ws = case break not (dropWhile not ws) of
+      ([], _) -> []
+      (wet, rest) -> length wet : lengths rest
+
+weatherEases :: Bool
+weatherEases = and [ close wtCloud && close wtFall | day <- [0, 3000], m <- [0, 0.1 .. 14400], let a = weatherAt (1440 * day + m); b = weatherAt (1440 * day + m + 0.1); close f = abs (f a - f b) < 0.03 ]
+
+rainHeard :: Bool
+rainHeard = loud Wilds wet > 0.4 && loud Indoors wet > 0 && loud Indoors wet < 0.3 && loud Crypt wet == 0 && loud Wilds 720 == 0
+    && bedLevel start { gClock = wet } BedDay < bedLevel start { gClock = 720 } BedDay
+  where
+    loud a t = bedLevel start { gArea = a, gClock = t } BedRain
+    wet = sum (take 1 [ m | m <- [0 .. 14400], wtFall (weatherAt m) > 0.8, not (isNight start { gClock = m }) ])
+
+-- It must change bit by bit, so that nobody walks out of rain straight into snow.
+snowsUpHigh :: Bool
+snowsUpHigh = snowAt (tnX home) (tnZ home) == 0 && bedLevel (wetIn home) BedRain > 0.4 && not (null high)
+    && and [ snowAt (tnX t) (tnZ t) == 1 && bedLevel (wetIn t) BedRain == 0 | t <- high ]
+    && and [ if y >= snowLine then s == 1 else s < 1 && (s == 0) == (y <= snowLine - 12) | (x, z) <- spots, let y = groundAt x z; s = snowAt x z ]
+    && and [ abs (snowAt x z - snowAt (x + 0.5) z) < 0.15 | (x, z) <- spots ]
+  where
+    high = [ t | t <- towns, groundAt (tnX t) (tnZ t) > snowLine ]
+    spots = [ (x, z) | x <- [-3600, -3550 .. 4000], z <- [-3600, -3550 .. 4000] ]
+    wetIn t = start { gClock = wet, gPlayer = (gPlayer start) { plX = tnX t, plZ = tnZ t } }
+    wet = sum (take 1 [ m | m <- [0 .. 14400], wtFall (weatherAt m) > 0.8 ])
 
 -- Birds ---------------------------------------------------------------------
 

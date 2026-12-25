@@ -16,6 +16,7 @@ import Daggerhask.Province hiding (centre)
 import Daggerhask.Noise (hash)
 import Daggerhask.Sprites (Look (..), SwingDir (..), Weapon (..))
 import Daggerhask.Texture (Theme (..))
+import Daggerhask.Weather (Weather (..), weatherAt)
 import Daggerhask.World
 
 scenes :: World -> Int -> [(String, Game)]
@@ -25,7 +26,12 @@ scenes world seed =
   , ("crossroads", settled (at Wilds 251 247 0.75 playing))
   , ("dusk", (at Wilds 256 236 (-1.57) playing) { gClock = 19 * 60 })
   , ("night", (at Wilds 262 330 0 playing) { gClock = 23 * 60 })
-  , ("zenith", lookUp 1.2 playing)
+  , ("rain", rained 10 (settled (at Wilds 256 212 0 playing))), ("rain-dusk", rained 19 (at Wilds 256 236 (-1.57) playing)), ("rain-night", rained 23 (at Wilds 262 330 0 playing))
+  , ("rain-up", lookUp 1.2 (rained 10 playing)), ("rain-down", lookUp (-0.7) (rained 10 (settled (at Wilds 256 212 0 playing)))), ("rain-heath", rained 13 (country Heath (const True)))
+  , ("snow", rained 10 (visit snowy)), ("snow-dusk", rained 19 (visit snowy)), ("snow-night", rained 23 (visit snowy))
+  , ("snow-peaks", rained 13 (country Highland (> 70))), ("sleet", rained 13 (country Highland (\y -> y > 55 && y < 57)))
+  ] ++ [ ("rain-gathers" ++ show i, (settled (at Wilds 256 212 0 playing)) { gClock = clouding 10 (fromIntegral i / 4) }) | i <- [1 .. 3 :: Int] ] ++
+  [ ("zenith", lookUp 1.2 playing)
   , ("zenith-dusk", lookUp 1.2 playing { gClock = 19 * 60 })
   , ("zenith-night", lookUp 1.2 playing { gClock = 23 * 60 })
   , ("city", visit [ t | t <- towns, tnKind t == City ])
@@ -164,6 +170,11 @@ scenes world seed =
                                  | t <- towns, i <- [-3 .. 3 :: Int], j <- [-3 .. 3 :: Int], b <- birdsNear noon (tnX t + 400 * fromIntegral i) (tnZ t + 400 * fromIntegral j), bdFowl b == f
                                  , let x = bdX b, let z = bdZ b - d, groundAt x z > waterLevel + 1, and [ (a - x) ^ (2 :: Int) + (c - z) ^ (2 :: Int) > 90 | Prop _ a _ c _ _ <- lvPropsNear (wWilds world) x z 10 ], let g = at Wilds x z 0.12 playing ]
       where noon = 12 * 60
+    snowy = [ t | t <- towns, groundAt (tnX t) (tnZ t) > snowLine ]
+    -- In heavy rain on the first day that has it at such an hour, or when so
+    -- much of the sky has clouded over before some rain.
+    rained hour g = g { gClock = head' 0 [ t | day <- [0 .. 999], let t = 1440 * day + 60 * hour, wtFall (weatherAt t) > 0.85 ] }
+    clouding hour k = head' 0 [ t | day <- [0 .. 999], minute <- [0, 0.25 .. 60], let t = 1440 * day + 60 * hour + minute, abs (wtCloud (weatherAt t) - k) < 0.03, wtCloud (weatherAt (t + 0.25)) > wtCloud (weatherAt t) ]
     settled g = iterate (step world 0.05 noInput) g !! 4
     sighted g = step world 0.01 noInput { inCast = True } g { gPlayer = (gPlayer g) { plSpell = TrueSight } }
     lookUp a g = g { gPlayer = (gPlayer g) { plPitch = a } }

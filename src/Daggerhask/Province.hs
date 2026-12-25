@@ -5,7 +5,7 @@ module Daggerhask.Province
   ( Town (..), Kind (..), kindName, towns, home, townAt, townNear, halfExtent, townRadius
   , Site (..), sites, siteAt, bearingName
   , Road (..), roads, roadDist, Seg (..), Sign (..), signs
-  , Land (..), landAt, waterLevel, groundAt, heightIx, cellM, tileM
+  , Land (..), landAt, waterLevel, snowLine, groundAt, heightIx, cellM, tileM
   , provinceHalf, centre, inTiles, tileOf, onStreet, elevation
   ) where
 
@@ -250,6 +250,10 @@ siteGrid = M.fromListWith (++) [ ((i, j), [(n, s)]) | (n, s) <- zip [0 ..] sites
 -- | Lakes and fens fill whatever is below this height.
 waterLevel :: Float
 waterLevel = -6
+
+-- | How high up snow lies on the ground, give or take some ragged patches.
+snowLine :: Float
+snowLine = 62
 
 data Land = Vale | Woods | Heath | Fen | Highland deriving (Eq, Show, Enum, Bounded)
 

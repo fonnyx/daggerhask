@@ -176,7 +176,7 @@ groundTex cx cz
   | roadDist x z < 4 && not inTown = TDirt
   | or [ abs (x - bX b) < 5 && z < bZ b - 3 && z > bZ b - 12 | b <- buildingsNear x z, isCrypt b ] = TDirt
   | inTown && hash 211 cx cz < 0.3 = TDirt
-  | land == Highland && middle - 62 + 14 * (hash 213 cx cz - 0.5) > 0 = TSnow
+  | land == Highland && middle - snowLine + 14 * (hash 213 cx cz - 0.5) > 0 = TSnow
   | slope > (if land == Highland then 2 else 2.4) = TRock
   | otherwise = case land of
       Highland | patch > 0.55 -> THeath

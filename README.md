@@ -84,6 +84,10 @@ waylay some of those who travel by night.
 By day there are birds overhead: rooks about the settlements, fields and woods, gulls over
 the fens, and buzzards circling high above the heaths and highlands. They go to roost at dusk.
 
+Now and then the sky clouds over and it rains, for a few minutes of play, all over the province.
+Where snow lies, high in the hills, it snows instead, with sleet just below. Weather is only to
+be seen and heard: it makes no difference to fights or journeys.
+
 ## Indoors
 
 Every tavern, shop and chapel can be entered; other houses are locked. Go up to
@@ -266,6 +270,7 @@ you change how many frames a motion has, in `art/studio.py`, change `motionFrame
 | `Province` | Where settlements, roads and crypts are, and the shape of the ground |
 | `Overworld`, `Dungeon` | Buildings, plants and terrain, made in tiles as needed; the crypt generator |
 | `Birds` | Where every bird is at any time of day |
+| `Weather` | When it clouds over, and where it rains or snows |
 | `Interior` | Rooms and their furniture, each at the same coordinates as its building outside |
 | `Atlas` | The painted travel map |
 | `Route` | How monsters find a way round things |

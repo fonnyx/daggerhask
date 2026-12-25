@@ -28,6 +28,7 @@ library
                       Daggerhask.Atlas
                       Daggerhask.Overworld
                       Daggerhask.Birds
+                      Daggerhask.Weather
                       Daggerhask.Interior
                       Daggerhask.Route
                       Daggerhask.Game

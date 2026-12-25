@@ -1,6 +1,6 @@
 -- | Procedural 64x64 wall, floor and terrain textures, and the sky panoramas.
 module Daggerhask.Texture
-  ( Texture (..), mkTexture, halved, ripAt, Tex (..), textures, SkyKind (..), skyTexture, skyWidth, skyHorizon, hazeOf
+  ( Texture (..), mkTexture, halved, ripAt, Tex (..), textures, SkyKind (..), overcast, skyTexture, cloudCover, skyWidth, skyHorizon, hazeOf, rainOf, snowOf
   , Theme (..), Dressing (..), dressing, gloomOf
   ) where
 
@@ -452,13 +452,28 @@ shingle ramp base x y
     sx = (x + (row `mod` 2) * 4) `mod` 64
     lx = sx `mod` 8
 
-data SkyKind = SkyDay | SkyDusk | SkyNight deriving (Eq, Show, Enum, Bounded)
+data SkyKind = SkyDay | SkyDusk | SkyNight | RainDay | RainDusk | RainNight deriving (Eq, Show, Enum, Bounded)
+
+-- | The same time of day under rain clouds.
+overcast :: SkyKind -> SkyKind
+overcast k = case k of SkyDay -> RainDay; SkyDusk -> RainDusk; SkyNight -> RainNight; _ -> k
 
 -- | Colour distant terrain fades to; matches the sky at the horizon.
 hazeOf :: SkyKind -> RGB
 hazeOf SkyDay = (170, 188, 202)
 hazeOf SkyDusk = (176, 116, 82)
 hazeOf SkyNight = (12, 14, 30)
+hazeOf RainDay = (134, 142, 150)
+hazeOf RainDusk = (104, 90, 92)
+hazeOf RainNight = (12, 13, 20)
+
+-- | What falling rain tints whatever is behind it.
+rainOf :: SkyKind -> RGB
+rainOf k = case overcast k of RainDusk -> (196, 176, 172); RainNight -> (92, 100, 128); _ -> (214, 222, 230)
+
+-- | The colour of falling snow.
+snowOf :: SkyKind -> RGB
+snowOf k = case overcast k of RainDusk -> (222, 204, 204); RainNight -> (128, 136, 164); _ -> (244, 246, 248)
 
 -- | Panorama of the whole dome: columns are compass directions and rows run
 -- evenly from straight up (0) down to the horizon ('skyHorizon').
@@ -467,52 +482,88 @@ skyWidth = 2048
 skyHeight = 512
 skyHorizon = 505
 
+-- | The skyline of distant hills, on the flat backdrop of 'skyRows'.
+skyRidge :: U.Vector Float
+skyRidge = U.generate skyWidth (\x -> let a = fromIntegral x / fromIntegral skyWidth in 208 + 44 * (1 - fbm 5 91 6 (a * 6) 0.5) - 14)
+
+-- | Sine and cosine of each column's direction.
+skyAround :: U.Vector (Float, Float)
+skyAround = U.generate skyWidth (\x -> let a = 2 * pi * fromIntegral x / fromIntegral skyWidth in (sin a, cos a))
+
+-- | Per row: sine and cosine of the elevation, and height on the flat
+-- backdrop (255 horizon, 0 high) that the gradient and hills are drawn on.
+skyRows :: U.Vector (Float, Float, Float)
+skyRows = U.generate skyHeight (\y -> let e = elevation y in (sin e, cos e, max 0 (249 - 215 * tan (min 1.5 e)) + max 0 (fromIntegral (y - skyHorizon))))
+  where elevation y = max 0 (fromIntegral (skyHorizon - y)) * pi / 2 / fromIntegral skyHorizon
+
+-- | Clouds lie on a flat layer overhead, so they do not converge.
+cloudsAt :: Int -> Int -> Int -> Float
+cloudsAt s x y = fbm 5 s 64 (layer * sa + 20) (layer * ca + 20)
+  where
+    (sa, ca) = skyAround U.! x
+    (se, ce, _) = skyRows U.! y
+    layer = 2.6 * ce / (se + 0.35)
+
+-- | Grain and stars sit on an equal-area grid, even right overhead.
+skyGrain :: Int -> Int -> (Int, Int)
+skyGrain x y = (ffloor (spread * sa), ffloor (spread * ca))
+  where
+    (sa, ca) = skyAround U.! x
+    (se, _, _) = skyRows U.! y
+    spread = 460 * sqrt (max 0 (1 - se))
+
+-- | The order in which rain clouds spread over the sky: each part is covered
+-- once there is more cloud than this, out of 256. The hills fade evenly.
+cloudCover :: Texture
+cloudCover = mkTexture skyWidth skyHeight $ \x y ->
+  let (gx, gy) = skyGrain x y
+      (_, _, fy) = skyRows U.! y
+      grain' = hash 98 gx gy
+      k | fy > skyRidge U.! x = grain'
+        | otherwise = 0.5 + (cloudsAt 99 x y - 0.5) * 2 + (grain' - 0.5) * 0.2
+  in round (255 * max 0 (min 1 k))
+
 skyTexture :: SkyKind -> Texture
 skyTexture kind = mkTexture skyWidth skyHeight pixel
   where
     (hr, hg, hb) = let (r, g, b) = hazeOf kind in (fromIntegral r, fromIntegral g, fromIntegral b) :: (Float, Float, Float)
     (zr, zg, zb) = case kind of
       SkyDay -> (52, 92, 160); SkyDusk -> (48, 40, 92); SkyNight -> (4, 4, 14)
+      RainDay -> (128, 136, 146); RainDusk -> (92, 80, 90); RainNight -> (14, 15, 23)
     (cr, cg, cb) = case kind of
       SkyDay -> (236, 238, 236); SkyDusk -> (232, 142, 92); SkyNight -> (28, 30, 48)
+      RainDay -> (82, 90, 102); RainDusk -> (56, 48, 60); RainNight -> (5, 5, 10)
     (mr, mg, mb) = case kind of
       SkyDay -> (110, 130, 158); SkyDusk -> (96, 60, 72); SkyNight -> (6, 7, 18)
+      RainDay -> (104, 112, 122); RainDusk -> (74, 62, 70); RainNight -> (6, 7, 13)
     -- Quantising through a small cube keeps nearest-colour searches cheap.
     cube = U.generate 32768 (\i -> nearest ((i `quot` 1024) * 8 + 4, (i `quot` 32 `rem` 32) * 8 + 4, (i `rem` 32) * 8 + 4))
     haze = nearest (hazeOf kind)
     look :: Float -> Float -> Float -> Word8
     look r g b = cube U.! ((q r * 32 + q g) * 32 + q b)
       where q v = max 0 (min 31 (truncate v `quot` 8)) :: Int
-    ridge = U.generate 2048 (\x ->
-      let a = fromIntegral x / 2048 in 208 + 44 * (1 - fbm 5 91 6 (a * 6) 0.5) - 14 :: Float)
-    around = U.generate skyWidth (\x -> let a = 2 * pi * fromIntegral x / fromIntegral skyWidth in (sin a, cos a) :: (Float, Float))
-    elevation y = max 0 (fromIntegral (skyHorizon - y)) * pi / 2 / fromIntegral skyHorizon :: Float
-    -- Per row: sine and cosine of the elevation, and height on the flat
-    -- backdrop (255 horizon, 0 high) that the gradient and hills are drawn on.
-    rowInfo = U.generate skyHeight (\y -> let e = elevation y in (sin e, cos e, max 0 (249 - 215 * tan (min 1.5 e)) + max 0 (fromIntegral (y - skyHorizon))))
+    wet = overcast kind == kind
     sunUp = if kind == SkyDusk then 0.24 else 0.69 :: Float
     sunAround = 2 * pi * 1420 / 2048 :: Float
     pixel x y
-      | fy > ridge U.! x = if fy > 250 then haze
+      | fy > skyRidge U.! x = if fy > 250 then haze
           else let k = 0.35 + 0.65 * max 0 ((fy - 214) / 40) in look (lerp mr hr k) (lerp mg hg k) (lerp mb hb k)
-      | disc < 1 = case kind of
+      | disc < 1 && not wet = case kind of
           SkyNight -> col Bone (13 - 3 * noise 97 64 (fromIntegral x / 5) (fromIntegral y / 5))
           _ -> col Fire (15 - disc * 1.5)
       | kind == SkyNight && cloud < 0.25 && hash 95 gx gy > 0.9965 = col Grey (7 + 8 * hash 96 gx gy)
       | otherwise = look (mixc zr hr cr) (mixc zg hg cg) (mixc zb hb cb)
       where
-        (sa, ca) = around U.! x
-        (se, ce, fy) = rowInfo U.! y
+        (sa, ca) = skyAround U.! x
+        (se, ce, fy) = skyRows U.! y
         t = (fy / 255) ** 1.6
-        -- Clouds lie on a flat layer overhead, so they do not converge.
-        layer = 2.6 * ce / (se + 0.35)
-        n = fbm 5 93 64 (layer * sa + 20) (layer * ca + 20)
-        cloud = max 0 (min 1 ((n - 0.5) * 4.5)) * 0.9
-        -- Grain and stars sit on an equal-area grid, even right overhead.
-        spread = 460 * sqrt (max 0 (1 - se))
-        gx = ffloor (spread * sa); gy = ffloor (spread * ca)
+        n = cloudsAt 93 x y
+        -- Rain clouds have no gaps, only darker and lighter parts.
+        cloud | wet = max 0 (min 1 ((n - 0.3) * 2.4)) * min 1 (6 * se)
+              | otherwise = max 0 (min 1 ((n - 0.5) * 4.5)) * 0.9
+        (gx, gy) = skyGrain x y
         dither = (hash 94 gx gy - 0.5) * 9
-        glow = max 0 (1 - disc / 9) * (if kind == SkyNight then 14 else 50)
+        glow = if wet then 0 else max 0 (1 - disc / 9) * (if kind == SkyNight then 14 else 50)
         mixc z h c = lerp (lerp z h t) c (cloud * 0.8) + dither + glow
         disc = acos (max (-1) (min 1 (se * sin sunUp + ce * cos sunUp * (sa * sin sunAround + ca * cos sunAround)))) / 0.042
     lerp a b k = a + (b - a) * k
