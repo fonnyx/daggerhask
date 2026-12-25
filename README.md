@@ -3,7 +3,7 @@
 The beginnings of a Daggerfall-like first-person RPG in Haskell. A software
 renderer draws textured, fogged polygons and billboard sprites into a 320x200,
 256-colour framebuffer, shown at 4:3. SDL2 only opens the window, reads input
-and plays the mixed audio. Textures, sprites, sounds and maps are generated in code, all but the
+and plays the mixed audio. Textures, sprites, sounds, music and maps are generated in code, all but the
 skeleton warrior, the giant rat, the ghoul, the dead sorcerer, the wolf, the wraith, the gravecaller and the ironbound, which are [rendered in Blender](#creatures-from-blender); no Daggerfall assets are used.
 
 ## Run
@@ -13,8 +13,8 @@ nix run
 ```
 
 Options go after `--`: `--seed N` picks different crypts and jobs, `--screenshots DIR
-[SCENE...]` renders test scenes to BMP without a window, `--bench` times them, and `--sounds DIR` writes every sound
-as a WAV file.
+[SCENE...]` renders test scenes to BMP without a window, `--bench` times them, `--sounds DIR` writes every sound
+as a WAV file, and `--music DIR [PIECE...]` does the same for the [music](#music).
 
 ## Develop
 
@@ -97,6 +97,21 @@ the innkeeper, shopkeeper, acolyte or enchanter and press E for a bed, work, gea
 healing or magic. The rack on the shop's wall goes straight to the weapons. Taverns are
 quiet by day and crowded in the evening, and the drinkers have rumours of their
 own. Leave by the door you came in. No monster follows you inside.
+
+## Music
+
+Each land has a theme, with its own arrangement for dawn, day, dusk and night: the tune stays the
+same, but the instruments change, and in all but the fens the scale darkens towards night. Each of
+the six kinds of crypt has a theme too. Taverns know one of four dances, which somebody picks out slowly by
+day and a band plays from five until the small hours. Other buildings let in a little of what is played outside.
+
+In a fight, drums, low strings and horns come in over whatever is playing, in the same key and in
+step with it, and die away a few seconds after the last enemy is dealt with. A wraith that is still stealing up on you
+does not set them off. After each performance the music rests, for a minute or two
+everywhere but in taverns, so that you can hear the land itself.
+
+Tunes are written out as text in `src/Daggerhask/Music.hs`, along with who plays what. They are performed
+in the background when first needed, which takes a few seconds.
 
 ## Jobs
 
@@ -311,7 +326,9 @@ you change how many frames a motion has, in `art/studio.py`, change `motionFrame
 | `Game.Travel`, `Game.Jobs` | Journeys by the map; the story and tavern work |
 | `Game.Use`, `Game.Explore` | Doors, levers, people and menus; walking, traps and loot |
 | `Save` | Writes a game to a file, and reads it back, even from older versions |
-| `Sound`, `Cues` | Synthesiser and mixer; which game events make which sounds |
+| `Synth`, `Sound` | Synthesiser; sound effects, ambience and the mixer |
+| `Instruments`, `Music` | The band and the hall it plays in; tunes, arrangements and when to change them |
+| `Cues` | Which game events make which sounds, and which music goes with a place |
 | `Render`, `Hud` | 3D view; overlays and menus |
 | `app/Main.hs` | Window, input, saves |
 | `sim/` | Bots that play whole careers, and reports on how they fare |

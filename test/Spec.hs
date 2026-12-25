@@ -22,6 +22,8 @@ import Daggerhask.Dungeon
 import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomAt, roomBehind)
+import Daggerhask.Instruments
+import Daggerhask.Music
 import Daggerhask.Noise (hash)
 import Daggerhask.Overworld (arrival, folkOf)
 import Daggerhask.Province hiding (centre)
@@ -196,6 +198,16 @@ tests =
     , ("sound: game events make the right noises", null missingCues)
     , ("sound: sources pan, fade with distance and stay finite", placement)
     , ("sound: the mixer fades beds in and drops finished voices", mixerWorks)
+    , ("music: every bar of every tune is full, and has a chord", null badScores)
+    , ("music: pieces of a kin have the same bars and chords, and can change places", kinAgree)
+    , ("music: nobody plays out of the key, in a fight or out of one", keyKept)
+    , ("music: crypts are in tune with their hum", and [ s `elem` scaleOf (airFor (Below t)) | t <- [minBound .. maxBound], s <- [9, 4] ])
+    , ("music: every instrument is in tune", null sour)
+    , ("music: pieces are audible, unclipped and join up, and fights fit them", null badReels)
+    , ("music: goes with the land, the hour, the crypt and the tavern", musicFits)
+    , ("music: takes up a fight, but gives no wraith away", fightsHeard)
+    , ("music: changes land only once well over the border, and lets a fight die down", conductorWorks)
+    , ("music: kin change places in mid-bar, and others wait their turn", decksTurn)
     , ("quest: a bot can finish it (crypt seeds " ++ show questSeeds ++ ")", all (\s -> gQuest (playQuest s) == Rewarded) questSeeds)
     , ("doors: one can be opened from the doorway of another", doorsInARow)
     , ("doors: a shut one opens for someone right up against it", doorsAtNose)
@@ -1867,6 +1879,99 @@ mixerWorks = U.all (== 0) silent && power late > power early * 2 && voicesPlayin
     power v = sum [ abs (fromIntegral x) | x <- U.toList v ] :: Float
     playing = addCues (replicate 40 (Cue Coins 1 0 1)) newMixer
     ended = snd (mixBlock 1 (const 0) 40000 playing)
+
+-- The soundtrack ------------------------------------------------------------
+
+badScores :: [(String, Int)]
+badScores = [ (pieceName p, i) | p <- pieces, let air = airFor p, let bs = barsOf air
+            , (i, True) <- (-1, length bs /= length (aiChords air)) : zip [0 ..] [ abs (sum (map fst b) - fromIntegral (aiMetre air)) > 0.001 || any ((<= 0) . fst) b | b <- bs ] ]
+  ++ [ (pieceName p, -2) | p <- pieces, any (`notElem` "1234567',-:.|0 ") (aiTune (airFor p)) ]
+
+kinAgree :: Bool
+kinAgree = and [ aiChords a == aiChords b && aiMetre a == aiMetre b && aiPace a == aiPace b && aiTonic a == aiTonic b && aiTune a == aiTune b && (aiScale a /= aiScale b) == (l /= Fen)  -- which is as dark as can be already
+               | l <- [minBound .. maxBound], let a = airFor (Abroad l Day), let b = airFor (Abroad l Night) ]
+  && S.size (S.fromList (map pieceName pieces)) == length pieces
+  && S.size (S.fromList [ aiTune (airFor p) | p <- pieces ]) == 5 + 6 + 4
+
+keyKept :: Bool
+keyKept = and [ ntPitch n `mod` 12 `elem` scaleOf (airFor p) && ntPitch n >= 24 && ntPitch n <= 100 && ntAt n >= 0 && ntFor n > 0
+              | p <- pieces, n <- notesOf p ++ battleOf p, ntWho n < DeepDrum ]
+  && and [ null (battleOf p) == inn p && not (null (notesOf p)) | p <- pieces ]
+  where inn p = case p of AtInn _ _ -> True; _ -> False
+
+-- | Instruments that sound stronger a quarter of a semitone off than on the note.
+sour :: [(Instrument, Int)]
+sour = [ (who, p) | who <- [minBound .. Bones], p <- [57, 69, 76], let w = perform (Hall 0 0) 60 44100 0.1 [Note who 0 1.5 p 1]
+       , let f = pitchHz p, any (\c -> strength w (f * 2 ** (c / 1200)) >= strength w f) [-25, 25] ]
+  where
+    strength w f = part cos ^ (2 :: Int) + part sin ^ (2 :: Int)
+      where part wave' = sum [ (0.5 - 0.5 * cos (2 * pi * t / 1.5)) * fromIntegral (w U.! (2 * i)) * wave' (2 * pi * f * t) | i <- [0 .. 33074], let t = fromIntegral i / 22050 ] :: Float
+
+-- | A few pieces that have all the instruments between them.
+badReels :: [(String, Float, Float, Float)]
+badReels = [ (pieceName p, peak, rms, join) | p <- [Abroad Vale Day, Below Ossuary, Below Mine, AtInn 0 True], let r = reel p, (t, isFight) <- [(rlTune r, False), (rlFight r, True)], not (isFight && null (battleOf p))
+           , let v = U.map ((/ 32768) . fromIntegral) t :: U.Vector Float, let peak = U.maximum (U.map abs v)
+           , let rms = sqrt (U.sum (U.map (^ (2 :: Int)) v) / fromIntegral (U.length v))
+           -- Across the join it moves no faster than it does elsewhere.
+           , let join = maximum [ abs (v U.! k - v U.! (U.length v - 2 + k)) | k <- [0, 1] ]
+           , let steepest = U.maximum (U.zipWith (\a b -> abs (a - b)) v (U.drop 2 v))
+           , not (peak < 0.9 && rms > 0.05 && rms < 0.15 && join <= steepest && U.length (rlTune r) `mod` max 1 (U.length (rlFight r)) == 0 && even (U.length t) && rlRest r > 0) ]
+
+musicFits :: Bool
+musicFits = musicFor world start == Just (Abroad Vale Day)
+  && [ musicFor world start { gClock = 60 * h } | h <- [6, 12, 19, 23, 3] ] == map (Just . Abroad Vale) [Dawn, Day, Dusk, Night, Night]
+  && and [ (hourAt t == Night) == isNight start { gClock = t } | t <- [0, 7 .. 2880] ]
+  && musicFor world (inCrypt world start) == Just (Below Veldrane)
+  && musicFor world inTavern { gClock = 720 } == Just (AtInn 0 False) && musicFor world inTavern { gClock = 1260 } == Just (AtInn 0 True)
+  && musicFor world (enterRoom (doorIn Temple home) start) == Just (Abroad Vale Day)
+  && fst (musicLevel (enterRoom (doorIn Temple home) start)) < fst (musicLevel start) / 2
+  && musicFor world start { gScreen = Slain } == Nothing
+  && and [ musicFor world start { gPlayer = (gPlayer start) { plX = tnX t, plZ = tnZ t } } == Just (Abroad (landAt (tnX t) (tnZ t)) Day) | t <- towns ]
+  where inTavern = enterRoom (tavernIn home) start
+
+fightsHeard :: Bool
+fightsHeard = not (embattled world start) && not (embattled world (inState Calm LRat)) && embattled world (inState Hunting LRat) && not (embattled world (inState Dead LRat))
+  && not (embattled world (inState Hunting LWraith)) && embattled world (inState (Winding 0.3) LWraith) && not (embattled world (inState Hunting LRat) { gScreen = Slain })
+  where inState s l = let g = facing l 3 in g { gMobs = M.map (map (\m -> m { mbState = s })) (gMobs g) }
+
+conductorWorks :: Bool
+conductorWorks = cnPiece vale == Just (Abroad Vale Day)
+  && cnPiece (go 3 woods False vale) == cnPiece vale && cnPiece (go 8 woods False vale) == woods
+  -- Dithering on a border never adds up to crossing it.
+  && cnPiece (iterate (go 3 (Just (Abroad Vale Day)) False . go 4 woods False) vale !! 5) == cnPiece vale
+  && cnPiece (go 0.1 (Just (Below Mine)) False vale) == Just (Below Mine) && cnPiece (go 0.1 (Just (Abroad Vale Dusk)) False vale) == Just (Abroad Vale Dusk)
+  && cnPiece (go 0.1 Nothing False vale) == Nothing
+  && cnHeat vale == 0 && cnHeat (go 0.1 woods True vale) > 0 && cnHeat (go 2 woods False (go 0.1 woods True vale)) > 0 && cnHeat (go 6 woods False (go 0.1 woods True vale)) == 0
+  where
+    woods = Just (Abroad Woods Day)
+    vale = go 0.1 (Just (Abroad Vale Day)) False newConductor
+    go secs wanted fight = (!! round (secs * 20 :: Float)) . iterate (conduct 0.05 wanted fight)
+
+decksTurn :: Bool
+decksTurn = musicPlaying first == ["a"] && near' 0.5 (heardIn first) && fightIn first < 0.05
+  && fightIn (run 0.7 (playMusic (Just a) 0.5 1 first)) > 0.2  -- quick to come in
+  -- A kin starts where the other is, and takes over smoothly.
+  && musicPlaying crossing == ["b", "a"] && all (near' 0.5 . heardIn) [ run t (playMusic (Just b) 0.5 0 first) | t <- [0.5, 1, 1.5] ] && musicPlaying (run 2.5 crossing) == ["b"]
+  -- A stranger is not heard until the last piece has gone.
+  && musicPlaying (run 0.5 strange) == ["c", "a"] && musicPlaying (run 2.1 strange) == ["c"] && near' 0.25 (heardIn (run 0.2 (playMusic (Just c) 0.5 0 (run 2.1 strange))))
+  && musicPlaying (run 2.5 (playMusic Nothing 0 0 first)) == []
+  -- Then the piece has a rest, and starts again.
+  && heardIn (run 9 first) == 0 && near' 0.5 (heardIn (run 14 first))
+  where
+    secs = 22050 :: Int
+    loud k n = U.replicate (2 * n * secs) (round (k * 32000 :: Float))
+    a = Reel "a" "k" (loud 1 10) (loud 1 5) (5 * secs)
+    b = a { rlName = "b" }
+    c = a { rlName = "c", rlKin = "other", rlTune = loud 0.5 10 }
+    first = run 3 (playMusic (Just a) 0.5 0 newMixer)
+    crossing = run 0.5 (playMusic (Just b) 0.5 0 first)
+    strange = playMusic (Just c) 0.5 0 first
+    run :: Float -> Mixer -> Mixer
+    run t m = iterate (snd . mixBlock 1 (const 0) 2205) m !! round (t * 10)
+    -- Undo the squeeze that the mixer ends with.
+    heardIn m = let v = U.map ((/ 32000) . fromIntegral) (fst (mixBlock 1 (const 0) 100 m)) in atanh (min 0.99 (U.maximum v)) :: Float
+    near' x y = abs (x - y) < 0.05
+    fightIn m = let r = heardIn m in max 0 (r - 0.5)
 
 -- The bot -------------------------------------------------------------------
 

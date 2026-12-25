@@ -32,7 +32,8 @@ import Daggerhask.Palette
 import Daggerhask.Raster
 import Daggerhask.Render
 import Daggerhask.Save
-import Daggerhask.Sound (Cue, isBed, wave)
+import Daggerhask.Music
+import Daggerhask.Sound (Cue, Reel (..), isBed, wave)
 import Daggerhask.World (Level (..))
 import Audio
 import qualified Scenes
@@ -51,7 +52,13 @@ main = do
     ["--sounds", dir] -> do
       createDirectoryIfMissing True dir
       forM_ [minBound .. maxBound] $ \s -> B.writeFile (dir </> (show s ++ ".wav")) (wav (wave s))
-    _ -> die "usage: daggerhask [--seed N | --screenshots DIR [SCENE...] | --bench | --sounds DIR]"
+    "--music" : dir : names -> do
+      createDirectoryIfMissing True dir
+      forM_ [ p | p <- pieces, null names || pieceName p `elem` names ] $ \p -> do
+        let r = reel p
+        B.writeFile (dir </> (pieceName p ++ ".wav")) (wavStereo (rlTune r))
+        unless (U.null (rlFight r)) $ B.writeFile (dir </> (pieceName p ++ "-Fight.wav")) (wavStereo (rlFight r))
+    _ -> die "usage: daggerhask [--seed N | --screenshots DIR [SCENE...] | --bench | --sounds DIR | --music DIR [PIECE...]]"
 
 warmUp :: Assets -> IO ()
 warmUp assets = do
@@ -149,6 +156,7 @@ play seed = do
   audio <- openAudio
   fr <- newFrame
   session <- newIORef (Session world0 (newGame world0 seed) noDrag 7)
+  conductor <- newIORef newConductor
   -- SDL.time counts from boot, so it must stay a Double: after days of uptime
   -- a Float can no longer resolve the length of a frame.
   start <- SDL.time :: IO Double
@@ -159,8 +167,11 @@ play seed = do
             pressed = mapMaybe keyDown events
         (quit, cues) <- update session dt events pressed
         s <- readIORef session
-        forM_ audio $ \a -> feed a ((fromIntegral (ssVolume s) / 10) ^ (2 :: Int) * 1.6) (bedLevel (ssGame s)) cues
         let g = ssGame s
+            (tune, fight) = musicLevel g
+        modifyIORef' conductor (conduct dt (musicFor (ssWorld s) g) (embattled (ssWorld s) g))
+        c <- readIORef conductor
+        forM_ audio $ \a -> feed a ((fromIntegral (ssVolume s) / 10) ^ (2 :: Int) * 1.6) (bedLevel g) (cnPiece c, tune, if cnHeat c > 0 then fight else 0) cues
         _ <- SDL.setMouseLocationMode (if gScreen g == Playing then SDL.RelativeLocation else SDL.AbsoluteLocation)
         renderView assets (ssWorld s) fr (realToFrac (now - start)) g
         drawHud (ssWorld s) fr g

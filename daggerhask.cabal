@@ -35,7 +35,10 @@ library
                       Daggerhask.Save
                       Daggerhask.Render
                       Daggerhask.Hud
+                      Daggerhask.Synth
                       Daggerhask.Sound
+                      Daggerhask.Instruments
+                      Daggerhask.Music
                       Daggerhask.Cues
     other-modules:    Daggerhask.Game.State
                       Daggerhask.Game.Creatures

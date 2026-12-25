@@ -2,13 +2,16 @@
 module Daggerhask.Sound
   ( Sound (..), Wave, wave, isBed, sampleRate
   , Cue (..), Mixer, newMixer, addCues, mixBlock, voicesPlaying
+  , Track, Reel (..), playMusic, musicPlaying
   ) where
 
 import Data.Int (Int16)
+import Data.List (find)
 import qualified Data.Vector as V
 import qualified Data.Vector.Unboxed as U
 
 import Daggerhask.Noise (ffloor, hash)
+import Daggerhask.Synth
 
 data Sound
   = StepStone | StepDirt | StepWood | StepWater | Swing | Clang | Parry | HitFlesh | HitBone | HitIron | Grunt | Groan
@@ -20,12 +23,6 @@ data Sound
   | BedDay | BedNight | BedCrypt | BedHearth | BedRain   -- ^ looping ambience
   deriving (Eq, Ord, Show, Enum, Bounded)
 
--- | Mono samples in -1..1.
-type Wave = U.Vector Float
-
-sampleRate :: Int
-sampleRate = 22050
-
 isBed :: Sound -> Bool
 isBed s = s >= BedDay
 
@@ -34,77 +31,6 @@ wave s = waves V.! fromEnum s
 
 waves :: V.Vector Wave
 waves = V.fromList (map synth [minBound .. maxBound])
-
--- Building blocks --------------------------------------------------------------
-
--- | Samples of a function of time in seconds.
-tone :: Float -> (Float -> Float) -> Wave
-tone dur f = U.generate (samples dur) (\i -> f (fromIntegral i / fromIntegral sampleRate))
-
-samples :: Float -> Int
-samples dur = round (dur * fromIntegral sampleRate)
-
-white :: Int -> Float -> Wave
-white seed dur = U.generate (samples dur) (\i -> hash (500 + seed) i 0 * 2 - 1)
-
-shape :: (Float -> Float) -> Wave -> Wave
-shape env = U.imap (\i x -> x * env (fromIntegral i / fromIntegral sampleRate))
-
-lowpass, highpass :: Float -> Wave -> Wave
-lowpass f = U.postscanl' (\y x -> y + k * (x - y)) 0
-  where k = 1 - exp (-2 * pi * f / fromIntegral sampleRate)
-highpass f w = U.zipWith (-) w (lowpass f w)
-
--- | Ring at a frequency with a given bandwidth, at roughly unit gain.
-resonate :: Float -> Float -> Wave -> Wave
-resonate f bw w = U.map fst (U.postscanl' go (0, 0) w)
-  where
-    r = exp (-pi * bw / fromIntegral sampleRate)
-    c = 2 * r * cos (2 * pi * f / fromIntegral sampleRate)
-    go (y1, y2) x = let y = (1 - r) * x + c * y1 - r * r * y2 in (y, y1)
-
-mix :: [Wave] -> Wave
-mix ws = U.generate (maximum (0 : map U.length ws)) (\i -> sum [ w U.! i | w <- ws, i < U.length w ])
-
-gain :: Float -> Wave -> Wave
-gain k = U.map (* k)
-
-after :: Float -> Wave -> Wave
-after t w = U.replicate (samples t) 0 U.++ w
-
--- | Scale to a peak and fade the ends so that nothing clicks.
-finish :: Float -> Wave -> Wave
-finish peak w = U.imap (\i x -> x * k * min 1 (fromIntegral (min i (n - 1 - i)) / 60)) centred
-  where
-    n = U.length w
-    centred = highpass 25 w
-    k = peak / max 1e-6 (U.maximum (U.map abs centred))
-
-decay :: Float -> Float -> Float
-decay t60 t = exp (-6.9 * t / t60)
-
--- | Rise over @a@ seconds, then fall to nothing at @d@.
-swell :: Float -> Float -> Float -> Float
-swell a d t | t < a = t / a
-            | otherwise = max 0 (1 - (t - a) / (d - a)) ** 1.5
-
--- | A throat: a rough buzz at a moving pitch, coloured by formants.
-throat :: Int -> Float -> (Float -> Float) -> Float -> [(Float, Float, Float)] -> Wave
-throat seed dur pitch rough formants = mix [ gain g (resonate f bw source) | (f, bw, g) <- formants ]
-  where
-    phase = U.postscanl' (+) 0 (tone dur (\t -> pitch t * (1 + rough * (hash seed (ffloor (t * 90)) 1 - 0.5)) / fromIntegral sampleRate))
-    source = U.imap (\i p -> let x = p - fromIntegral (ffloor p) in 2 * x - 1 + rough * 0.6 * (hash seed i 2 - 0.5)) phase
-
-bell :: Float -> Float -> Wave
-bell f dur = tone dur (\t -> sum [ a * decay (dur * d) t * sin (2 * pi * f * m * t) | (m, a, d) <- [(1, 1, 1), (2.01, 0.4, 0.7), (3.02, 0.22, 0.5), (5.4, 0.1, 0.25)] ])
-
-knock :: Float -> Float -> Wave
-knock f t60 = tone (t60 * 1.2) (\t -> decay t60 t * sin (2 * pi * f * (t + 0.012 * exp (-t * 60))))
-
--- | Make a loop seamless by blending its tail into its head.
-loopable :: Float -> Wave -> Wave
-loopable overlap w = U.generate n (\i -> if i < m then let k = fromIntegral i / fromIntegral m in w U.! i * sqrt k + w U.! (n + i) * sqrt (1 - k) else w U.! i)
-  where m = samples overlap; n = U.length w - m
 
 -- The sounds -------------------------------------------------------------------
 
@@ -212,11 +138,44 @@ data Cue = Cue { cuSound :: !Sound, cuGain, cuPan, cuRate :: !Float } deriving (
 
 data Voice = Voice { vWave :: !Wave, vPos :: !Double, vRate :: !Double, vLeft, vRight :: !Float }
 
--- | One-shot voices, and each ambient bed with its position and current level.
-data Mixer = Mixer { mxVoices :: [Voice], _mxBeds :: [(Sound, Int, Float)] }
+-- | A loop of music in stereo, with left and right in turn.
+type Track = U.Vector Int16
+
+-- | A piece of music and what is laid over it in a fight. The overlay goes
+-- into the piece a whole number of times, so the two always keep step.
+data Reel = Reel
+  { rlName :: String
+  , rlKin :: String      -- ^ pieces with the same kin can change places in mid-bar
+  , rlTune, rlFight :: Track
+  , rlRest :: !Int       -- ^ frames of quiet after the piece, before it starts again
+  }
+
+-- | A reel that is turning: how many frames in, and how loud each part is now.
+-- Before frame 0 it is only waiting for the last one to fade.
+data Deck = Deck { dkReel :: Reel, dkPos :: !Int, dkTune, dkFight :: !Float }
+
+-- | One-shot voices, each ambient bed with its position and current level, and
+-- the music: what turns, which of it is wanted, and how loud its parts should be.
+data Mixer = Mixer { mxVoices :: [Voice], _mxBeds :: [(Sound, Int, Float)], mxDecks :: [Deck], mxWanted :: (String, Float, Float) }
 
 newMixer :: Mixer
-newMixer = Mixer [] [ (s, 0, 0) | s <- [minBound .. maxBound], isBed s ]
+newMixer = Mixer [] [ (s, 0, 0) | s <- [minBound .. maxBound], isBed s ] [] ("", 0, 0)
+
+-- | Ask for a piece, or for none, at a loudness, and for its overlay at
+-- another. Kin take over where the last one is; others wait until it is gone.
+playMusic :: Maybe Reel -> Float -> Float -> Mixer -> Mixer
+playMusic wanted tune fight m = case wanted of
+  Nothing -> m { mxWanted = ("", 0, 0) }
+  Just r -> m { mxWanted = (rlName r, tune, fight), mxDecks = if any ((== rlName r) . rlName . dkReel) decks then decks else start r : decks }
+  where
+    decks = mxDecks m
+    start r = case find ((== rlKin r) . rlKin . dkReel) decks of
+      Just d -> Deck r (dkPos d) 0 0
+      Nothing -> Deck r (if null decks then 0 else negate (2 * sampleRate)) tune 0
+
+-- | The pieces that can be heard now, or are about to be.
+musicPlaying :: Mixer -> [String]
+musicPlaying = map (rlName . dkReel) . mxDecks
 
 voicesPlaying :: Mixer -> Int
 voicesPlaying = length . mxVoices
@@ -229,11 +188,13 @@ addCues cues m = m { mxVoices = take 24 (map start cues ++ mxVoices m) }
     start (Cue s g pan r) = let a = (pan + 1) * pi / 4 in Voice (wave s) 0 (realToFrac r) (g * cos a * 1.2) (g * sin a * 1.2)
 
 -- | The next @n@ stereo frames, interleaved. Ambient beds fade towards the
--- given levels over a couple of seconds.
+-- given levels over a couple of seconds, and so does music that has to go. The
+-- overlay for fights is quick to come in and slow to leave.
 mixBlock :: Float -> (Sound -> Float) -> Int -> Mixer -> (U.Vector Int16, Mixer)
-mixBlock volume bedLevel n (Mixer voices beds) = (U.map toInt16 total, Mixer (filter alive (map advance voices)) beds')
+mixBlock volume bedLevel n (Mixer voices beds decks wanted@(name, tuneTo, fightTo)) =
+  (U.map toInt16 total, Mixer (filter alive (map advance voices)) beds' (filter turning decks') wanted)
   where
-    total = foldl (U.zipWith (+)) (U.replicate (2 * n) 0) (map renderVoice voices ++ zipWith renderBed beds beds')
+    total = foldl (U.zipWith (+)) (U.replicate (2 * n) 0) (map renderVoice voices ++ zipWith renderBed beds beds' ++ concat (zipWith renderDeck decks decks'))
     toInt16 x = round (32000 * tanh (x * volume))
     advance v = v { vPos = vPos v + fromIntegral n * vRate v }
     alive v = vPos v < fromIntegral (U.length (vWave v) - 1)
@@ -244,8 +205,22 @@ mixBlock volume bedLevel n (Mixer voices beds) = (U.map toInt16 total, Mixer (fi
           w = vWave v
       in if j + 1 >= U.length w then 0
          else (U.unsafeIndex w j * (1 - k) + U.unsafeIndex w (j + 1) * k) * (if side == 0 then vLeft v else vRight v))
-    fade = fromIntegral n / (1.8 * fromIntegral sampleRate) :: Float
-    beds' = [ (s, (p + n) `mod` U.length (wave s), l + max (-fade) (min fade (bedLevel s - l))) | (s, p, l) <- beds ]
+    -- How far a level moves towards another in this block, if all the way takes some seconds.
+    fade secs to l = l + max (-most) (min most (to - l)) where most = fromIntegral n / (secs * fromIntegral sampleRate) :: Float
+    beds' = [ (s, (p + n) `mod` U.length (wave s), fade 1.8 (bedLevel s) l) | (s, p, l) <- beds ]
     renderBed (s, p, l) (_, _, l')
       | l <= 0 && l' <= 0 = U.replicate (2 * n) 0
       | otherwise = let w = wave s in U.generate (2 * n) (\i -> let f = i `quot` 2 in U.unsafeIndex w ((p + f) `mod` U.length w) * (l + (l' - l) * fromIntegral f / fromIntegral n))
+    frames t = U.length t `quot` 2
+    decks' = [ Deck r (next r p) (fade 2 (if chosen r then tuneTo else 0) a) (if chosen r && fightTo > b then fade 0.6 fightTo b else fade (if chosen r then 5 else 2) (if chosen r then fightTo else 0) b) | Deck r p a b <- decks ]
+    next r p = let p' = p + n in if p' < 0 then p' else p' `mod` max 1 (frames (rlTune r) + rlRest r)
+    chosen r = rlName r == name
+    turning d = chosen (dkReel d) || dkTune d > 0 || dkFight d > 0
+    renderDeck (Deck r p a b) (Deck _ _ a' b') = [part (frames (rlTune r) + rlRest r) (rlTune r) a a', part (max 1 (frames (rlFight r))) (rlFight r) b b']
+      where
+        -- Quiet while waiting to start, and once the track has run out.
+        part around t l l'
+          | l <= 0 && l' <= 0 || U.null t = U.replicate (2 * n) 0
+          | otherwise = U.generate (2 * n) (\i ->
+              let (f, side) = i `quotRem` 2; at = p + f; j = 2 * (at `mod` around) + side
+              in if at < 0 || j >= U.length t then 0 else fromIntegral (U.unsafeIndex t j) / 32000 * (l + (l' - l) * fromIntegral f / fromIntegral n))

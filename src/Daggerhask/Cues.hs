@@ -1,13 +1,16 @@
 -- | Works out what should be heard by comparing the game before and after a
 -- step, so that the rules themselves know nothing about sound.
-module Daggerhask.Cues (cuesBetween, bedLevel) where
+module Daggerhask.Cues (cuesBetween, bedLevel, musicFor, musicLevel, embattled) where
 
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 
+import Daggerhask.Dungeon (CryptSpec (..))
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomAt)
+import Daggerhask.Music (Piece (..), hourAt)
 import Daggerhask.Noise (ffloor, hash)
+import Daggerhask.Province (landAt, tnId, townNear)
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..))
 import Daggerhask.Weather
@@ -31,6 +34,31 @@ bedLevel g s = case s of
     weather = weatherAt (gClock g)
     rain = wtFall weather * (1 - snowAt (plX (gPlayer g)) (plZ (gPlayer g)))  -- snow makes no sound
     hushed = 1 - 0.8 * wtFall weather  -- birds and crickets mostly keep quiet meanwhile
+
+-- | The music that suits where the player is, if they are alive to hear it.
+-- Taverns have their own, and from the hour when they fill up it is for dancing.
+-- Other buildings only let in what is played outside.
+musicFor :: World -> Game -> Maybe Piece
+musicFor world g
+  | gScreen g == Slain = Nothing
+  | gArea g == Crypt = Just (Below (csTheme (wSpec world)))
+  | roomUse g == Just Tavern = Just (AtInn (tnId (fst (townNear x z))) (hour >= 17 || hour < 1))
+  | otherwise = Just (Abroad (landAt x z) (hourAt (gClock g)))
+  where
+    x = plX (gPlayer g); z = plZ (gPlayer g)
+    hour = snd (timeOfDay (gClock g)) / 60
+
+-- | How loud that music should be now, and what goes over it in a fight.
+musicLevel :: Game -> (Float, Float)
+musicLevel g = case gArea g of
+  Indoors | roomUse g /= Just Tavern -> (0.25, 0)
+  _ -> (0.6, 0.75)
+
+-- | Is there a fight for the music to take up? It must not give away a wraith
+-- that is still stealing up on the player, as no other sound does.
+embattled :: World -> Game -> Bool
+embattled world g = gScreen g /= Slain && inDanger world g { gMobs = M.map (filter (not . stealing)) (gMobs g) }
+  where stealing m = mbLook m == LWraith && mbState m == Hunting
 
 -- | What the building the player is in is for, if they are in one.
 roomUse :: Game -> Maybe Service
