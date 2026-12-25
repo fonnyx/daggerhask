@@ -1,5 +1,5 @@
 -- | Draws the 3D view: level geometry, doors, billboards, birds, sky, rain and snow.
-module Daggerhask.Render (Assets, loadAssets, preload, art, renderView, gait, daylight) where
+module Daggerhask.Render (Assets, loadAssets, preload, garb, dress, art, renderView, gait, daylight) where
 
 import Control.Monad (forM_, when)
 import Data.List (sortOn)
@@ -60,21 +60,37 @@ preload :: Assets -> [IO ()]
 preload a =
   [ force t | t <- asCover a : V.toList (asSkies a) ]
   ++ [ V.mapM_ (`seq` pure ()) (V.concat (V.toList (asFogs a)) V.++ asRains a V.++ asSnows a V.++ asGlooms a) >> (asDark a `seq` lightTable `seq` pure ()), V.mapM_ force textures ]
-  ++ [ mapM_ force ts | ts <- splitEvery 12 (ML.elems (asSprites a)) ]
+  ++ [ mapM_ force ts | ts <- splitEvery 12 [ t | (s, t) <- ML.toList (asSprites a), needed s ] ]
   ++ [mapM_ (force . castFrame) [0 .. castFrames - 1]]
   ++ [ mapM_ (\i -> force (weaponFrame w (Swung d i))) [0 .. weaponFrames - 1] | w <- [minBound .. maxBound], d <- [minBound .. maxBound] ]
   ++ [ mapM_ (\w -> force (weaponFrame w pose)) [minBound .. maxBound] | pose <- AtRest : map Guarding [0 .. guardFrames - 1] ]
   where
+    -- There are very many ways for another player to look, each quickly made.
+    needed s = case s of SFellow {} -> False; SFallen _ _ -> False; _ -> True
     force t = tPix t `seq` tRip t `seq` pure ()
     splitEvery _ [] = []
     splitEvery n xs = let (p, q) = splitAt n xs in p : splitEvery n q
+
+-- | What the other players wear and carry.
+garb :: Game -> [(Int, Armour, Weapon)]
+garb g = [ (k `mod` 2, plArmour p, plWeapon p) | (k, m) <- M.toList (gFellows g), let p = mePlayer m ]
+
+-- | Paint other players in all their poses. Each takes most of a frame, so this
+-- is best done in the background as soon as it is known what they wear.
+dress :: Assets -> [(Int, Armour, Weapon)] -> IO ()
+dress a ps = forM_ ps $ \(who, armour, w) -> forM_ (SFallen who (fromEnum armour) : [ SFellow who (fromEnum armour) w act side | act <- [minBound .. maxBound], side <- [minBound .. maxBound] ]) $ \s ->
+  let t = art a s in tPix t `seq` tRip t `seq` pure ()
 
 art :: Assets -> Sprite -> Texture
 art a s = ML.findWithDefault (sprite s) s (asSprites a)
 
 -- | Which way a creature on the move goes, as seen from somewhere.
 gait :: (Float, Float) -> Mob -> Motion
-gait (x, z) m
+gait from m = going from (mbX m, mbZ m) (mbYaw m)
+
+-- | The same for anyone in some place, facing some way.
+going :: (Float, Float) -> (Float, Float) -> Float -> Motion
+going (x, z) (x', z') yaw
   | c > 0.7 = Walk
   | c < -0.7 = Flee
   | off > 0 = Pass
@@ -82,7 +98,7 @@ gait (x, z) m
   where
     off = sin turn
     c = cos turn
-    turn = mbYaw m - atan2 (x - mbX m) (z - mbZ m)
+    turn = yaw - atan2 (x - x') (z - z')
 
 -- | Ambient light and sky for the time of day, before any clouds.
 daylight :: Game -> (Float, SkyKind)
@@ -127,6 +143,7 @@ renderView assets world fr time g = do
     LootPotion -> billboard SPotion x (afloat (x, y, z)) z 0.6 0.6 0.9
     LootRelic -> billboard SRelic x (y + 0.5 + 0.08 * sin (time * 2)) z 0.8 0.8 1.2
   forM_ (M.findWithDefault [] (gArea g) (gMobs g)) drawMob
+  forM_ [ (k, m) | (k, m) <- M.toList (gFellows g), meArea m == gArea g, meScreen m /= Title ] (uncurry drawFellow)
   -- Bolts kindle small in the hand and swell to full size as they leave it.
   forM_ (shotsHere g) $ \s -> do
     let size = 0.6 * min 1 (0.3 + 5 * (shotLife - shLife s))
@@ -241,6 +258,25 @@ renderView assets world fr time g = do
 
     -- Things in water float, or they could not be seen.
     afloat q@(_, y, _) = y + max 0 (waterOver world g q - 0.12)
+
+    drawFellow k m
+      | meScreen m == Slain = billboard (SFallen who suit) (plX q) (afloat (playerAt q)) (plZ q) 2 0.5 0.95
+      | otherwise = billboard (SFellow who suit (plWeapon q) act side) (plX q) (plY q) (plZ q) 2 2 0.95
+      where
+        q = mePlayer m
+        who = k `mod` 2
+        suit = fromEnum (plArmour q)
+        side = case going (cX cam, cZ cam) (plX q, plZ q) (plYaw q) of Flee -> Behind; Pass -> Leftward; PassRight -> Rightward; _ -> Facing
+        act | meHelping m /= Nothing = Kneeling
+            | Just (_, t) <- meSwing m = case t / swingTime (plWeapon q) of f | f < 0.36 -> Raising
+                                                                             | f < 0.85 -> Hitting
+                                                                             | otherwise -> Standing
+            | Just t <- meCast m, t < castTime = Casting
+            | gdUp (meGuard m) /= Nothing = Blocking
+            | stride > 0.4 = StepA
+            | stride < -0.4 = StepB
+            | otherwise = Standing
+        stride = sin (plBob q)
 
     drawMob m
       -- A waiting mimic looks like any other gold, but for the odd blink.

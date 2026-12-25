@@ -12,7 +12,7 @@
 -- to others. They may be lost, late, doubled or out of order.
 module Daggerhask.Rollback
   ( Peer, Packet (..), linked, present, play, packet, receive
-  , played, settled, replayed, partedAt, window, checkEvery, checksum
+  , overdue, earlier, played, settled, replayed, partedAt, window, checkEvery, checksum
   ) where
 
 import Data.Bits (xor)
@@ -33,7 +33,7 @@ data Moment = Moment !World !Game
 data Peer = Peer
   { prSelf, prFriend :: !Int          -- ^ which player each is
   , prNow :: !Int                     -- ^ steps played, and so also the next one
-  , prMoments :: !(IM.IntMap Moment)  -- ^ before each step from the first that is not settled up to the next
+  , prMoments :: !(IM.IntMap Moment)  -- ^ before each step from the last settled one up to the next
   , prMine :: !(IM.IntMap Input)      -- ^ own input, as far back as anyone may still need it
   , prTheirs :: !(IM.IntMap Input)    -- ^ the friend's, as it arrived, from the last settled step on
   , prGuesses :: !(IM.IntMap Input)   -- ^ what was taken for the friend's while it was not known
@@ -62,6 +62,11 @@ data Packet = Packet
 window :: Int
 window = 30
 
+-- | How many inputs go into a packet at most, so that it fits into a datagram.
+-- If more are waiting, the oldest go first.
+most :: Int
+most = 38
+
 -- | How many steps apart the games are that get compared.
 checkEvery :: Int
 checkEvery = 60
@@ -80,6 +85,14 @@ present p = let Moment w g = momentAt (prNow p) p in (w, g)
 
 momentAt :: Int -> Peer -> Moment
 momentAt n p = prMoments p IM.! n
+
+-- | One step before the present, for as long as there was one.
+earlier :: Peer -> Game
+earlier p = let Moment _ g = IM.findWithDefault (momentAt (prNow p) p) (prNow p - 1) (prMoments p) in g
+
+-- | Is it so long since the friend's last input that nothing more can be played?
+overdue :: Peer -> Bool
+overdue p = prNow p - prKnown p >= window
 
 -- | Steps played so far, and steps that had to be played over again.
 played, replayed :: Peer -> Int
@@ -103,7 +116,7 @@ partedAt = prParted
 -- the input should be kept for the next time.
 play :: Input -> Peer -> (Bool, Peer)
 play inp p
-  | prNow p - prKnown p >= window = (False, p)
+  | overdue p = (False, p)
   | lead p >= 1, prSince p >= 10 = (False, p { prSince = 0 })
   | otherwise = (True, tidy (onward (prNow p) p { prMine = IM.insert (prNow p) inp (prMine p), prSince = prSince p + 1 }))
 
@@ -139,7 +152,7 @@ worldAfter w g p
 -- | What to send to the friend now.
 packet :: Peer -> Packet
 packet p = Packet
-  { pkFrom = prAcked p, pkInputs = IM.elems (snd (IM.split (prAcked p - 1) (prMine p))), pkKnown = prKnown p, pkNow = prNow p
+  { pkFrom = prAcked p, pkInputs = take most (IM.elems (snd (IM.split (prAcked p - 1) (prMine p)))), pkKnown = prKnown p, pkNow = prNow p
   , pkAhead = prAhead p, pkSums = IM.toList (prSums p) }
 
 -- | Take in whatever has arrived, and put right what was guessed wrong. All at
@@ -160,7 +173,8 @@ heard p k = p
   , prAhead = follow (prAhead p) (fromIntegral (prNow p - pkNow k)), prTheirAhead = follow (prTheirAhead p) (pkAhead k)
   , prTheirSums = IM.union (prTheirSums p) (IM.fromList [ s | s@(n, _) <- pkSums k, n > maybe 0 fst (IM.lookupMin (prSums p)) - 1 ]) }
   where
-    new = if pkFrom k > prKnown p then [] else drop (prKnown p - pkFrom k) (zip [pkFrom k ..] (pkInputs k))
+    -- Nobody can honestly be further ahead than this.
+    new = if pkFrom k > prKnown p then [] else takeWhile ((< prNow p + 4 * window) . fst) (drop (prKnown p - pkFrom k) (zip [pkFrom k ..] (pkInputs k)))
     follow a b = a + (b - a) * 0.1
 
 -- | Play again from some step up to the present.
@@ -171,7 +185,7 @@ redone n p = foldl' (flip onward) p { prReplayed = prReplayed p + prNow p - n } 
 -- some of the settled games were like.
 tidy :: Peer -> Peer
 tidy p = p
-  { prMoments = from done (prMoments p), prGuesses = from done (prGuesses p)
+  { prMoments = from (done - 1) (prMoments p), prGuesses = from done (prGuesses p)
   , prTheirs = from (done - 1) (prTheirs p), prMine = from (min done (prAcked p)) (prMine p)
   , prSums = recent (IM.union (prSums p) sums) }
   where

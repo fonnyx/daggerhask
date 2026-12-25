@@ -134,11 +134,20 @@ scenes world seed =
   , ("sight-map", (sighted crypt) { gScreen = Automap 0, gSeen = gSeen explored })
   , ("sight-village", (sighted (settled (at Wilds 256 250 0.4 playing))) { gScreen = Automap 0 })
   , ("sight-mimic", sighted (lookUp (-0.35) $ withMobs [(LMimic, -0.7, 2.4, Calm)] crypt { gItems = M.insert Crypt [itemAt (plX (gPlayer crypt) + 0.7) (plZ (gPlayer crypt) + 2.4)] (gItems crypt) }))
-  , ("slain", crypt { gScreen = Slain }), ("fallen", seenBy 1 helping), ("all-slain", friend { gScreen = Slain }), ("helping", helping), ("leaving", crypt { gScreen = Leaving, gLog = [(3, "Game saved.")] })
+  , ("friend-front", posed 0 (map (\a -> (a, id)) garbs)), ("friend-back", posed pi (map (\a -> (a, id)) garbs)), ("friend-side", posed (pi / 2) (map (\a -> (a, id)) garbs))
+  ] ++ [ ("friend-poses-" ++ name, posed yaw [(Leather, \m -> m { meSwing = Just (SwingDown, 0.05) }), (Chain, \m -> m { meSwing = Just (SwingDown, 0.25) }), (Clothes, \m -> m { meGuard = Guard (Just 0.5) 0 0 }), (Plate, \m -> m { meCast = Just 0.1 }), (Leather, \m -> m { meHelping = Just (0, 1) }), (Chain, \m -> m { mePlayer = (mePlayer m) { plBob = pi / 2 } })])
+       | (name, yaw) <- [("front", 0), ("back", pi), ("left", pi / 2), ("right", -pi / 2)] ] ++
+  [ ("slain", crypt { gScreen = Slain }), ("fallen", seenBy 1 helping), ("all-slain", friend { gScreen = Slain }), ("helping", helping), ("leaving", crypt { gScreen = Leaving, gLog = [(3, "Game saved.")] })
   ]
   where
     start = newGame world seed
     playing = start { gScreen = Playing }
+    -- Other players in a row, all turned by so much from looking back.
+    garbs = [Clothes, Leather, Chain, Plate]
+    posed turn how = row { gFellows = M.fromList [ (i, f ((gFellows (join i (gPlayer row) row) M.! i) { mePlayer = (gPlayer row) { plX = plX (gPlayer row) + across * cos yaw + 4 * sin yaw, plZ = plZ (gPlayer row) - across * sin yaw + 4 * cos yaw, plYaw = yaw + pi + turn, plArmour = a, plWeapon = w, plBob = 0 } }))
+                                                 | (i, (a, f), w) <- zip3 [1 ..] how [IronSword, SteelMace, SilverSword, SteelDagger, IronMace, SteelSword], let across = 5.2 / fromIntegral (length how) * (fromIntegral i - fromIntegral (length how + 1) / 2) ] }
+      where row = settled (at Wilds 256 212 0 playing) { gMobs = M.empty }
+            yaw = plYaw (gPlayer row)
     tavern = served (entered Tavern home playing { gQuest = Rewarded })
     tavernDay = within Tavern home; shopDay = within Store home; chapelDay = within Temple home
     city = head' home [ t | t <- towns, tnKind t == City ]
@@ -186,7 +195,8 @@ scenes world seed =
     ((cx, _, cz), cyaw) = lvStart (wCrypt world)
     crypt = settled (at Crypt cx (cz + 0.6) cyaw playing)
     explored = foldl (\g q -> step world 0.01 noInput (standing q 0 g) { gScreen = Playing }) crypt (concat [ [a, b] | (a, b, _) <- runs ] ++ map snd (take 14 (lvSpawns (wCrypt world))))
-    friend = seenBy 0 (seenBy 1 (join 1 (gPlayer crypt) crypt)) { gScreen = Slain }
+    friend = lookUp (-0.55) (seenBy 0 (onward (seenBy 1 (join 1 (gPlayer crypt) crypt)) { gScreen = Slain }))
+    onward g = let q = gPlayer g in g { gPlayer = q { plX = plX q + 1.7 * sin (plYaw q), plZ = plZ q + 1.7 * cos (plYaw q) } }
     helping = foldl (\g _ -> step world 0.05 noInput { inUse = True } g) friend [1 .. 10 :: Int]
     withMobs ms g =
       let p = gPlayer g

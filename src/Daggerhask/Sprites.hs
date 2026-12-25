@@ -3,7 +3,7 @@
 -- rat, ghoul, lich, wolf, wraith, gravecaller and ironbound really are rendered
 -- beforehand; see "Daggerhask.Sheet".
 module Daggerhask.Sprites
-  ( Sprite (..), Look (..), monsters, MobFrame (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorMotions, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
+  ( Sprite (..), Look (..), monsters, MobFrame (..), Side (..), Act (..), sprite, allSprites, actorOf, actorSizes, Actor (..), Motion (..), motionFrames, actorMotions, actorSpan, SwingDir (..), Weapon (..), WeaponKind (..), Material (..), weaponMake, Pose (..), weaponFrame, weaponFrames, guardFrames, castFrame, castFrames
   ) where
 
 import qualified Data.Vector as V
@@ -27,6 +27,14 @@ monsters = [LRat, LSkeleton, LGhoul, LLich, LWolf, LWraith, LMimic, LCaller, LIr
 data MobFrame = FIdle | FWalkA | FWalkB | FWindup | FStrike | FCorpse
   deriving (Eq, Ord, Show, Enum, Bounded)
 
+-- | What another player is doing.
+data Act = Standing | StepA | StepB | Raising | Hitting | Blocking | Casting | Kneeling
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
+-- | From where someone is seen. 'Leftward' is going to the viewer's left.
+data Side = Facing | Behind | Leftward | Rightward
+  deriving (Eq, Ord, Show, Enum, Bounded)
+
 data Sprite
   = SOak | SPine | SBirch | SBush | SBoulder | SBarrel
   | SReeds | SDeadTree | SHeather | SSign | SLever !Bool  -- ^ whether it is down
@@ -36,6 +44,8 @@ data Sprite
   | SLure !Int  -- ^ a mimic posing as gold; its eyes are open in frame 1, and True Sight shows frame 2
   | SStool | STankard | SCandle !Int | SCandles !Int | SLamp !Int | SHearth !Int | SMail  -- ^ furnishings
   | SMob !Look !MobFrame
+  | SFellow !Int !Int !Weapon !Act !Side  -- ^ another player: which, in what armour from worst to best
+  | SFallen !Int !Int  -- ^ and one who is down
   | SActor !Actor !Motion !Int !Int  -- ^ a frame of a motion, halved in size so many times
   | SCharged !Sprite  -- ^ an ironbound with a spell in its runes
   | SIce !Sprite  -- ^ a creature frozen stiff
@@ -49,6 +59,8 @@ allSprites =
   ++ [SLure 2, SLever False, SLever True, SFace False, SFace True]
   ++ [ SMob l f | l <- painted ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
   ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
+  ++ [ SFellow n a w act side | n <- [0, 1], a <- [0 .. 3], w <- [minBound .. maxBound], act <- [minBound .. maxBound], side <- [minBound .. maxBound] ]
+  ++ [ SFallen n a | n <- [0, 1], a <- [0 .. 3] ]
   ++ [ SIce (SMob l f) | l <- painted, f <- [FIdle, FWalkA, FWalkB] ]
   ++ [ s | k <- [0 .. actorSizes - 1], a <- [minBound .. maxBound], m <- actorMotions a, i <- [0 .. motionFrames m - 1], let s' = SActor a m i k, s <- s' : [ SIce s' | freezes a m i ] ++ [ SCharged s' | a == Ironbound, m `elem` [Stand, Walk, Raise, Swing] ] ]
   where
@@ -220,6 +232,8 @@ sprite s = case s of
   SMob l FCorpse -> corpse l
   SMob LMimic f -> render 64 64 (mimic f)
   SMob l f -> render 64 128 (figure l f)
+  SFellow n a w act side -> render 128 128 (fellow n a (Just w) act side)
+  SFallen n a -> render 128 32 (Ell Red 3 50 28 24 3 : map lying (fellow n a Nothing Standing Facing))
   SCharged s' -> let t = sprite s' in t { tPix = charge (tW t) (tPix t) }
   where
     coins = [ Ell Gold (8 + 4 * hash 21 i 0) (6 + 20 * hash 22 i 0) (29 - 8 * hash 23 i 0 * (1 - abs (hash 22 i 0 - 0.5) * 2)) 3.2 2 | i <- [0 .. 26] ]
@@ -297,12 +311,118 @@ figure l f = case l of
     dress n = [Red, Leaf, Blue, Tan, Teal, Olive] !! (n `mod` 6)
     hair n = [Brown, Gold, Grey, Red] !! (n `div` 2 `mod` 4)
 
+-- | Another player, in the middle of 128x128 with feet at the bottom. Their
+-- weapon is in their right hand, and their scarf and belt show who they are.
+fellow :: Int -> Int -> Maybe Weapon -> Act -> Side -> [Prim]
+fellow n armour held act side = case side of
+  Behind -> upright False
+  Facing -> map mirrored (upright True)
+  Rightward -> sideways True
+  Leftward -> map mirrored (sideways False)
+  where
+    mirrored = across (128 -)
+    own = if even n then Blue else Red
+    hair = if even n then Brown else Gold
+    (chest, chestB, sleeve, sleeveB, leg, legB) = case armour of
+      0 -> (Tan, 6, Tan, 7, Brown, 4)
+      1 -> (Brown, 6, Tan, 6, Brown, 4)
+      2 -> (Grey, 5, Grey, 6, Brown, 4)
+      _ -> (Stone, 9, Stone, 10, Stone, 8) :: (Ramp, Float, Ramp, Float, Ramp, Float)
+    s = case act of StepA -> 5; StepB -> -5; _ -> 0
+    kneels = act == Kneeling
+    sunk = if kneels then lowered 25 else id
+    limb r b (x1, y1) (x2, y2) (x3, y3) hi lo = [Cap r b x1 y1 hi x2 y2 lo, Cap r b x2 y2 lo x3 y3 lo]
+    hand (x, y) = Ell (if armour == 3 then Stone else Skin) 8 x y 3.2 3.4
+
+    -- From behind, with the right hand on the right. From the front it is the
+    -- same in a mirror, but for the face, and for what is before the chest.
+    upright front = legs ++ (if front then [] else armed) ++ map sunk trunk ++ (if front then armed else [])
+      where
+        legs | kneels = [ Cap leg legB x 98 5 (x + d) 108 4.6 | (x, d) <- [(58, -4), (70, 3)] ] ++ [ Ell Brown 3 (x + d) 121 6 4.5 | (x, d) <- [(56, -2), (72, 2)] ] ++ [ Cap leg (legB + 1) x 109 4.6 x 119 4 | x <- [54, 73] ]
+             | otherwise = concat [ limb leg (legB + b) (64 + k * 5, 72) (64 + k * (6 + k * s * 0.4), 97) (64 + k * 6 + s, 121 - max 0 (-k * s) * 0.6) 4.8 3.6 ++ [Ell Brown 3 (64 + k * 7 + s) (123 - max 0 (-k * s) * 0.6) 5 3.4] | (k, b) <- [(-1, 0), (1, 1)] ]
+        trunk = [Cap chest chestB 64 43 10.5 64 67 9] ++ plating
+          ++ [Bar own 7 54.5 69 2.4 73.5 69 2.4] ++ [ Ell Gold 9 64 69 2 2.2 | front ]
+          ++ [Cap Skin 6 64 32 4 64 28 4, Ell hair 5 64 17 8.4 9.4]
+          ++ (if front then face else [Ell hair 6 64 20 8 9.6])
+          ++ [Cap own 7 58 35 3.2 70 35 3.2] ++ [ Cap own 6 68 37 2.8 70 50 2 | not front ]
+        plating = case armour of
+          1 -> [Bar Tan 5 56 40 1.3 73 62 1.3, Bar Brown 3 55 60 1 73 60 1]
+          2 -> [ Bar Grey (3 + 4 * fromIntegral (i `mod` 2)) 54.5 y 0.9 73.5 y 0.9 | (i, y) <- zip [0 :: Int ..] [40, 43 .. 64] ] ++ [Cap Grey 4 58 73 5 70 73 5]
+          3 -> [Ell Stone 11 60 47 5.6 7, Ell Stone 10 68 47 5.6 7, Bar Stone 5 55 58 0.9 73 58 0.9, Cap Stone 7 57 74 5 71 74 5]
+          _ -> [Bar Tan 4 64 38 0.8 64 62 0.8]
+        face = [ Ell Skin 9 64 21 6.6 8.4, Ell hair 6 64 12.5 7.2 4, Ell Grey 1 61 20 1.3 1.1, Ell Grey 1 67 20 1.3 1.1, Ell Skin 7 64 23.4 1.4 2, Bar Red 5 61.6 27 0.8 66.4 27 0.8 ]
+        armed = map sunk (limb sleeve sleeveB (53, 43) offElbow offHand 4.4 3.4 ++ [hand offHand] ++ spark offHand ++ blade ++ limb sleeve (sleeveB + 1) (75, 43) elbow grip 4.4 3.4 ++ [hand grip] ++ shoulders)
+        shoulders = if armour == 3 then [Ell Stone 11 52 42 6 5, Ell Stone 12 76 42 6 5] else []
+        (offElbow, offHand) = case act of
+          Casting -> ((47, 50), (45, 34)); Blocking -> ((49, 56), (56, 58)); Kneeling -> ((52, 58), (58, 70))
+          _ -> ((49, 58), (48.5 - s * 0.4, 74 + s))
+        (elbow, grip) = case act of
+          Raising -> ((84, 40), (82, 26)); Hitting -> ((78, 54), (66, 60)); Blocking -> ((80, 55), (75, 50)); Kneeling -> ((76, 58), (70, 70))
+          _ -> ((79, 58), (80 + s * 0.2, 74 - s))
+        blade = wielded grip (case act of Raising -> (0.45, -1); Hitting -> (-1, 0.75); Blocking -> (-0.85, -0.7); _ -> (0.4, 1))
+
+    -- Facing right. The weapon is on the near side, or else on the far one.
+    sideways near = (if near then off else armed) ++ legs ++ map sunk trunk ++ (if near then armed else off)
+      where
+        s' = s * 2.4
+        legs | kneels = [Cap leg legB 62 97 5.4 74 106 4.6, Cap leg legB 74 106 4.6 73 119 4, Ell Brown 3 76 122 5.4 3.4, Cap leg (legB + 1) 62 98 5.2 63 118 4.4, Cap leg (legB + 1) 63 119 4 50 121 3.4, Ell Brown 3 48 121 3.6 4.4]
+             | otherwise = concat [ limb leg (legB + b) (64, 72) (66 + k * s' * 0.5, 97) (64 + k * s', 121 - max 0 (-k * s') * 0.3) 5.2 3.8 ++ [Ell Brown 3 (66.5 + k * s') (123 - max 0 (-k * s') * 0.3) 5.6 3.4] | (k, b) <- [(-1, 0), (1, 1)] ]
+        trunk = [Cap chest chestB 64 43 8.4 63.5 67 7.8] ++ plating ++ [Bar own 7 55.5 69 2.4 71.5 69 2.4]
+          ++ [Cap Skin 6 63 32 4 64 28 4, Ell hair 5 62.5 17 8.4 9.4, Ell Skin 9 67 21 5.4 8, Ell hair 6 65 12.2 7.4 4, Ell Skin 9 72.6 22.4 1.7 1.7, Ell Grey 1 69.4 19.6 1.1 1.2, Bar Red 5 69 27 0.8 72 27 0.8]
+          ++ [Cap own 7 60 35 3.2 67 35.6 3.2, Cap own 6 58 37 2.8 53 48 2]
+        plating = case armour of
+          1 -> [Bar Brown 3 56 60 1 72 60 1]
+          2 -> [ Bar Grey (3 + 4 * fromIntegral (i `mod` 2)) 56 y 0.9 72 y 0.9 | (i, y) <- zip [0 :: Int ..] [40, 43 .. 64] ] ++ [Cap Grey 4 63 72 6 64 74 6]
+          3 -> [Ell Stone 11 67 47 5.6 7, Bar Stone 5 56 58 0.9 72 58 0.9, Cap Stone 7 63 73 6.4 64 75 6.4]
+          _ -> []
+        off = map sunk (limb sleeve sleeveB (64, 43) offElbow offHand 4.2 3.3 ++ [hand offHand] ++ spark offHand)
+        armed = map sunk (blade ++ limb sleeve (sleeveB + 1) (63, 43) elbow grip 4.4 3.4 ++ [hand grip] ++ [ Ell Stone 12 63 42 6 5 | armour == 3 ])
+        (offElbow, offHand) = case act of
+          Casting -> ((74, 48), (86, 42)); Blocking -> ((70, 56), (78, 56)); Kneeling -> ((72, 56), (82, 68))
+          _ -> ((62, 58), (65 + s' * 0.7, 73))
+        (elbow, grip) = case act of
+          Raising -> ((66, 32), (56, 24)); Hitting -> ((75, 50), (87, 54)); Blocking -> ((72, 55), (81, 48)); Kneeling -> ((70, 58), (80, 70))
+          _ -> ((61, 58), (65 - s' * 0.7, 73))
+        blade = wielded grip (case act of Raising -> (-1, -0.75); Hitting -> (1, 0.5); Blocking -> (-0.2, -1); _ -> (0.75, 0.8))
+
+    spark (x, y) = if act == Casting then [Glow Gold 9 x (y - 5) 5.5 5.5] else []
+    -- Out of the way while they help someone.
+    wielded (x, y) (dx, dy) = case held of
+      Just w | not kneels -> forged (weaponMake w)
+      _ -> []
+      where
+        size = sqrt (dx * dx + dy * dy)
+        along d = (x + dx / size * d, y + dy / size * d)
+        bar r b d1 r1 d2 r2 = let (x1, y1) = along d1; (x2, y2) = along d2 in Bar r b x1 y1 r1 x2 y2 r2
+        guard' = let (gx, gy) = along 3.4 in Bar Gold 8 (gx - dy / size * 4.6) (gy + dx / size * 4.6) 1.2 (gx + dy / size * 4.6) (gy - dx / size * 4.6) 1.2
+        forged (kind, material) = case kind of
+          Sword -> [bar metal shine 2 2.1 36 1.2, guard', bar Brown 5 (-5) 1.4 3 1.4]
+          Dagger -> [bar metal shine 2 1.8 18 0.9, guard', bar Brown 5 (-4) 1.3 3 1.3]
+          Mace -> let (mx, my) = along 27 in [bar Brown 6 (-5) 1.5 26 1.5, Ell metal shine mx my 5.4 5.4, Ell metal (shine + 2) (mx - 1) (my - 1) 2.6 2.6]
+          where (metal, shine) = case material of Iron -> (Stone, 7); Steel -> (Grey, 11); Silver -> (Sky, 12)
+
 corpse :: Look -> Texture
 corpse LMimic = render 64 64 ([Ell Red 3 32 61 26 3, Cap Red 5 32 58 4 46 61 2.4] ++ [ Ell Gold (6 + 4 * hash 24 i 1) (7 + 50 * hash 25 i 1) (62 - 7 * hash 26 i 1) 4 2 | i <- [0 .. 26] ] ++ [ Bar Bone 11 x 58 1.6 (x + 2) 53 0.3 | x <- [18, 24, 37, 43] ])
-corpse l = render 128 32 (Ell Red 3 50 28 34 4 : map lie (figure l FIdle))
+corpse l = render 128 32 (Ell Red 3 50 28 34 4 : map (lying . shifted 32) (figure l FIdle))
+
+-- | A primitive moved across the image.
+shifted :: Float -> Prim -> Prim
+shifted d = across (+ d)
+
+across :: (Float -> Float) -> Prim -> Prim
+across f p = case p of
+  Cap r b x1 y1 r1 x2 y2 r2 -> Cap r b (f x1) y1 r1 (f x2) y2 r2
+  Bar r b x1 y1 r1 x2 y2 r2 -> Bar r b (f x1) y1 r1 (f x2) y2 r2
+  Ell r b cx cy rx ry -> Ell r b (f cx) cy rx ry
+  Foliage r b cx cy rx ry -> Foliage r b (f cx) cy rx ry
+  Glow r b cx cy rx ry -> Glow r b (f cx) cy rx ry
+
+-- | A part of a figure in the middle of a square picture, once it lies on its
+-- back: with its axes swapped, and squashed a little.
+lying :: Prim -> Prim
+lying = lie
   where
-    -- Swap axes so the figure lies on its back, then squash it a little.
-    fx y = y; fy x = 20 + (x - 32) * 0.42
+    fx y = y; fy x = 20 + (x - 64) * 0.42
     lie p = case p of
       Cap r b x1 y1 r1 x2 y2 r2 -> Cap r b (fx y1) (fy x1) (r1 * 0.75) (fx y2) (fy x2) (r2 * 0.75)
       Bar r b x1 y1 r1 x2 y2 r2 -> Bar r b (fx y1) (fy x1) (r1 * 0.75) (fx y2) (fy x2) (r2 * 0.75)

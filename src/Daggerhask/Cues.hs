@@ -41,9 +41,11 @@ cuesBetween :: World -> Game -> Game -> [Cue]
 cuesBetween world old new
   | recalled = [Cue CastRecall 0.6 0 1]
   | gArea old /= gArea new = [if Indoors `elem` [gArea old, gArea new] then Cue DoorCreak 0.7 0 1 else Cue Gate 0.8 0 1]
-  | otherwise = concat [body, menus, purse, doors, levers, traps, pack, concat [ mobCues i a b | (i, b) <- zip [0 ..] (mobs new), Just a <- [M.lookup (mbId b) before] ], spells]
+  | otherwise = concat [body, concat [ company k a b | (k, b) <- M.toList (gFellows new), Just a <- [M.lookup k (gFellows old)] ], menus, purse, doors, levers, traps, pack, concat [ mobCues i a b | (i, b) <- zip [0 ..] (mobs new), Just a <- [M.lookup (mbId b) before] ], spells]
   where
-    recalled = gCast new == Just 0 && plSpell q == Recall && gMark new == gMark old
+    -- Going back over a step can compare a game with itself; see "Daggerhask.Linked".
+    cast = gCast new == Just 0 && gCast old /= Just 0
+    recalled = cast && plSpell q == Recall && gMark new == gMark old
     p = gPlayer old; q = gPlayer new
     lv = level world (gArea new)
     mobs g = M.findWithDefault [] (gArea g) (gMobs g)
@@ -63,10 +65,11 @@ cuesBetween world old new
         g = loud * (if clear then 1 else 0.4) / (1 + (d / 5) * (d / 5))
         pan = 0.85 * min 1 (d / 1.5) * sin (atan2 dx dz - plYaw q)
 
-    footstep = case gArea new of
-      Crypt | waterOver world new (playerAt q) > 0.1 -> StepWater
+    footstep = tread new
+    tread g = case gArea g of
+      Crypt | waterOver world g (playerAt (gPlayer g)) > 0.1 -> StepWater
       Wilds -> StepDirt
-      Indoors | roomUse new /= Just Temple -> StepWood
+      Indoors | roomUse g /= Just Temple -> StepWood
       _ -> StepStone
     ran = plFatigue q < plFatigue p
     body = when' (ffloor (plBob p / pi) /= ffloor (plBob q / pi)) (here footstep (if ran then 0.42 else 0.28))
@@ -76,7 +79,7 @@ cuesBetween world old new
       ++ when' (jolted > gdJolt (gGuard old)) (if jolted > 1 then here Parry 0.8 else here Clang 0.7)
       ++ when' (plHealth q < plHealth p && gScreen new /= Slain) (here Grunt 0.6)
       ++ when' (gScreen new == Slain && gScreen old /= Slain) (Cue Groan 0.9 0 1)
-      ++ when' (gCast new == Just 0) (case plSpell q of
+      ++ when' cast (case plSpell q of
         Firebolt -> here' CastFire 0.55; Frostbind -> here' CastFrost 0.55
         TrueSight -> Cue CastSight 0.5 (-0.25) (if plSight q then 1 else 0.75)
         Recall -> Cue CastRecall 0.45 (-0.25) 1.5)
@@ -84,6 +87,28 @@ cuesBetween world old new
       ++ when' (charLevel q > charLevel p) (Cue LevelUp 0.6 0 1)
     here' s g = Cue s g (-0.25) (vary 1)
     jolted = gdJolt (gGuard new)
+
+    -- The same, from another player nearby. What they do is often only known a
+    -- moment later, so none of this counts on seeing the very start of it.
+    company k a b
+      | meArea a /= meArea b = if gArea new `elem` [meArea a, meArea b] then uncurry (from (if meArea b == gArea new then v else u)) (if Indoors `elem` [meArea a, meArea b] then (DoorCreak, 0.7) else (Gate, 0.8)) 1 else []
+      | meArea b /= gArea new = []
+      | otherwise = concat
+          [ if ffloor (plBob u / pi) /= ffloor (plBob v / pi) then hear (tread (seenBy k new)) (if plFatigue v < plFatigue u then 0.42 else 0.28) 1 else []
+          , if plVelY u < -3 && plVelY v == 0 then (if plVelY u < -8 && plHealth v < plHealth u then hear Landing 0.9 1 else hear (tread (seenBy k new)) 0.6 1) else []
+          , if maybe False (\(_, t) -> maybe True ((> t) . snd) (meSwing a)) (meSwing b) then hear Swing 0.5 (if flQuick (meFlow b) then 1.15 else 1) else []
+          , if gdJolt (meGuard b) > gdJolt (meGuard a) then (if gdJolt (meGuard b) > 1 then hear Parry 0.8 1 else hear Clang 0.7 1) else []
+          , if meScreen b == Slain then (if meScreen a /= Slain then hear Groan 0.9 1 else []) else if plHealth v < plHealth u then hear Grunt 0.6 1 else []
+          , if maybe False (\t -> maybe True (> t) (meCast a)) (meCast b) then (case plSpell v of
+              Firebolt -> hear CastFire 0.55 1; Frostbind -> hear CastFrost 0.55 1
+              TrueSight -> hear CastSight 0.5 (if plSight v then 1 else 0.75); Recall -> hear CastRecall 0.45 1.5) else []
+          , if meBlink b > meBlink a then hear CastBlink 0.55 1 else []
+          , if plPotions v < plPotions u then hear Drink 0.6 1 else [] ]
+      where
+        u = mePlayer a; v = mePlayer b
+        hear = from v
+        from who s loud rate = at (headAt (playerAt who)) s loud (rate * vary (10 + k))
+
     menus = when' (gScreen old == Playing && isMenu (gScreen new)) (here Page 0.5)
       ++ when' (gScreen new == Victory && gScreen old /= Victory) (Cue Fanfare 0.7 0 1)
       ++ when' ((gQuest new == Recovered && gQuest old == Seeking) || jobIs Fulfilled) (Cue LevelUp 0.6 0 0.8)

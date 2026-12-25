@@ -1,5 +1,5 @@
 -- | Everything drawn over the 3D view: weapon, gauges, compass and menus.
-module Daggerhask.Hud (drawHud) where
+module Daggerhask.Hud (drawHud, drawWaiting, drawNotice) where
 
 import Control.Monad (forM_, unless, when)
 import qualified Data.Map.Strict as M
@@ -24,9 +24,24 @@ gold = col Gold 13
 parchment = col Bone 14
 dimText = col Bone 10
 
+-- | What there is to see until a friend is there, with the games' own messages
+-- at the top.
+drawWaiting :: Frame -> Game -> String -> IO ()
+drawWaiting fr g foot = titleCard fr foot >> logged fr g
+
+-- | Across the middle of the view, while a linked game stands still.
+drawNotice :: Frame -> [String] -> IO ()
+drawNotice fr ls = do
+  let w = maximum (map textWidth ls) + 24; h = 14 + 14 * length ls
+  panel fr ((screenW - w) `div` 2) 60 w h
+  forM_ (zip3 [0 ..] (gold : repeat parchment) ls) $ \(i, c, l) -> drawCentered fr (70 + 14 * i) c l
+
+logged :: Frame -> Game -> IO ()
+logged fr g = forM_ (zip [0 ..] (reverse (map snd (gLog g)))) $ \(i, s) -> drawCentered fr (6 + i * 10) gold s
+
 drawHud :: World -> Frame -> Game -> IO ()
 drawHud world fr g = case gScreen g of
-  Title -> titleCard fr >> messages
+  Title -> titleCard fr "Press E to begin" >> messages
   Playing -> do
     forM_ (gCast g) $ \t -> when (t < castTime) $ blit fr 0 0 (castFrame (floor (t / castTime * fromIntegral castFrames)))
     weapon
@@ -57,17 +72,17 @@ drawHud world fr g = case gScreen g of
     if null (living g)
       then do
         drawCentered fr 84 (col Red 12) (if length (party g) > 1 then "You have all been slain." else "You have been slain.")
-        drawCentered fr 104 dimText "[F9] Load last save     [Enter] New game"
+        drawCentered fr 104 dimText (if length (party g) > 1 then "[Esc] Quit" else "[F9] Load last save     [Enter] New game")
       else do
         drawCentered fr 84 (col Red 12) "You have fallen."
-        drawCentered fr 104 dimText "The others can still help you up."
+        drawCentered fr 104 dimText "The others can still help you up.     [Esc] Quit"
     messages
   Leaving -> do
     dimRect fr 0 0 screenW screenH 14
     panel fr 54 70 212 60
     drawCentered fr 80 gold "Leave the game?"
-    drawCentered fr 96 parchment "What you have not saved will be lost."
-    drawCentered fr 113 dimText "[Enter] Quit   [F5] Save   [Esc] Go back"
+    drawCentered fr 96 parchment (if length (party g) > 1 then "Your friend will go on without you." else "What you have not saved will be lost.")
+    drawCentered fr 113 dimText (if length (party g) > 1 then "[Enter] Quit   [Esc] Go back" else "[Enter] Quit   [F5] Save   [Esc] Go back")
     messages
   Victory -> do
     panel fr 34 58 252 76
@@ -77,7 +92,7 @@ drawHud world fr g = case gScreen g of
     drawTextShadow fr 44 118 dimText "[E] Continue"
   where
     p = gPlayer g
-    messages = forM_ (zip [0 ..] (reverse (map snd (gLog g)))) $ \(i, s) -> drawCentered fr (6 + i * 10) gold s
+    messages = logged fr g
     weapon = case gSwing g of
       Just (d, t) -> blit fr 0 0 (weaponFrame (plWeapon p) (Swung d (floor (t / swingTime (plWeapon p) * fromIntegral weaponFrames))))
       Nothing
@@ -131,8 +146,8 @@ drawHud world fr g = case gScreen g of
       forM_ [0 .. 5] $ \i -> fillRect fr (x + i) (screenH - 8 - filled) 1 filled (col ramp ([7, 10, 12, 10, 8, 6] !! i))
     crosshair = forM_ [(-3, 0), (-2, 0), (2, 0), (3, 0), (0, -2), (0, 2), (0, -3), (0, 3)] $ \(i, j) -> putPx fr (160 + i) (100 + j) (col Bone 11)
 
-titleCard :: Frame -> IO ()
-titleCard fr = do
+titleCard :: Frame -> String -> IO ()
+titleCard fr foot = do
   dimRect fr 0 0 screenW screenH 17
   panel fr 40 34 240 134
   big 50 "DAGGERHASK"
@@ -140,7 +155,7 @@ titleCard fr = do
   forM_ (zip [0 ..] keysHelp) $ \(i, (k, v)) -> do
     drawTextShadow fr 66 (88 + i * 9) gold k
     drawTextShadow fr 150 (88 + i * 9) parchment v
-  drawCentered fr 154 gold "Press E to begin"
+  drawCentered fr 154 gold foot
   where
     keysHelp = [ ("W A S D, mouse", "move and look"), ("Shift, F, Space", "run, jump, blink"), ("Left click, drag", "swing, aimed swing")
                , ("Right button", "block"), ("E  Q  R  H", "use, cast, spell, potion"), ("Tab  I  M  T", "sheet, pack, map, travel"), ("F5  F9  -  =  Esc", "save, load, volume, quit") ]

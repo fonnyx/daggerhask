@@ -16,6 +16,29 @@ Options go after `--`: `--seed N` picks different crypts and jobs, `--screenshot
 [SCENE...]` renders test scenes to BMP without a window, `--bench` times them, and `--sounds DIR` writes every sound
 as a WAV file.
 
+### With a friend
+
+Two can play over the network, with no server in between. One of them hosts, and tells the other their address:
+
+```bash
+nix run . -- --host
+```
+
+```bash
+nix run . -- --join ADDRESS
+```
+
+It makes no difference who starts first, or who hosts: once the game is running, both are equals. `--host PORT` and
+`--join ADDRESS:PORT` use another port than 27272, and `--seed N` goes with `--host`.
+
+- The host must be reachable by UDP on that port, by IPv4. In the same house that just works. Over the internet, either forward the
+  port in the host's router, or put both machines on a private network such as Tailscale or WireGuard.
+- Both need the same version of the game, built from the same source. If not, whoever joins is told.
+- If the line breaks, both games stop, and go on by themselves when it is back. After five seconds you can also go on alone.
+- If one leaves, the other plays on alone, and can save from then on.
+- A game with a friend always starts anew. It cannot be saved or loaded yet, nor started over when both have been slain.
+- What is sent is not encrypted. It is only what the two of you press.
+
 ## Develop
 
 ```bash
@@ -29,8 +52,7 @@ sees files that have been `git add`ed.
 
 ### Several players
 
-The rules allow for a party of players in one game, though there is no way to join one yet:
-nothing is sent over a network, and the others are neither drawn nor heard. A `Game` is the
+The rules allow for a party of players in one game, and [two can play](#with-a-friend). A `Game` is the
 game as one player sees it. `seenBy` turns to another's view, `join` adds someone, and
 `stepAll` takes what each of them does. The party shares its quest, job, crypt and clock:
 
@@ -66,6 +88,18 @@ This only works if both copies work out exactly the same, so:
 
 `test/Wire.hs` is a pretend line with lag, uneven delays, loss and cuts, and `test/Linked.hs` checks two
 copies over it.
+
+Around that core:
+
+- `Daggerhask.Message` packs what is sent, about 200 bytes 60 times a second. It throws away anything that is not exactly right, and
+  holds a fingerprint of all of `src`, by which two games tell whether their rules are the same.
+- `Daggerhask.Line` is the real line, over UDP: how the two find each other, and how they hang up.
+- `Daggerhask.Linked` ties it to a frame of the game. A friend who has to be put right glides to where they really are, and
+  what they did a moment ago is heard once it is known. Nothing but input may change a linked game, so
+  `app/Main.hs` keeps messages of its own, such as the volume, outside it.
+- Friends are painted in `Daggerhask.Sprites`, with their armour, weapon and what they are doing, seen from four sides.
+
+`test/Meeting.hs` checks these, partly with real sockets on this machine.
 
 ## Balance
 

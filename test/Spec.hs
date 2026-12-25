@@ -35,6 +35,7 @@ import Daggerhask.Texture (Texture (..), Theme (..), Dressing (..), dressing, gl
 import Daggerhask.Weather
 import Daggerhask.World
 import Linked (linkedTests)
+import Meeting (meetingChecks, meetingTests)
 import Party (partyTests)
 import Trial (trial)
 
@@ -49,7 +50,7 @@ main = do
   results <- mapM run part
   unless (and results) exitFailure
   where
-    every = map (fmap pure) (tests ++ partyTests world ++ linkedTests world) ++ [("saves: one that fails leaves the last one whole, and a damaged one is told from none", savesKept)]
+    every = map (fmap pure) (tests ++ partyTests world ++ linkedTests world ++ meetingTests world) ++ meetingChecks world ++ [("saves: one that fails leaves the last one whole, and a damaged one is told from none", savesKept)]
     run (name, check) = check >>= \ok -> putStrLn ((if ok then "ok    " else "FAIL  ") ++ name) >> pure ok
 
 tests :: [(String, Bool)]

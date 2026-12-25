@@ -55,11 +55,11 @@ linkedTests world =
         did i = noInput { inUse = i `mod` every == 3 && i < 7 * every, inSwing = if i `mod` every == 3 && i < 7 * every then Just SwingUp else Nothing, inTurn = 0.01 }
         (is, _) = frames ts did
 
-    drawn = and [ let x = plX (gPlayer (glimpse p old new)) in x >= 10 && x <= 10.05 | (_, p) <- paces ] && abs (at 0.9999 - 10.05) < 1e-3 && abs (at 0 - 10) < 1e-3
-         && plYaw (gPlayer (glimpse (snd (pace 0.001 (0, 0) noInput { inTurn = 0.3 } begin)) old new)) == 0.3
+    drawn = and [ let x = plX (gPlayer (glimpse False p old new)) in x >= 10 && x <= 10.05 | (_, p) <- paces ] && abs (at 0.9999 - 10.05) < 1e-3 && abs (at 0 - 10) < 1e-3
+         && plYaw (gPlayer (glimpse False (snd (pace 0.001 (0, 0) noInput { inTurn = 0.3 } begin)) old new)) == 0.3
       where
         paces = [ pace (k / 600) (0, 0) noInput begin | k <- [0 .. 9] ]
-        at k = plX (gPlayer (glimpse (snd (pace (k / 60) (0, 0) noInput begin)) old new))
+        at k = plX (gPlayer (glimpse False (snd (pace (k / 60) (0, 0) noInput begin)) old new))
         old = village { gPlayer = (gPlayer village) { plX = 10, plYaw = 0 } }
         new = village { gPlayer = (gPlayer village) { plX = 10.05, plYaw = 0 } }
 

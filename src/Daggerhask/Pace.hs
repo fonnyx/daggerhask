@@ -2,7 +2,7 @@
 -- however fast the screen is, so that two linked games can take the very same
 -- steps. This shares out what the player does among those steps, and works out
 -- what to draw in between.
-module Daggerhask.Pace (stepTime, Pace, begin, pace, Turning, held, glimpse) where
+module Daggerhask.Pace (stepTime, Pace, begin, pace, putBack, Turning, held, glimpse) where
 
 import Control.Applicative ((<|>))
 import qualified Data.Map.Strict as M
@@ -38,6 +38,10 @@ pace dt turning new (Pace owed waiting _) = (take due (map turned (doing : repea
                 | otherwise = let n = floor (total / size) in (n, max 0 (total - fromIntegral n * size))
     turned i = i { inTurn = inTurn i + fst turning * stepTime, inLook = inLook i + snd turning * stepTime }
 
+-- | Keep input for the next step after all, as these steps could not be played.
+putBack :: [Input] -> Pace -> Pace
+putBack is p = p { paWaiting = foldr also (paWaiting p) is }
+
 -- | What someone did, and then did besides, before there was a step to do it in.
 -- Nothing pressed is lost, and of two choices the first counts.
 also :: Input -> Input -> Input
@@ -54,18 +58,29 @@ also a b = b
 held :: Input -> Input
 held i = noInput { inForward = inForward i, inStrafe = inStrafe i, inRun = inRun i, inBlinkHeld = inBlinkHeld i, inGuard = inGuard i }
 
--- | The game to draw, between the last step and the one before it. The view
--- turns at once, since waiting for a step would make the mouse feel heavy.
-glimpse :: Pace -> Game -> Game -> Game
-glimpse (Pace owed waiting (along, up)) old new = new { gPlayer = me, gMobs = M.adjust (map drift) (gArea new) (gMobs new), gShots = map back (gShots new) }
+-- | The game to draw, between the last step and the one before it, or just as it
+-- is after the last if the next was put off. The view turns at once, since
+-- waiting for a step would make the mouse feel heavy.
+glimpse :: Bool -> Pace -> Game -> Game -> Game
+glimpse off (Pace owed waiting (along, up)) old new = new { gPlayer = me, gMobs = M.adjust (map drift) (gArea new) (gMobs new), gShots = map back (gShots new), gFellows = M.mapWithKey walk (gFellows new) }
   where
-    part = realToFrac owed / stepTime
+    part = if off then 1 else realToFrac owed / stepTime
     p = gPlayer old; q = gPlayer new
     mix a b = a + (b - a) * part
     same = gArea old == gArea new
     -- Anyone who went further than legs take them in a step did not walk.
     near (x, y, z) (x', y', z') = abs (x - x') + abs (y - y') + abs (z - z') < 1
-    me = looking (if same && near (playerAt p) (playerAt q) then q { plX = mix (plX p) (plX q), plY = mix (plY p) (plY q), plZ = mix (plZ p) (plZ q), plBob = mix (plBob p) (plBob q) } else q)
+    me = looking (stride same p q)
+    stride there a b
+      | there && near (playerAt a) (playerAt b) = b { plX = mix (plX a) (plX b), plY = mix (plY a) (plY b), plZ = mix (plZ a) (plZ b), plBob = mix (plBob a) (plBob b) }
+      | otherwise = b
+    walk k m = case M.lookup k (gFellows old) of
+      -- Whoever stops does so in the middle of a stride, but should not be
+      -- seen standing like that.
+      Just o | plBob (mePlayer o) == plBob (mePlayer m) -> m { mePlayer = (strode o m) { plBob = 0 } }
+             | otherwise -> m { mePlayer = strode o m }
+      Nothing -> m
+    strode o m = stride (meArea o == meArea m) (mePlayer o) (mePlayer m)
     looking v | gScreen new /= Playing = v
               | otherwise = v { plYaw = plYaw v + inTurn waiting + along * realToFrac owed, plPitch = max (-1.2) (min 1.2 (plPitch v + inLook waiting + up * realToFrac owed)) }
     before = M.fromList [ (mbId m, m) | same, m <- M.findWithDefault [] (gArea old) (gMobs old) ]

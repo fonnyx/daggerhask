@@ -3,9 +3,11 @@
 -- all goes the same way each time, so that whatever goes wrong can be looked into.
 module Wire (Line (..), perfect, Side (..), Two (..), converse) where
 
+import qualified Data.ByteString as B
 import qualified Data.IntMap.Strict as IM
 
 import Daggerhask.Game
+import Daggerhask.Message
 import Daggerhask.Noise (hash)
 import Daggerhask.Rollback
 
@@ -25,7 +27,7 @@ data Side s = Side
   , sdDid :: !(IM.IntMap Input)      -- ^ what they did in each step
   , sdWaits :: !Int }                -- ^ times that a step was due but was not played
 
-data Two s = Two { tkTime :: !Int, tkSides :: (Side s, Side s), tkSent :: !Int, tkMail :: [(Int, Int, String)] }
+data Two s = Two { tkTime :: !Int, tkSides :: (Side s, Side s), tkSent :: !Int, tkMail :: [(Int, Int, B.ByteString)] }
 
 -- | Play on from a game that both have, a sixtieth of a second at a time. Each
 -- side goes by its own clock, which tells whether it moves at some time. What
@@ -40,14 +42,15 @@ converse line ticks act mind (a, b) w g = iterate onward (Two 0 (side a, side b)
         (y', toA) = turn b a y
         out = toB ++ toA
         turn me friend s
-          | ticks me t = (done, [(friend, show (packet (sdPeer done)))])
+          | ticks me t = (done, [(friend, pack (News 0 (packet (sdPeer done))))])
           | otherwise = (s, [])
           where
-            peer = receive [ read p | (at, to, p) <- mail, to == me, at <= t ] (sdPeer s)
+            peer = receive [ read' p | (at, to, p) <- mail, to == me, at <= t ] (sdPeer s)
             (mind', inp) = uncurry (act me (played peer) (sdMind s)) (present peer)
             done = case play inp peer of
               (True, p) -> s { sdPeer = p, sdMind = mind', sdDid = IM.insert (played peer) inp (sdDid s) }
               (False, p) -> s { sdPeer = p, sdWaits = sdWaits s + 1 }
+    read' bytes = case unpack bytes of Just (News _ p) -> p; _ -> error "wire: a packet that cannot be read"
     -- What arrives while a side's clock stands still is there when it next looks.
     delivered t i (to, p)
       | luck 0 < lnLoss line || t >= fst (lnCut line) && t < snd (lnCut line) = []

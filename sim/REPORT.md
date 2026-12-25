@@ -82,6 +82,9 @@ Players always saw their own place and health as they really were, as near as wa
 leave the crypt. The bars are of few outings, so only the trend counts. A step takes at most
 2.1 of the 16.7 ms there are, going back included. The exception is one of 8.3 ms in the first run, probably while the crypt was still being worked out.
 
+Two real copies of the program, with made-up input and a relay in between, were also run at 100 ms with 3% lost and the line cut for three
+seconds. Both stopped at the same step, went on by themselves, and every checksum that could be compared was the same.
+
 ## Bugs that the bots found
 
 All are fixed, and have tests. The first two fixes alone changed neither the health lost in each job nor the time taken.
@@ -91,6 +94,9 @@ All are fixed, and have tests. The first two fixes alone changed neither the hea
 - **Some stairs trapped the player for good.** Beside a passage with a lower ceiling, walking up while hugging the
   side wedged the player in 53 of 180 crypts. It now happens in none of 360.
 - **Nobody could help up a friend who fell in a doorway.** E went to the door, which was nearer, and which the body kept from shutting.
+
+One more turned up on the way, with no bots: **a spell went on sounding for as long as a menu stood open** that was opened
+straight after casting it. The sound now plays once.
 
 ## What to bear in mind
 
