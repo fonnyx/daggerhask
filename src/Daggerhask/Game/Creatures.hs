@@ -1,7 +1,7 @@
 -- | What each kind of creature is like: its strength, its name and how long
 -- it takes over things. What it does with them is in "Daggerhask.Game.Monsters".
 module Daggerhask.Game.Creatures
-  ( Creature (..), Body (..), creature, bodyHeight, hostile, nameOf, casting, chanting, riteTime, reelTime, lungeTime, wolfRetreat
+  ( Creature (..), Body (..), creature, bodyHeight, warded, hostile, nameOf, casting, chanting, riteTime, reelTime, lungeTime, wolfRetreat
   ) where
 
 import Daggerhask.Game.State
@@ -34,7 +34,7 @@ creature l = case l of
   LElder -> folk "Elder Maerwyn"
   LVillager n -> folk (["Tobin", "Ysolde", "Garrick", "Linnet", "Corwin", "Hesper"] !! (n `mod` 6))
   LPatron n -> folk (["Hob", "Agnes", "Diccon", "Marjory", "Rafe", "Edith"] !! (n `mod` 6))
-  LInnkeeper -> folk "Innkeeper"; LMerchant -> folk "Shopkeeper"; LAcolyte -> folk "Acolyte"
+  LInnkeeper -> folk "Innkeeper"; LMerchant -> folk "Shopkeeper"; LAcolyte -> folk "Acolyte"; LEnchanter -> folk "Enchanter"
 
 rat, skeleton, ghoul, lich, wolf, wraith, mimic, gravecaller, ironbound :: Creature
 rat = Creature
@@ -87,6 +87,11 @@ folk name = Creature
 bodyHeight :: Mob -> Float
 bodyHeight m | mbLook m == LMimic && mbState m == Calm = 0.6
              | otherwise = crHeight (creature (mbLook m))
+
+-- | Does this creature soak up spells? An ironbound does, unless its visor is
+-- open: while it reels from a blow turned aside, or is caught in ice then.
+warded :: Mob -> Bool
+warded m = mbLook m == LIronbound && case mbState m of Reeling _ -> False; Frozen _ -> False; _ -> True
 
 hostile :: Look -> Bool
 hostile l = l `elem` monsters

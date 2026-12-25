@@ -41,6 +41,7 @@ library
                       Daggerhask.Game.Setting
                       Daggerhask.Game.Space
                       Daggerhask.Game.Gear
+                      Daggerhask.Game.Charms
                       Daggerhask.Game.Combat
                       Daggerhask.Game.Magic
                       Daggerhask.Game.Turn

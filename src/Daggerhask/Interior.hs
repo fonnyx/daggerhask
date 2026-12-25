@@ -110,7 +110,7 @@ doorKey (x, z) = (round (2 * x), round (2 * z))
 
 -- | Every room, furnished when somebody first goes in.
 rooms :: M.Map (Int, Int) Room
-rooms = M.fromList [ (doorKey (doorOf b), furnish b) | b <- buildings, bUse b `elem` [Tavern, Store, Temple] ]
+rooms = M.fromList [ (doorKey (doorOf b), furnish b) | b <- buildings, bUse b `elem` [Tavern, Store, Temple, Enchanter] ]
 
 -- | How thick the walls are.
 wall :: Float
@@ -153,6 +153,7 @@ furnish b = Room
     pl = case bUse b of
       Tavern -> tavern seed half deep middle
       Store -> shop half deep middle
+      Enchanter -> study half deep middle
       _ -> chapel seed half deep middle
     seed = round (bX b) * 7919 + round (bZ b)
 
@@ -283,6 +284,25 @@ shop half deep middle = Plan
   , plSeats = [], plKeeper = (LMerchant, middle, bar + 1.2), plVisitors = [(LVillager 3, half - 1.5, 5.1)]
   , plSpots = [(WeaponRack, "Weapon rack", -half + 0.05, 3.2)] }
   where bar = deep - 2.5
+
+-- | A table of glass and candles before shelves of jars, with crystals about.
+study :: Float -> Float -> Float -> Plan
+study half deep middle = Plan
+  { plBoxes =
+      [ Box TCarpet (middle - 1.3, middle + 1.3) (0.9, table - 0.5) (0, 0.015)
+      , Box TBoards (middle - 1.2, middle + 1.2) (table + 0.06, table + 0.7) (0, 0.9), Box TLinen (middle - 1.3, middle + 1.3) (table - 0.02, table + 0.78) (0.9, 0.97)
+      , Box TBoards (-half, half) (deep - 0.36, deep) (0, 2.2), Box TBoards (-half, -half + 0.36) (1.6, 4.4) (0, 2.2) ]
+  , plBlocks =
+      [ Block (middle - 1.3, middle + 1.3) (table - 0.02, table + 0.78) 0.97, Block (-half - 1, half + 1) (deep - 0.36, deep + 1) 2.2
+      , Block (-half - 1, -half + 0.36) (1.6, 4.4) 2.2 ]
+  , plPanels = [ Panel TBottles (-half, deep - 0.38, 0) (half, deep - 0.38, 2.2) (fromIntegral (round (half / 0.9) :: Int)), Panel TBottles (-half + 0.38, 1.6, 0) (-half + 0.38, 4.4, 2.2) 2 ]
+  , plThings =
+      [ Thing SCrystal (half - 0.6, 1.4, 0) (0.9, 0.9) 0.3, Thing SCrystal (half - 0.7, deep - 1, 0) (1.1, 1.1) 0.32, Thing SUrn (half - 0.5, 4, 0) (0.8, 0.8) 0.28
+      , Thing SCrystal (middle + 0.8, table + 0.38, 0.97) (0.4, 0.4) 0, Thing SPotion (middle + 0.3, table + 0.3, 0.97) (0.3, 0.3) 0, Thing (SCandle 0) (middle - 0.9, table + 0.38, 0.97) (0.32, 0.32) 0
+      , Thing (SCandles 0) (-half + 0.8, 5, 0) (0.45, 1.8) 0.14, Thing (SCandles 0) (half - 0.4, 2.7, 0) (0.45, 1.8) 0.14 ]
+  , plLights = [Light middle (table - 0.3) 1.5 0.6 5, Light (-half + 0.8) 4.8 1.7 0.5 4.5, Light (half - 0.6) 2.7 1.7 0.5 4.5, Light middle 1.2 2.2 0.3 4]
+  , plSeats = [], plKeeper = (LEnchanter, middle, table + 1.3), plVisitors = [], plSpots = [] }
+  where table = deep - 2.6
 
 -- | Pews either side of an aisle, leading to a flame on an altar.
 chapel :: Int -> Float -> Float -> Float -> Plan

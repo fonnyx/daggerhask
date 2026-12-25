@@ -8,6 +8,7 @@ import qualified Data.Map.Strict as M
 import qualified Data.Set as S
 import qualified Data.Vector as V
 
+import Daggerhask.Game.Charms
 import Daggerhask.Game.Combat
 import Daggerhask.Game.Creatures
 import Daggerhask.Game.Jobs
@@ -41,7 +42,7 @@ movePlayer world dt inp g = landed ((if running then practise plAthletics (\v q 
       | otherwise = (plY p + (ground - plY p) * min 1 (dt * 14), 0)
     -- How far they fell, going by their speed, and how much of that they can
     -- take. A blow to the feet, so armour is no help.
-    landed | plVelY p < 0 && vel' == 0, hurt > 0 = say "You land hard." . harm hurt
+    landed | plVelY p < 0 && vel' == 0, hurt > 0, not (wears Feather p) = say "You land hard." . harm hurt
            | otherwise = id
     hurt = 6 * (plVelY p * plVelY p / 24 + max 0 gap - 2.5 - 0.02 * plAthletics p)
     fatigue = plFatigue p + dt * (if running then -2.5 else if moving then 1 else 4) - (if jumping then 4 else 0)
@@ -84,7 +85,8 @@ springTraps world dt before after
         | otherwise -> g
     then' g f = g { gTraps = f (gTraps g) }
     on r h t (x, y, z) = abs (x - tpX t) < r && abs (z - tpZ t) < r && y > tpY t - 0.5 && y < tpY t + h
-    treading t = on 0.65 0.12 t . playerAt . gPlayer
+    -- A ring of Feather makes its wearer too light for the plates.
+    treading t g = not (wears Feather (gPlayer g)) && on 0.65 0.12 t (playerAt (gPlayer g))
     over t = on 0.85 0.5 t . playerAt . gPlayer
     stab g = let (n, g') = roll g in say "Spikes shoot up from the floor!" (hurtPlayer ((8 + 8 * n) * menace g) g')
     stabMob t i g = case drop i (mobsHere g) of

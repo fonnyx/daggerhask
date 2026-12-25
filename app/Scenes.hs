@@ -51,6 +51,10 @@ scenes world seed =
   , ("shop", shopDay), ("shop-menu", served shopDay), ("shop-left", turned (-1.1) (advanced 1 shopDay)), ("shop-right", turned 1.1 (advanced 0.6 shopDay))
   , ("chapel", chapelDay), ("chapel-altar", advanced 3 chapelDay), ("chapel-menu", served chapelDay), ("chapel-roof", lookUp 0.8 chapelDay)
   , ("city-tavern", evening (within Tavern city)), ("city-shop", within Store city), ("city-chapel", within Temple city)
+  , ("study", studyDay), ("study-menu", served (rich studyDay)), ("study-enchant", choose 1 (served (rich studyDay))), ("study-rings", choose 2 (served (rich studyDay)))
+  , ("study-left", turned (-1.1) (advanced 1 studyDay)), ("study-right", turned 1.1 (advanced 0.6 studyDay))
+  , ("rings", charming playing { gScreen = Rings }), ("inventory-charms", charming (carrying [minBound .. maxBound] playing) { gScreen = Inventory })
+  , ("charmed", charming (equip SilverSword Plate crypt)), ("riposte", (let g = guarded SilverSword 0.1 1.7 in charming g) { gPoise = 2 })
   , ("sheet", (equip SilverSword Plate playing) { gScreen = Sheet })
   , ("inventory", carrying [IronSword, IronMace, SteelMace, SilverDagger] playing { gScreen = Inventory })
   , ("inventory-full", carrying [minBound .. maxBound] playing { gScreen = Inventory })
@@ -135,6 +139,9 @@ scenes world seed =
     playing = start { gScreen = Playing }
     tavern = served (entered Tavern home playing { gQuest = Rewarded })
     tavernDay = within Tavern home; shopDay = within Store home; chapelDay = within Temple home
+    studyDay = within Enchanter city
+    rich g = g { gPlayer = (gPlayer g) { plGold = 5000 } }
+    charming g = g { gPlayer = (gPlayer g) { plRings = [minBound .. maxBound], plWorn = [LongStep, LastBreath], plDim = True, plCharms = M.fromList [(SilverSword, Charm Riposte 11), (SteelMace, Charm Reaping 25), (IronMace, Charm Flame 0)] } }
     city = head' home [ t | t <- towns, tnKind t == City ]
     within s t = settled (entered s t playing)
     -- Through a settlement's door, and then up to whoever keeps the place.
@@ -142,7 +149,7 @@ scenes world seed =
       q : _ | Just r <- roomBehind (ptX q) (ptZ q), (x, z, yaw) <- rmOutside r -> step world 0.01 noInput { inUse = True } (at Wilds x z (yaw + pi) g)
       _ -> g
     served g = step world 0.01 noInput { inUse = True } (until (\h -> any (close h) (M.findWithDefault [] Indoors (gMobs h))) (step world 0.05 noInput { inForward = 1 }) g { gLog = [] })
-    close h m = mbLook m `elem` [LInnkeeper, LMerchant, LAcolyte] && sqrt ((mbX m - plX (gPlayer h)) ^ (2 :: Int) + (mbZ m - plZ (gPlayer h)) ^ (2 :: Int)) < 2.6
+    close h m = mbLook m `elem` [LInnkeeper, LMerchant, LAcolyte, LEnchanter] && sqrt ((mbX m - plX (gPlayer h)) ^ (2 :: Int) + (mbZ m - plZ (gPlayer h)) ^ (2 :: Int)) < 2.6
     evening g = let (x, z, yaw) = maybe (0, 0, 0) rmOutside (roomAt (plX (gPlayer g)) (plZ (gPlayer g))) in settled (step world 0.01 noInput { inUse = True } (at Wilds x z (yaw + pi) g { gClock = 20 * 60 }))
     turned a g = g { gPlayer = (gPlayer g) { plYaw = plYaw (gPlayer g) + a } }
     advanced d g = iterate (step world 0.05 noInput { inForward = 1 }) g !! round (d / 0.16 :: Float)

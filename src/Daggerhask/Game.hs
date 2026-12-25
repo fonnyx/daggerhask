@@ -4,12 +4,13 @@ module Daggerhask.Game
   ( World (..), buildWorld, worldFor, level
   , Job (..), JobState (..), jobOnOffer, objective, cryptName, whereabouts
   , Dest (..), destinations, journey, afterDark
-  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, potionStrength, healingPace, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, DoorState (..)
+  , Game (..), Player (..), Mob (..), MobState (..), Shot (..), Item (..), Screen (..), Quest (..), Armour (..), Enchantment (..), Charm (..), Ring (..), Spell (..), Mark (..), placeName, spellName, spellCost, blinkCost, blinkFlash, magickaCap, potionStrength, healingPace, revealed, warded, weaponName, armourName, weaponStats, DamageType (..), damageType, weakness, swingTime, carried, enchantName, enchantPrice, enchantCharge, charmOn, atWork, rechargePrice, ringName, ringLine, ringPrice, wears, fingers, enchantsSold, ringsSold, capital, DoorState (..)
   , Guard (..), guardRest, guardWindow, Flow (..), noFlow, followPace, followWindow, committed
   , Input (..), noInput, Drag (..), noDrag, strokes, steering, newGame, cryptLayout, themeAt, airOf, mobsIn, step, castTime, castCooldown, shotLife
   , doorOpenness, known, charted, waterOver, trapKnown, spikesOut, rearm, eyeHeight, charLevel, isNight, inDanger, casting, chanting, playerAt, mobAt, headAt, between, sightline, blockedAt, hostile, fracOf, Creature (..), Body (..), creature, riteTime, reelTime, wolfRetreat, wolvesBold, choices, focusName, questLine
   ) where
 
+import Daggerhask.Game.Charms
 import Daggerhask.Game.Combat
 import Daggerhask.Game.Creatures
 import Daggerhask.Game.Explore
@@ -36,8 +37,14 @@ step world dt inp g = case gScreen g of
   Sheet | inSheet inp || inBack inp -> g { gScreen = Playing }
         | otherwise -> g
   Inventory | inInventory inp || inBack inp -> g { gScreen = Playing }
+            | inSpell inp -> g { gScreen = Rings }
             | Just n <- inChoice inp -> ready n g
             | otherwise -> g
+  Rings | inInventory inp || inBack inp -> g { gScreen = Playing }
+        | inSpell inp -> g { gScreen = Inventory }
+        -- Or everyone would swap them for each blow.
+        | Just n <- inChoice inp -> if inDanger world g then say "You cannot change rings with enemies about." g else tryRing n g
+        | otherwise -> g
   Automap up | inMap inp || inBack inp -> g { gScreen = Playing }
              | inTravel inp -> unfold g
              | Just (_, dir) <- inPick inp, dir /= 0, let lv = level world (gArea g); storey = lvStorey lv (playerAt (gPlayer g)) -> g { gScreen = Automap (max (-storey) (min (lvStoreys lv - 1 - storey) (up + round (signum dir)))) }
@@ -67,6 +74,7 @@ tick world dt g = onPlayer rest g
   { gClock = gClock g + realToFrac dt * 0.2
   , gHurt = max 0 (gHurt g - dt * 2)
   , gBlink = max 0 (gBlink g - dt)
+  , gPoise = max 0 (gPoise g - dt)
   , gCast = case gCast g of Just t | t + dt < castCooldown -> Just (t + dt); _ -> Nothing
   , gLog = [ (t - dt, s) | (t, s) <- gLog g, t > dt ] }
   where
@@ -77,4 +85,11 @@ tick world dt g = onPlayer rest g
     magickaRate p = if inDanger world g then 0.5 else plMaxMagicka p / 10
 
 checkDeath :: Game -> Game
-checkDeath g = if plHealth (gPlayer g) <= 0 then g { gScreen = Slain } else g
+checkDeath g
+  | plHealth p > 0 = g
+  | wears LastBreath p = say "Your ring throws your death back, and goes dark." (setMobs (map reel (mobsHere g)) (onPlayer (\q -> q { plHealth = lastBreath * plMaxHealth q, plDim = True }) g))
+  | otherwise = g { gScreen = Slain }
+  where
+    p = gPlayer g
+    reel m | hostile (mbLook m), mbState m /= Dead, distTo p (mobAt m) < breathReach = m { mbState = Reeling breathReel }
+           | otherwise = m

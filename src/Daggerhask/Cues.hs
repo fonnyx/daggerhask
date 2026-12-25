@@ -80,11 +80,13 @@ cuesBetween world old new
       ++ when' (gScreen new == Victory && gScreen old /= Victory) (Cue Fanfare 0.7 0 1)
       ++ when' ((gQuest new == Recovered && gQuest old == Seeking) || jobIs Fulfilled) (Cue LevelUp 0.6 0 0.8)
     jobIs st = fmap jbState (gJob new) == Just st && fmap jbState (gJob old) /= Just st
-    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Automap _ -> True; Travel _ -> True; Leaving -> True; _ -> False
+    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Rings -> True; Automap _ -> True; Travel _ -> True; Leaving -> True; _ -> False
     purse = when' (plGold p /= plGold q) (here Coins 0.45)
       ++ when' (plPotions q > plPotions p) (here Glass 0.45)
       ++ when' (plPotions q < plPotions p) (here Drink 0.6)
-      ++ when' (plWeapon p /= plWeapon q || plArmour p /= plArmour q) (here Equip 0.6)
+      ++ when' (plWeapon p /= plWeapon q || plArmour p /= plArmour q || plWorn p /= plWorn q) (here Equip 0.6)
+      ++ when' (plDim q && not (plDim p)) (Cue CastRecall 0.8 0 0.6)
+      ++ when' (or [ chKind c == Flame && chLeft c < chLeft o | (c, o) <- M.elems (M.intersectionWith (,) (plCharms q) (plCharms p)) ]) (here FireBurst 0.35)
 
     doors = concat
       [ at (headAt (dX d, dY d, dZ d)) s loud (vary i)

@@ -14,7 +14,7 @@ import Daggerhask.Font (textWidth, wrapText)
 import Daggerhask.Game
 import Daggerhask.Noise (ffloor, hash)
 import Daggerhask.Palette
-import Daggerhask.Province (Kind (..), Town (..), bearingName, towns)
+import Daggerhask.Province (Kind (..), Town (..), bearingName, hasEnchanter, towns)
 import Daggerhask.Raster
 import Daggerhask.Sprites
 import Daggerhask.World
@@ -36,7 +36,8 @@ drawHud world fr g = case gScreen g of
     messages
     forM_ (focusName world g) $ \s -> drawCentered fr 112 parchment s
   Sheet -> sheet fr g
-  Inventory -> inventory fr p
+  Inventory -> inventory fr p >> latest
+  Rings -> ringCase fr p >> latest
   Automap up -> automap world fr g up
   Travel i -> travelMap world fr g i
   Talk who s svc -> do
@@ -73,6 +74,8 @@ drawHud world fr g = case gScreen g of
   where
     p = gPlayer g
     messages = forM_ (zip [0 ..] (reverse (map snd (gLog g)))) $ \(i, s) -> drawCentered fr (6 + i * 10) gold s
+    -- Time stands still in these menus, so older ones would pile up.
+    latest = forM_ (take 1 (gLog g)) $ \(_, s) -> drawCentered fr 5 gold s
     weapon = case gSwing g of
       Just (d, t) -> blit fr 0 0 (weaponFrame (plWeapon p) (Swung d (floor (t / swingTime (plWeapon p) * fromIntegral weaponFrames))))
       Nothing
@@ -108,12 +111,23 @@ drawHud world fr g = case gScreen g of
       spellMark 35 180 (plMagicka p < spellCost p (plSpell p) && not (plSpell p == TrueSight && plSight p)) (spellIcon (plSpell p))
       -- Likewise for blinking, which must also wait between uses.
       spellMark 50 180 (plMagicka p < blinkCost || gBlink g > 0) blinkIcon
+      -- The enchantment on the weapon in hand, over how much of it is left.
+      forM_ (charmOn p (plWeapon p)) $ \c -> do
+        spellMark 65 180 (chLeft c == 0) (charmIcon (chKind c))
+        fillRect fr 66 191 (ceiling (11 * fromIntegral (chLeft c) / fromIntegral (enchantCharge (chKind c)) :: Float)) 1 (charmColour (chKind c))
+        when (chKind c == Riposte && chLeft c > 0 && gPoise g > 0) $ bevelIn Bone 65 180
     blinkIcon = (Violet, ["         ", "1   3    ", " 1   4   ", "  2   4  ", "   3   4 ", "  2   4  ", " 1   4   ", "1   3    ", "         "])
     spellIcon s = case s of
       Firebolt -> (Fire, ["    1    ", "   12    ", "   121   ", "  1232 1 ", " 1233211 ", " 1234321 ", " 1234321 ", "  12321  ", "   111   "])
       Frostbind -> (Sky, ["    3    ", " 2  4  2 ", "  2 4 2  ", "   242   ", "344444443", "   242   ", "  2 4 2  ", " 2  4  2 ", "    3    "])
       TrueSight -> (Teal, ["         ", "  12221  ", " 2     2 ", "2  343  2", "2  444  2", "2  343  2", " 2     2 ", "  12221  ", "         "])
       Recall -> (Gold, ["   343   ", "   3 3   ", "   343   ", "  33433  ", "    4    ", "2   4   2", "33  4  33", " 33 4 33 ", "  33433  "])
+    charmIcon e = case e of
+      Flame -> (Fire, ["   4     ", "   43  1 ", "  343  1 ", "  2432 2 ", " 124332  ", " 1234321 ", " 1234321 ", "  12321  ", "    4    "])
+      Reaping -> (Leaf, ["  2344   ", "    344  ", "     344 ", "      34 ", "     234 ", "    2 34 ", "   2  3  ", "  2      ", " 2       "])
+      Riposte -> (Gold, ["4       4", "34     43", " 34   43 ", "  34 43  ", "   343   ", "  43 34  ", " 243 342 ", "22     22", "2       2"])
+    -- A bright rim, while a riposte can be made.
+    bevelIn ramp x y = forM_ [0 .. 12] $ \i -> forM_ [(i, 0), (i, 12), (0, i), (12, i)] $ \(a, b) -> putPx fr (x + a) (y + b) (col ramp 15)
     spellMark x y faint (ramp, rows) = do
       bevel fr x y 13 13
       fillRect fr (x + 1) (y + 1) 11 11 1
@@ -211,11 +225,15 @@ sheet fr g = do
            , ("Gold", show (plGold p)), ("Healing potions", show (plPotions p))
            , ("Time", "Day " ++ show (minutes `div` 1440 + 1) ++ ", " ++ two (minutes `div` 60 `mod` 24) ++ ":" ++ two (minutes `mod` 60)) ]
 
--- | Weapons to choose from, then everything else the player has.
+charmColour :: Enchantment -> Word8
+charmColour e = case e of Flame -> col Fire 11; Reaping -> col Leaf 12; Riposte -> col Gold 13
+
+-- | Weapons to choose from, then everything else the player has. A coloured
+-- mark shows which are enchanted, dull if that is spent.
 inventory :: Frame -> Player -> IO ()
 inventory fr p = do
   dimRect fr 0 0 screenW screenH 14
-  panel fr 36 16 248 168
+  panel fr 36 16 248 178
   drawCentered fr 26 gold "Inventory"
   forM_ (zip [0 ..] (carried p)) $ \(i, w) -> do
     let y = 42 + i * 10
@@ -223,10 +241,31 @@ inventory fr p = do
     when held $ drawTextShadow fr 48 y gold ">"
     drawTextShadow fr 58 y (if held then gold else parchment) (show (i + 1) ++ ". " ++ weaponName w)
     drawTextShadow fr 176 y (if held then gold else dimText) (weaponStats w)
-  forM_ (zip [0 ..] [("Armour", armourName (plArmour p)), ("Healing potions", show (plPotions p)), ("Gold", show (plGold p))]) $ \(i, (k, v)) -> do
-    drawTextShadow fr 58 (138 + i * 9) dimText k
-    drawTextShadow fr 176 (138 + i * 9) parchment v
-  drawCentered fr 169 dimText (if length (carried p) > 1 then "[1-" ++ show (length (carried p)) ++ "] Ready a weapon     [I] Close" else "[I] Close")
+    forM_ (charmOn p w) $ \c -> forM_ [(0, 3, 1), (1, 2, 3), (2, 1, 5), (3, 2, 3), (4, 3, 1)] $ \(j, o, n) ->
+      fillRect fr (162 + o) (y + 1 + j) n 1 (if chLeft c > 0 then charmColour (chKind c) else col Grey 6)
+  forM_ (zip [0 ..] [("Enchantment", maybe "None" charge (charmOn p (plWeapon p))), ("Armour", armourName (plArmour p)), ("Rings", if null (plWorn p) then "None" else worn), ("Healing potions", show (plPotions p)), ("Gold", show (plGold p))]) $ \(i, (k, v)) -> do
+    drawTextShadow fr 58 (134 + i * 9) dimText k
+    drawTextShadow fr (if k == "Rings" then 276 - max 100 (textWidth v) else 176) (134 + i * 9) parchment v
+  drawCentered fr 181 dimText ((if length (carried p) > 1 then "[1-" ++ show (length (carried p)) ++ "] Ready a weapon   " else "") ++ "[R] Rings   [I] Close")
+  where
+    charge c = enchantName (chKind c) ++ ", " ++ show (chLeft c) ++ " of " ++ show (enchantCharge (chKind c))
+    worn = concat (zipWith (++) ("" : repeat ", ") (map ringName (plWorn p)))
+
+-- | Rings to put on and take off, with what each does.
+ringCase :: Frame -> Player -> IO ()
+ringCase fr p = do
+  dimRect fr 0 0 screenW screenH 14
+  panel fr 36 16 248 178
+  drawCentered fr 26 gold "Rings"
+  when (null (plRings p)) $ drawCentered fr 90 dimText "You have none. Enchanters sell them."
+  forM_ (zip [0 ..] (plRings p)) $ \(i, r) -> do
+    let y = 46 + i * 26
+        on = r `elem` plWorn p
+    when on $ drawTextShadow fr 48 y gold ">"
+    drawTextShadow fr 58 y (if on then gold else parchment) (show (i + 1 :: Int) ++ ". " ++ ringName r)
+    when on $ drawTextShadow fr 176 y gold "On your hand"
+    drawTextShadow fr 72 (y + 10) dimText (if r == LastBreath && plDim p then "Dark, until a chapel relights it" else capital (ringLine r))
+  drawCentered fr 181 dimText ((if null (plRings p) then "" else "[1-" ++ show (length (plRings p)) ++ "] Put on or take off   ") ++ "[R] Weapons   [I] Close")
 
 -- | The province, with the chosen destination described beside it.
 travelMap :: World -> Frame -> Game -> Int -> IO ()
@@ -260,6 +299,7 @@ travelMap world fr g sel = do
         row n c s = drawTextShadow fr side (y1 + 10 * n) c s
     forM_ (zip [0 ..] name) $ \(n, l) -> drawTextShadow fr side (22 + 10 * n) gold l
     row 0 dimText (dsKind q)
+    when (any hasEnchanter (take 1 (drop sel towns))) $ row 1 (col Violet 13) "Enchanter"
     if far < 120 then row 2 parchment "You are here." else do
       row 2 parchment (show (km `div` 10) ++ "." ++ show (km `mod` 10) ++ " km")
       row 3 parchment (bearingName (dsX q - plX p) (dsZ q - plZ p))

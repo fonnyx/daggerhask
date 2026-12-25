@@ -1,18 +1,18 @@
 -- | Spells, and whatever flies through the air.
 module Daggerhask.Game.Magic
-  ( shotLife, castTime, castCooldown, spellName, spellCost, magickaCap, potionStrength, healingPace, revealed, warded, blinkCost, blinkFlash
+  ( shotLife, castTime, castCooldown, spellName, spellCost, magickaCap, potionStrength, healingPace, revealed, blinkCost, blinkFlash
   , blink, spend, setMark, recall, magic, moveShots
   ) where
 
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 
+import Daggerhask.Game.Charms
 import Daggerhask.Game.Combat
 import Daggerhask.Game.Creatures
 import Daggerhask.Game.Setting
 import Daggerhask.Game.Space
 import Daggerhask.Game.State
-import Daggerhask.Sprites (Look (..))
 import Daggerhask.World
 
 -- | Seconds a spell flies before fizzling out.
@@ -56,11 +56,6 @@ revealed g m = plSight p && mbState m /= Dead && distTo p (mobAt m) < sightReach
 sightReach :: Player -> Float
 sightReach p = 30 + 30 * mastery p
 
--- | Does this creature soak up spells? An ironbound does, unless its visor is
--- open: while it reels from a blow turned aside, or is caught in ice then.
-warded :: Mob -> Bool
-warded m = mbLook m == LIronbound && case mbState m of Reeling _ -> False; Frozen _ -> False; _ -> True
-
 -- | Seconds that Frostbind holds a creature, growing with skill.
 frostTime :: Player -> Float
 frostTime p = 3 + plDestruction p / 50
@@ -78,9 +73,9 @@ blinkFlash :: Game -> Float
 blinkFlash g = max 0 (1 - 4 * (blinkCooldown - gBlink g))
 
 -- | How far a blink goes, in metres, if nothing is in the way. It grows with
--- skill.
+-- skill, and with a ring of Long Step.
 blinkReach :: Player -> Float
-blinkReach p = 6 + 3 * mastery p
+blinkReach p = 6 + 3 * mastery p + (if wears LongStep p then longStep else 0)
 
 -- | Where a blink the way the player is moving, or else forwards, would end.
 -- It passes creatures, but goes round or stops at whatever a walker would.
@@ -213,7 +208,7 @@ flight world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
           _ -> g  -- the others are not thrown
       | i : _ <- struck = damageMob i burn g'
       | not (shMine s), distTo p (x, y, z) < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
-          TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife False (shSpell s) True : gShots g })
+          TimedBlock -> say "You knock the fire back." (turnedAside g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife False (shSpell s) True : gShots g })
           HeldBlock -> takeOnGuard 0.8 burn g'  -- steel does little against flames
           Unguarded -> hurtPlayer burn g'
       | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }

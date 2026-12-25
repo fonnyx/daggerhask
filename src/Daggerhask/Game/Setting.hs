@@ -39,12 +39,12 @@ newGame world seed = Game
   { gSeed = seed, gArea = Wilds
   , gPlayer = Player { plX = x, plY = y, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
                      , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
-                     , plGold = 20, plPotions = 1, plHealing = 0, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plSight = False
+                     , plGold = 20, plPotions = 1, plHealing = 0, plWeapon = IronSword, plPack = [IronSword], plCharms = M.empty, plRings = [], plWorn = [], plDim = False, plArmour = Clothes, plSpell = Firebolt, plSight = False
                      , plSlashing = 32, plBludgeoning = 32, plStabbing = 32, plAthletics = 25, plMysticism = 28, plDestruction = 28 }
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gTraps = M.empty, gShots = [], gSwing = Nothing, gFlow = noFlow, gGuard = Guard Nothing 0 0
-  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
+  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gPoise = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gLayout = cryptLayout, gRolls = 0
   }
   where

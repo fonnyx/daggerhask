@@ -32,7 +32,8 @@ sees files that have been `git add`ed.
 `sim/` holds bots that can die. They see only what is in sight, explore crypts room by
 room, react about as slowly as people do, and buy, rest and travel between jobs. Nobody
 plays quite like them, so trust comparisons more than the figures themselves. Run them
-after changing any numbers, with `careers SEEDS JOBS FILE` or `duels N`:
+after changing any numbers, with `careers SEEDS JOBS FILE` or `duels N`. `thrifty` is the same as
+`careers`, but for bots that never go to an enchanter:
 
 ```bash
 cabal run balance -- careers 3 7 careers.txt
@@ -58,6 +59,7 @@ dodger steps back from blows instead, unless something lunges. All of them get o
 | Q, R | Cast the readied spell, change to the next one |
 | H | Drink a healing potion |
 | Tab, I, M | Character sheet, inventory, local map |
+| R | In the inventory: your rings, and back to your weapons |
 | W, S | On a crypt's map: look at the level above or below |
 | T | Travel map: W A S D or arrows to choose, E to set out |
 | F5, F9 | Quicksave, quickload |
@@ -86,9 +88,9 @@ the fens, and buzzards circling high above the heaths and highlands. They go to 
 
 ## Indoors
 
-Every tavern, shop and chapel can be entered; other houses are locked. Go up to
-the innkeeper, shopkeeper or acolyte and press E for a bed, work, gear or
-healing. The rack on the shop's wall goes straight to the weapons. Taverns are
+Every tavern, shop, chapel and enchanter's can be entered; other houses are locked. Go up to
+the innkeeper, shopkeeper, acolyte or enchanter and press E for a bed, work, gear,
+healing or magic. The rack on the shop's wall goes straight to the weapons. Taverns are
 quiet by day and crowded in the evening, and the drinkers have rumours of their
 own. Leave by the door you came in. No monster follows you inside.
 
@@ -167,6 +169,31 @@ using it, and more slowly the better you are.
 | Longsword | Slashing | Slashing | Balanced | Ghouls | Skeletons, mimics, ironbound |
 | Mace | Bludgeoning | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers, ironbound | Ghouls |
 | Dagger | Stabbing | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers, ironbound |
+
+## Enchantments and rings
+
+The six market towns and the city each have an enchanter; the travel map says so, and
+people in taverns know what the nearest ones sell. The city's knows every enchantment and the
+others two, and each sells two of the four rings.
+
+An enchanter works on the weapon in your hand, which holds one enchantment at a time. Each is
+spent only when it does something. Recharging costs half the price of the enchantment,
+or less if there is some left. The third mark beside the gauges shows the enchantment and how much is left.
+
+| Enchantment | Gold | Lasts | Effect |
+| --- | --- | --- | --- |
+| Flame | 1200 | 100 hits | Burns whatever you hit, wraiths too, whatever the weapon is made of. An ironbound with its visor shut drinks the fire, and puts it into its next blow |
+| Reaping | 1100 | 25 sweeps | Swings to the left or right hit everyone in reach in full, not just the nearest |
+| Riposte | 900 | 20 blows | Your next blow within three seconds of a perfectly timed block does twice the harm. The mark has a bright rim meanwhile |
+
+You can wear two rings, and change them when no enemies are about.
+
+| Ring | Gold | Effect |
+| --- | --- | --- |
+| Long Step | 900 | You blink 3 m further |
+| Feather | 700 | Falls do not hurt, and plates in the floor do not notice you |
+| Bulwark | 800 | Blows that you block tire you half as much |
+| Last Breath | 1500 | A blow that would kill you leaves you with half your health instead, and throws everyone near you back for two seconds. Then the ring goes dark. Any chapel will relight it for 250 gold |
 
 ## Swinging
 

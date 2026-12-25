@@ -64,6 +64,7 @@ readSave s0 = relaid . (if flat then grounded else id) . (if unsplit then onPlay
   , ("gFlow = ", "Flow {flDir = Nothing, flLeft = 0.0, flQuick = False, flNext = Nothing}, ", "gGuard = ")
   , ("plWeapon = ", "IronSword, plArmour = Clothes, ", "plSlashing = ")
   , ("plPack = ", "[IronSword], ", "plArmour = ")  -- everyone set out with one
+  , ("plCharms = ", "fromList [], plRings = [], plWorn = [], plDim = False, ", "plArmour = ")
   , ("plHealing = ", "0.0, ", "plWeapon = ")
   , ("plSpell = ", "Firebolt, ", "plSlashing = ")
   , ("plSight = ", "False, ", "plSlashing = ")
@@ -74,6 +75,7 @@ readSave s0 = relaid . (if flat then grounded else id) . (if unsplit then onPlay
   , ("shWild = ", "False, ", "shSpell = ")
   , ("gBlink = ", "0.0, ", "gQuest = ")
   , ("gMark = ", "Nothing, ", "gQuest = ")
+  , ("gPoise = ", "0.0, ", "gMark = ")
   , ("mbCharged = ", "False, ", "mbState = ")
   , ("mbPath = ", "[], ", "mbState = ")
   , ("mbY = ", "0.0, ", "mbZ = ")

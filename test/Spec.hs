@@ -166,6 +166,17 @@ tests =
     , ("saves: reading a shown game gives it back", all (\g -> readSave (show g) == Just g) (start : iced : questDone : map snd (take 2 jobRun)))
     , ("clock: keeps time at any frame rate, however long the game has lasted", clockKeepsTime)
     , ("leaving: is asked about first, and going back is as easy", leavingAsks)
+    , ("charms: flame burns what steel cannot, but an ironbound drinks it", flameBurns)
+    , ("charms: reaping gives a sweep its full force on everyone", reapingSweeps)
+    , ("charms: a riposte doubles one blow after a timed block", riposteDoubles)
+    , ("charms: each is spent only by what it does, and can be recharged by how much is gone", charmsSpend)
+    , ("enchanters: only in towns and the city, and between them they sell everything", enchantersStock)
+    , ("enchanters: enchant the weapon in hand, and sell each ring once", enchantersSell)
+    , ("enchanters: walls and furniture hold walkers, who never get stuck", and [ blunders 3 d | (Enchanter, _, d) <- serviceDoors ])
+    , ("rings: two at a time, and not changed with enemies about", ringsWorn)
+    , ("rings: feather spares falls and plates, long step and bulwark do their work", ringsWork)
+    , ("rings: last breath saves its wearer once, until a chapel relights it", lastBreathSaves)
+    , ("saves: games from before enchantments still load, and charms are kept", charmsSaved)
     , ("services: resting takes gold, heals and advances to morning", restWorks)
     , ("services: resting until night wakes you at the next nightfall", nightRestWorks)
     , ("shop: gear can be bought once, and only with enough gold", shopWorks)
@@ -209,7 +220,7 @@ tests =
     , ("jobs: pay is collected where the job was given, and nowhere else", payAtHome)
     , ("jobs: a delivery is paid on arrival, and opens no crypt", deliveriesPay)
     , ("jobs: one saved before the province still loads and pays", oldJobLoads)
-    , ("interiors: every tavern, shop and chapel can be entered, crossed to its keeper, and left", null badRooms)
+    , ("interiors: every tavern, shop, chapel and enchanter can be entered, crossed to its keeper, and left", null badRooms)
     , ("interiors: nobody and nothing stands in a wall or furniture", null misplacedIndoors)
     , ("interiors: walls and furniture hold walkers, who never get stuck", all roomFuzz [1 .. 8])
     , ("interiors: taverns fill in the evening, and after resting until night", tavernsFill)
@@ -1057,7 +1068,7 @@ magickaWorks = refill [] > 38 && refill [Dead] > 38 && refill [Hunting] < 6
       in plMagicka (gPlayer (iterate (immortal . step world 0.05 noInput) drained !! 200))
 castShows = map (maybe False (< castTime) . gCast) [start, cast, iterate (step world 0.05 noInput) cast !! 5, iterate (step world 0.05 noInput) cast !! 11] == [False, True, True, False]
   where cast = step world 0.05 noInput { inCast = True } start
-oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMap (\s -> [s, oneSkill s]) [strip mark (show start), strip healing (show start), strip healing noCast, strip eyes (show start), strip eyes (strip flash (strip mark (show start))), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell, strip flow (show start), strip flow (strip guard noCast)])
+oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMap (\s -> [s, oneSkill s]) [strip mark before, strip healing before, strip healing noCast, strip eyes before, strip eyes (strip flash (strip mark before)), noSpell, noTown, noPack, noJobs, noGear, noCast, strip guard noCast, strip guard noSpell, strip flow before, strip flow (strip guard noCast)])
     -- Saved with creatures about, before any could be charged,
     -- and before they looked for ways round things.
     && and [ old /= show g && older /= old && readSave old == Just g && readSave older == Just g
@@ -1066,10 +1077,13 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMa
     -- Saved before anyone noted which came from traps.
     && readSave (stripAll "shWild = False, " (show flying)) == Just flying
     -- Saved with Blink readied, when it could be.
-    && readSave (let (a, b) = breakOn spell (show start) in a ++ "plSpell = Blink, " ++ drop (length spell) b) == Just start
+    && readSave (let (a, b) = breakOn spell before in a ++ "plSpell = Blink, " ++ drop (length spell) b) == Just start
     -- Whatever was in hand is kept, beside the sword everyone began with.
-    && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } }))) == Just [IronSword, SilverSword]
+    && fmap (carried . gPlayer) (readSave (strip "plPack = [IronSword], " (strip charms (show start { gPlayer = (gPlayer start) { plWeapon = SilverSword } })))) == Just [IronSword, SilverSword]
   where
+    -- All of these are from before there were enchantments.
+    before = strip "gPoise = 0.0, " (strip charms (show start))
+    charms = "plCharms = fromList [], plRings = [], plWorn = [], plDim = False, "
     guard = "gGuard = Guard {gdUp = Nothing, gdRest = 0.0, gdJolt = 0.0}, "
     flow = "gFlow = Flow {flDir = Nothing, flLeft = 0.0, flQuick = False, flNext = Nothing}, "
     noCast = strip "gCast = Nothing, " noGear
@@ -1081,7 +1095,7 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMa
     healing = "plHealing = 0.0, "
     eyes = "plSight = False, "
     mark = "gMark = Nothing, "
-    noSpell = strip spell (strip eyes (strip flash (strip mark (show start))))
+    noSpell = strip spell (strip eyes (strip flash (strip mark before)))
     noTown = strip "gTraps = fromList [], " (strip "gTown = 0, " (strip ("gLayout = " ++ show cryptLayout ++ ", ") noSpell))
     noPack = strip "plPack = [IronSword], " noTown
     noJobs = strip "gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, " noPack
@@ -1557,6 +1571,129 @@ shopWorks = owned (buy SteelSword 70) == (SteelSword, 0) && owned (buy SteelSwor
     buy w gold = buyWeapon w (rich gold)
     pick name gold = choose name (rich gold) { gScreen = Talk "" "" (Just Store) }
     rich gold = start { gPlayer = (gPlayer start) { plGold = gold } }
+-- | A longsword or other weapon with some enchantment, freshly made.
+charmed :: Weapon -> Maybe Enchantment -> Game -> Game
+charmed w e g = let g' = armed w g in g' { gPlayer = (gPlayer g') { plCharms = M.fromList [ (w, Charm k (enchantCharge k)) | Just k <- [e] ] } }
+
+ringedWith :: [Ring] -> Game -> Game
+ringedWith rs g = g { gPlayer = (gPlayer g) { plRings = rs, plWorn = rs } }
+
+chargesOf :: Weapon -> Game -> Int
+chargesOf w g = maybe (-1) chLeft (charmOn (gPlayer g) w)
+
+-- | Two that cannot die or strike, one behind the other, swung at one way for
+-- some seconds: the harm to each, and the game afterwards. The dice are the
+-- same whatever the weapon holds.
+sweeping :: SwingDir -> Float -> Look -> Weapon -> Maybe Enchantment -> ([Float], Game)
+sweeping dir secs l w e = ([ 50000 - mbHealth m | m <- cryptMobs end ], end)
+  where
+    g = facing l 1.4
+    two = g { gMobs = M.map (concatMap (\m -> [ m { mbHealth = 50000, mbState = Striking 9999, mbZ = mbZ m + d } | d <- [0, 0.8] ])) (gMobs g) }
+    end = iterate (rested . immortal . step world 0.05 noInput { inSwing = Just dir }) (charmed w e two) !! round (secs / 0.05)
+    rested h = h { gPlayer = (gPlayer h) { plFatigue = plMaxFatigue (gPlayer h) } }
+
+flameBurns, reapingSweeps, riposteDoubles, charmsSpend, enchantersStock, enchantersSell, ringsWorn, ringsWork, lastBreathSaves, charmsSaved :: Bool
+flameBurns = sum (harm LGhoul (Just Flame)) > 1.3 * sum (harm LGhoul Nothing) && sum (harm LWraith (Just Flame)) > 2 * sum (harm LWraith Nothing)
+    -- Drunk through a shut visor, but not through an open one.
+    && struck (Striking 9) == (True, 0) && fst (struck (Reeling 9)) == False && snd (struck (Reeling 9)) > 3
+  where
+    harm l e = fst (sweeping SwingDown 12 l SteelSword e)
+    struck st = let run e = until (any ((< 500) . mbHealth) . cryptMobs) (step world 0.02 noInput { inSwing = Just SwingDown }) (charmed SteelSword e (ironAt 1.5 st)); hurt = sum . map mbHealth . cryptMobs
+                in (any mbCharged (cryptMobs (run (Just Flame))), hurt (run Nothing) - hurt (run (Just Flame)))
+reapingSweeps = near' (others Nothing / others (Just Reaping)) 0.6 && first (Just Reaping) == first Nothing
+    -- It adds nothing to any other blow.
+    && fst (sweeping SwingDown 10 LGhoul SteelSword (Just Reaping)) == fst (sweeping SwingDown 10 LGhoul SteelSword Nothing)
+  where
+    others = last . harm; first = take 1 . harm
+    harm e = fst (sweeping SwingLeft 8 LGhoul SteelSword e)
+    near' a b = abs (a - b) < 0.02 :: Bool
+riposteDoubles = near' (blow' 3 (Just Riposte) / blow' 3 Nothing) 2 && blow' 0 (Just Riposte) == blow' 0 Nothing
+    && gPoise timed > 2.5 && gPoise held == 0 && gPoise (once 3 (Just Riposte)) == 0 && gPoise (iterate (step world 0.05 noInput) start { gPoise = 3 } !! 61) == 0
+  where
+    -- One blow, struck with so many seconds chargesOf to follow a block.
+    once poise e = until (any ((< 500) . mbHealth) . cryptMobs) (\g -> step world 0.02 noInput { inSwing = Just SwingDown } g { gPoise = poise }) (charmed SteelSword e (struckIn 999 False start))
+    blow' poise e = 500 - sum (map mbHealth (cryptMobs (once poise e)))
+    near' a b = abs (a - b) < 0.02 :: Bool
+    timed = iterate (step world 0.05 noInput { inGuard = True }) (struckIn 0.1 False start) !! 4
+    held = iterate (step world 0.05 noInput { inGuard = True }) (struckIn 0.6 False start) !! 14
+charmsSpend = spentBy SwingDown Reaping == 0 && spentBy SwingLeft Reaping > 5 && spentBy SwingDown Flame > 5 && spentBy SwingDown Riposte == 0
+    -- Once spent it only says so, and does nothing.
+    && chargesOf SteelSword worn == 0
+    && atWork (gPlayer worn) == Nothing
+    && rechargePrice (Charm Flame (enchantCharge Flame)) == 0 && rechargePrice (Charm Flame 0) > rechargePrice (Charm Flame 60) && rechargePrice (Charm Flame 0) < enchantPrice Flame
+  where
+    spentBy dir e = enchantCharge e - chargesOf SteelSword (snd (sweeping dir 12 LGhoul SteelSword (Just e)))
+    worn = snd (sweeping SwingLeft 60 LGhoul SteelSword (Just Reaping))
+enchantersStock = length [ () | (Enchanter, _, _) <- serviceDoors ] == length places && length places == 7
+    && and [ null (enchantsSold t) && null (ringsSold t) | t <- towns, not (hasEnchanter t) ]
+    && and [ length (ringsSold t) == 2 && length (enchantsSold t) >= 2 | t <- places ]
+    && and [ any ((r `elem`) . ringsSold) places | r <- [minBound .. maxBound] ] && and [ any ((e `elem`) . enchantsSold) places | e <- [minBound .. maxBound] ]
+    && and [ length opts <= 9 && all ((<= 232) . textWidth . ("9. " ++) . fst) opts | t <- places, s <- [Enchanter, EnchantMenu, RingCase], w <- [minBound .. maxBound], opts <- [choices s (shabby w (enterRoom (doorIn Enchanter t) start))] ]
+    && all ((<= 150) . textWidth . pair) [ (a, b) | a <- [minBound .. maxBound], b <- [minBound .. maxBound], a /= b ]
+  where
+    places = filter hasEnchanter towns
+    pair (a, b) = ringName a ++ ", " ++ ringName b
+    -- Everything it could be asked to recharge.
+    shabby w g = g { gPlayer = (gPlayer g) { plWeapon = w, plPack = [minBound .. maxBound], plCharms = M.fromList [ (v, Charm Flame 0) | v <- [minBound .. maxBound] ] } }
+enchantersSell = fmap chKind (charmOn (gPlayer enchanted) SilverSword) == Just Riposte && gold enchanted == 5000 - enchantPrice Riposte && chargesOf SilverSword enchanted == enchantCharge Riposte
+    && fmap chKind (charmOn (gPlayer again) SilverSword) == Just Flame && M.size (plCharms (gPlayer again)) == 1
+    && chargesOf SilverSword (choose "Recharge your" (at' tired)) == enchantCharge Riposte && gold (choose "Recharge your" (at' tired)) == gold tired - rechargePrice (Charm Riposte 10)
+    && [ chargesOf w both | w <- [SilverSword, IronMace] ] == [enchantCharge Riposte, enchantCharge Flame]
+    && plRings (gPlayer ringed) == [ring] && plWorn (gPlayer ringed) == [ring] && gold ringed == 5000 - ringPrice ring && ringName ring `notElem` map (take (length (ringName ring)) . fst) (choices RingCase ringed)
+    && plRings (gPlayer (buyRing (rich 10))) == []
+  where
+    city = case [ t | t <- towns, tnKind t == City ] of t : _ -> t; [] -> home
+    ring = case ringsSold city of r : _ -> r; [] -> Feather
+    rich n = armed SilverSword (enterRoom (doorIn Enchanter city) start { gPlayer = (gPlayer start) { plGold = n } })
+    at' g = g { gScreen = Talk "" "" (Just Enchanter) }
+    gold = plGold . gPlayer
+    enchanted = choose "Riposte" (choose "Enchant your" (at' (rich 5000)))
+    again = choose "Flame" (choose "Enchant your" (at' enchanted))
+    tired = enchanted { gPlayer = (gPlayer enchanted) { plCharms = M.fromList [(SilverSword, Charm Riposte 10)] } }
+    both = choose "Recharge all" (at' tired { gPlayer = (gPlayer tired) { plPack = [SilverSword, IronMace], plCharms = M.fromList [(SilverSword, Charm Riposte 10), (IronMace, Charm Flame 0)] } })
+    buyRing g = choose (ringName ring) (choose "Look at the rings" (at' g))
+    ringed = buyRing (rich 5000)
+ringsWorn = map (plWorn . gPlayer) [press 1 owner, press 2 (press 1 owner), full, press 1 full, press 4 (press 1 full), press 9 full] == [[LongStep], [LongStep, Feather], [LongStep, Feather], [Feather], [Feather, LastBreath], [LongStep, Feather]]
+    && gScreen owner == Rings && gScreen (key noInput { inSpell = True } owner) == Inventory && gScreen (key noInput { inBack = True } owner) == Playing
+    -- Not in a fight, even with the clock stopped.
+    && plWorn (gPlayer (press 1 hunted)) == []
+  where
+    key = step world 0.01
+    press n = key noInput { inChoice = Just n }
+    owner = key noInput { inSpell = True } (key noInput { inInventory = True } start { gMobs = M.empty, gPlayer = (gPlayer start) { plRings = [minBound .. maxBound] } })
+    full = press 3 (press 2 (press 1 owner))
+    hunted = let g = struckIn 9 False start in g { gScreen = Rings, gPlayer = (gPlayer g) { plRings = [LongStep] } }
+ringsWork = fell [Feather] == 0 && fell [] > 4
+    && and [ not (M.member i (gTraps (light [Feather]))) && M.member i (gTraps (light [])) | (w, g, i, t, o) <- take 6 traps, let light rs = iterate (step w 0.05 noInput { inForward = 1 }) (beforeTrap 1.2 t o (ringedWith rs g)) !! 14 ]
+    && abs (blinked [LongStep] - blinked [] - 3) < 0.15
+    && abs (tired [Bulwark] / tired [] - 0.5) < 0.02
+  where
+    fell rs = let g = ringedWith rs (standAt (10, 2, 0) start); high = g { gPlayer = (gPlayer g) { plY = plY (gPlayer g) + 6 } } in vigour high - vigour (walks upstairs 60 noInput high)
+    blinked rs = let g = ringedWith rs (onRoad 9 []) in near (plX (gPlayer g), plZ (gPlayer g)) (blink 1 0 g)
+    -- Just the step in which the blow lands, on the same dice.
+    tired rs = maximum (0 : [ plFatigue (gPlayer a) - plFatigue (gPlayer b) | k <- [0 .. 5], let gs = take 20 (iterate (step world 0.05 noInput { inGuard = True }) (ringedWith rs (struckIn 0.6 False start { gRolls = k }))), (a, b) <- zip gs (drop 1 gs) ])
+lastBreathSaves = gScreen saved == Playing && plDim (gPlayer saved) && plHealth (gPlayer saved) == 0.5 * plMaxHealth (gPlayer saved)
+    -- Whoever was about to strike is thrown back, but not those further off, or the dead.
+    && map reeling (cryptMobs crowd) == [True, True, False, False]
+    && gScreen (dying saved) == Slain && gScreen (dying (ringedWith [Bulwark] start)) == Slain && gScreen (dying pocketed) == Slain
+    && plDim (gPlayer relit) == False && plGold (gPlayer relit) == 50 && gScreen (dying relit) == Playing
+    && "Relight Last Breath" `notElem` map (take 19 . fst) (choices Temple start)
+  where
+    dying g = step world 0.01 noInput (g { gMobs = M.empty, gPlayer = (gPlayer g) { plHealth = 0 } })
+    saved = dying (ringedWith [LastBreath] start)
+    reeling m = case mbState m of Reeling _ -> True; _ -> False
+    crowd = let g = ringedWith [LastBreath] (facing LGhoul 1.5); p = gPlayer g
+            in step world 0.01 noInput g { gPlayer = p { plHealth = 0 }, gMobs = M.fromList [(Crypt, [ mobOn (wCrypt world) LGhoul (plX p + x) (plZ p + z) 30 0 st | (x, z, st) <- [(0, 1.5, Winding 0.3), (0.9, 1.5, Hunting), (0, 7, Hunting), (-0.9, 1.5, Dead)] ])] }
+    pocketed = let g = ringedWith [LastBreath] start in g { gPlayer = (gPlayer g) { plWorn = [] } }
+    relit = choose "Relight Last Breath" saved { gScreen = Talk "" "" (Just Temple), gPlayer = (gPlayer saved) { plGold = 300 } }
+charmsSaved = readSave (show rich) == Just rich && fmap (\g -> g { gPoise = 0 }) (readSave before) == Just start && before /= show start
+  where
+    rich = ringedWith [Feather, LastBreath] (charmed SilverMace (Just Reaping) start) { gPoise = 1.5 }
+    before = cut "gPoise = 0.0, " (cut "plCharms = fromList [], plRings = [], plWorn = [], plDim = False, " (show start))
+    cut field t | take (length field) t == field = drop (length field) t
+    cut field (c : t) = c : cut field t
+    cut _ [] = []
+
 optionsFit = and [ length opts <= 9 && all ((<= 232) . textWidth . ("9. " ++) . fst) opts | s <- [Tavern, Store, WeaponRack, Temple], w <- [minBound .. maxBound], let opts = choices s (armed w start) ]
 
 -- | Go through the store's menus for a weapon.
@@ -1772,9 +1909,9 @@ tavernIn = doorIn Tavern
 doorIn :: Service -> Town -> (Float, Float)
 doorIn s t = case [ d | (s', i, d) <- serviceDoors, s' == s, i == tnId t ] of (q : _) -> q; [] -> (0, 0)
 
--- | The door of every tavern, shop and chapel, with its settlement.
+-- | The door of every tavern, shop, chapel and enchanter, with its settlement.
 serviceDoors :: [(Service, Int, (Float, Float))]
-serviceDoors = [ (ptService q, tnId (fst (townNear (ptX q) (ptZ q))), (ptX q, ptZ q)) | q <- lvPortals (wWilds world), ptService q `elem` [Tavern, Store, Temple] ]
+serviceDoors = [ (ptService q, tnId (fst (townNear (ptX q) (ptZ q))), (ptX q, ptZ q)) | q <- lvPortals (wWilds world), ptService q `elem` [Tavern, Store, Temple, Enchanter] ]
 
 -- | Where someone stands to knock, facing away.
 outsideOf :: (Float, Float) -> (Float, Float, Float)
@@ -2109,8 +2246,12 @@ indoors = wIndoors world
 
 -- | Blunder about, jumping on the furniture, and then find the door again.
 roomFuzz :: Int -> Bool
-roomFuzz n = and [ all fine gs && moved gs | (_, _, d) <- take 6 (drop (6 * n) serviceDoors), let gs = take 900 (iterate' (enterRoom d start)) ]
+roomFuzz n = and [ blunders n d | (_, _, d) <- take 6 (drop (6 * n) serviceDoors) ]
+
+blunders :: Int -> (Float, Float) -> Bool
+blunders n d = all fine run && moved run
   where
+    run = take 900 (iterate' (enterRoom d start))
     iterate' g = map snd (iterate (\(k, h) -> (k + 1, immortal (step world 0.04 (inputs k) h { gScreen = Playing }))) (0 :: Int, g))
     inputs k = let r i = hash (900 + n) (k `div` 14) i in noInput
       { inForward = if r 1 < 0.8 then 1 else -1, inStrafe = r 2 * 2 - 1, inTurn = (r 3 - 0.5) * 0.25, inRun = r 4 < 0.5, inJump = r 5 < 0.4, inCast = r 6 < 0.1 }
