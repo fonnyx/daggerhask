@@ -60,7 +60,11 @@ data Mob = Mob
   , mbState :: !MobState }
   deriving (Eq, Show, Read)
 
-data Shot = Shot { shX, shY, shZ, shDX, shDY, shDZ, shLife :: !Float, shSpell :: !Spell, shMine :: !Bool }
+data Shot = Shot
+  { shX, shY, shZ, shDX, shDY, shDZ, shLife :: !Float
+  , shWild :: !Bool   -- ^ whether a trap spat it, so that it burns whoever is in the way
+  , shSpell :: !Spell
+  , shMine :: !Bool }  -- ^ whether it is the player's, and hurts only monsters
   deriving (Eq, Show, Read)
 
 data Item = Item { itLoot :: !Loot, itX, itY, itZ :: !Float } deriving (Eq, Show, Read)

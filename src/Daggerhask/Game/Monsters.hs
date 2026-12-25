@@ -188,7 +188,7 @@ lichHabit t
     g = tuGame t; m = tuMob t; d = tuAway t; p = gPlayer g
     y = mbY m + 1.5
     k = 8 / max 0.1 d
-    hex = Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife Firebolt False
+    hex = Shot (mbX m) y (mbZ m) ((plX p - mbX m) * k) ((plY p + 1.3 - y) * k) ((plZ p - mbZ m) * k) shotLife False Firebolt False
 
 -- | What those who mean no harm do. They stop for the player.
 wander :: Turn -> Game

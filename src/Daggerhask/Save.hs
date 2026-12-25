@@ -71,6 +71,7 @@ readSave s0 = relaid . (if flat then grounded else id) . (if unsplit then onPlay
   , ("plStabbing = ", "32.0, ", "plAthletics = ")
   , ("plMysticism = ", "28.0, ", "plDestruction = ")
   , ("shSpell = ", "Firebolt, ", "shMine = ")
+  , ("shWild = ", "False, ", "shSpell = ")
   , ("gBlink = ", "0.0, ", "gQuest = ")
   , ("gMark = ", "Nothing, ", "gQuest = ")
   , ("mbCharged = ", "False, ", "mbState = ")

@@ -131,7 +131,7 @@ cuesBetween world old new
       [ at (shX s, shY s, shZ s) (if drunk s then SpellDrunk else case shSpell s of Frostbind -> FrostBurst; _ -> FireBurst) 0.9 (vary 2) | s <- gShots old, shLife s > 0.1, not (any (sameShot s) (gShots new)), not (any (turned s) (gShots new)) ]
       ++ concat [ at (shX s, shY s, shZ s) CastFire 0.8 0.7 | s <- gShots new, not (shMine s), not (any (sameShot s) (gShots old)) ]
     -- Soaked up by an ironbound.
-    drunk s = shMine s && or [ mbCharged m && (mbX m - shX s) ^ (2 :: Int) + (mbZ m - shZ s) ^ (2 :: Int) < 2 && abs (mbY m - shY s) < 2.5 | m <- mobs new ]
+    drunk s = (shMine s || shWild s) && or [ mbCharged m && (mbX m - shX s) ^ (2 :: Int) + (mbZ m - shZ s) ^ (2 :: Int) < 2 && abs (mbY m - shY s) < 2.5 | m <- mobs new ]
     -- Knocked back by the player, rather than burst.
     turned a b = shMine b && not (shMine a) && (shDX a, shDY a, shDZ a) == (-(shDX b), -(shDY b), -(shDZ b))
     sameShot a b = shMine a == shMine b && (shDX a, shDY a, shDZ a) == (shDX b, shDY b, shDZ b)

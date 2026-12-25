@@ -165,7 +165,7 @@ magic world inp g0 = drink (cast g)
       TrueSight -> say "Nothing can hide from you." (onPlayer (\q -> q { plSight = True }) h)
       Recall -> setMark h
       _ -> h { gShots = bolt : gShots h }
-    bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife spell True
+    bolt = Shot hx hy hz ((ax - hx) * k) ((ay - hy) * k) ((az - hz) * k) shotLife False spell True
       where k = boltSpeed / sqrt ((ax - hx) ^ (2 :: Int) + (ay - hy) ^ (2 :: Int) + (az - hz) ^ (2 :: Int))
     (sy, cy, sp, cp) = (sin (plYaw p), cos (plYaw p), sin (plPitch p), cos (plPitch p))
     -- A point ahead of the eye, offset right and up as fractions of the depth.
@@ -204,21 +204,27 @@ flight world dt g0 = foldl go g0 { gShots = [] } (gShots g0)
   where
     go g s
       | shLife s <= 0 || stopsBolt world g x y z = g
-      | shMine s, i : _ <- struckAt g x y z, any warded (take 1 (drop i (mobsHere g))) =
-          studyDestruction $ say "The ironbound drinks your spell."
+      | i : _ <- struck, any warded (take 1 (drop i (mobsHere g))) =
+          (if shMine s then studyDestruction . say "The ironbound drinks your spell." else say "The ironbound drinks the fire.")
             (setMobs [ if j == i then m { mbCharged = True, mbState = if mbState m == Calm then Hunting else mbState m } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g)
-      | shMine s, i : _ <- struckAt g x y z = studyDestruction $ case shSpell s of
+      | shMine s, i : _ <- struck = studyDestruction $ case shSpell s of
           Firebolt -> damageMob i dmg g'
           Frostbind -> setMobs [ if j == i then m { mbState = Frozen (frostTime p) } else m | (j, m) <- zip [0 ..] (mobsHere g) ] g
           _ -> g  -- the others are not thrown
+      | i : _ <- struck = damageMob i burn g'
       | not (shMine s), distTo p (x, y, z) < 0.6, y > plY p, y < plY p + 2 = case guardAgainst (plX p - shDX s) (plZ p - shDZ s) g of
-          TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife (shSpell s) True : gShots g })
+          TimedBlock -> say "You knock the fire back." (jolt 2 g { gShots = Shot x y z (-(shDX s)) (-(shDY s)) (-(shDZ s)) shotLife False (shSpell s) True : gShots g })
           HeldBlock -> takeOnGuard 0.8 burn g'  -- steel does little against flames
           Unguarded -> hurtPlayer burn g'
       | otherwise = g { gShots = s { shX = x, shY = y, shZ = z, shLife = shLife s - dt } : gShots g }
       where
         p = gPlayer g
         x = shX s + shDX s * dt; y = shY s + shDY s * dt; z = shZ s + shDZ s * dt
+        -- Fire from traps flies at chest height, and is wide enough to catch
+        -- rats as well. Sorcerers take care not to hit their own side.
+        struck | shMine s = struckAt g x y z
+               | shWild s = struckAt g x (y - 0.4) z
+               | otherwise = []
         (r, g') = roll g
         dmg = 9 + 9 * r + plDestruction p / 8
         burn = (6 + 8 * r) * menace g

@@ -65,7 +65,7 @@ draught world before after
 -- | Set off the traps that the player treads on, and see to those that were set
 -- off before. A step onto a plate gives a moment to get clear of it. A trap is
 -- ready again some time after, once nobody is standing on it. Monsters know
--- where to put their feet, but spikes make no exception for them.
+-- where to put their feet, but neither spikes nor fire make an exception for them.
 springTraps :: World -> Float -> Game -> Game -> Game
 springTraps world dt before after
   | gArea after /= Crypt = after
@@ -92,7 +92,7 @@ springTraps world dt before after
       _ -> g
     -- At chest height over the plate, wherever the player has got to.
     spit t (x, y, z) g = let (dx, dy, dz) = (tpX t - x, tpY t + 1.2 - y, tpZ t - z); k = 9 / sqrt (dx * dx + dy * dy + dz * dz)
-                         in g { gShots = Shot x y z (dx * k) (dy * k) (dz * k) shotLife Firebolt False : gShots g }
+                         in g { gShots = Shot x y z (dx * k) (dy * k) (dz * k) shotLife True Firebolt False : gShots g }
 
 -- | Seconds after which a trap is ready again.
 rearm :: Float

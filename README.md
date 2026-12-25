@@ -147,7 +147,8 @@ walk round a plate, but you can jump or blink over it. If you hear a click, run 
 plate before the spikes come up, or step out of the way of the fire or block it. A trap
 is ready again after four seconds. Tougher crypts have more of them. Traps that you have
 set off are orange on the map, and so are all the others while True Sight is on.
-Monsters never set them off, but spikes hurt any that are over them.
+Monsters never set them off, but spikes hurt any that are over them, and the fire burns
+the first one in its way instead of you.
 
 Many crypts also hide small vaults with gold and a potion, behind doors that look just
 like the wall. You never need to find one to finish a job. You feel a draught as you

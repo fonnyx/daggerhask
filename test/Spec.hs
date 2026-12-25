@@ -71,6 +71,7 @@ tests =
     , ("traps: spikes catch who walks on, not who runs or jumps, and get ready again", spikesWork)
     , ("traps: a face spits fire that can be dodged or blocked", facesWork)
     , ("traps: monsters set none off, but are hurt by spikes", trapsAndMonsters)
+    , ("traps: fire burns the first monster in its way, and not whoever is behind", fireAndMonsters)
     , ("traps: are on the map once set off, or with True Sight", trapsMapped)
     , ("falls: hurt from a storey up, less the better the athlete, whatever is worn", fallsHurt)
     , ("falls: a blink breaks one", blinkCatches)
@@ -235,7 +236,7 @@ world = buildWorld seed
 
 -- | With a spell in the air and a monster in ice.
 iced :: Game
-iced = (facing LGhoul 3) { gShots = [Shot 1 2 3 4 5 6 shotLife Frostbind True], gMobs = M.map (map (\m -> m { mbState = Frozen 2.5 })) (gMobs (facing LGhoul 3)) }
+iced = (facing LGhoul 3) { gShots = [Shot 1 2 3 4 5 6 shotLife False Frostbind True], gMobs = M.map (map (\m -> m { mbState = Frozen 2.5 })) (gMobs (facing LGhoul 3)) }
 
 start :: Game
 start = (newGame world seed) { gScreen = Playing }
@@ -341,7 +342,7 @@ doorsClear = null [ () | (x, z, r) <- [ (ptX q, ptZ q, 1.5) | q <- lvPortals lv 
 obstaclesStopBolts = and [ stopped o (atHeight (-0.4)) && not (stopped o (atHeight 0.4)) | (p, o) <- samples, pSprite p == SBoulder, let atHeight = (obTop o +) ]
   where
     -- Does a level bolt from three metres south vanish before it gets past?
-    stopped o y = null [ () | g <- take 12 (iterate (step world 0.04 noInput) (beside o 0 (-5) pi) { gShots = [Shot (obX o) y (obZ o - 3) 0 0 13 shotLife Firebolt True] })
+    stopped o y = null [ () | g <- take 12 (iterate (step world 0.04 noInput) (beside o 0 (-5) pi) { gShots = [Shot (obX o) y (obZ o - 3) 0 0 13 shotLife False Firebolt True] })
                        , s <- gShots g, shZ s > obZ o + 1.5 ]
 
 -- | A creature standing somewhere with only one storey, given its health and
@@ -698,7 +699,7 @@ fireBlocked = hurtBy 0.1 == 0 && hurtBy 0.4 > 0.7 * hurtBy 0 && hurtBy 0.4 < hur
     burnt t = drop 1 (scanl (\g k -> step world 0.01 noInput { inGuard = t > 0 && fromIntegral k * 0.01 >= 0.5 - t } g) fired [0 .. 160 :: Int])
     fired = let g = facing LLich 6; p = gPlayer g
             in g { gMobs = M.map (map (\m -> m { mbHealth = 500, mbState = Striking 99 })) (gMobs g)
-                 , gShots = [Shot (plX p) (plY p + 1.3) (plZ p + 0.6 + 8 * 0.505) 0 0 (-8) shotLife Firebolt False] }
+                 , gShots = [Shot (plX p) (plY p + 1.3) (plZ p + 0.6 + 8 * 0.505) 0 0 (-8) shotLife False Firebolt False] }
 
 strokesWork = run False [(True, False, True, 0, 0), (False, False, True, 5, 0), (False, True, False, 0, 0)] == [(SwingUp, False)]
     && run False [(True, True, False, 0, 0)] == [(SwingUp, False)]
@@ -1062,6 +1063,8 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMa
     && and [ old /= show g && older /= old && readSave old == Just g && readSave older == Just g
            | g <- [start, iced], let old = stripAll "mbPath = [], " (show g), let older = stripAll "mbCharged = False, " old ]
     && readSave (strip shot (strip shot (strip spell (strip eyes (show flying))))) == Just flying
+    -- Saved before anyone noted which came from traps.
+    && readSave (stripAll "shWild = False, " (show flying)) == Just flying
     -- Saved with Blink readied, when it could be.
     && readSave (let (a, b) = breakOn spell (show start) in a ++ "plSpell = Blink, " ++ drop (length spell) b) == Just start
     -- Whatever was in hand is kept, beside the sword everyone began with.
@@ -1074,7 +1077,7 @@ oldSaveLoads = all (\s -> readSave s == Just start && s /= show start) (concatMa
     spell = "plSpell = Firebolt, "
     shot = "shSpell = Firebolt, "
     -- Saved with several bolts in the air.
-    flying = start { gShots = [ Shot 1 2 3 4 5 6 shotLife Firebolt mine | mine <- [True, False] ] }
+    flying = start { gShots = [ Shot 1 2 3 4 5 6 shotLife False Firebolt mine | mine <- [True, False] ] }
     healing = "plHealing = 0.0, "
     eyes = "plSight = False, "
     mark = "gMark = Nothing, "
@@ -1340,7 +1343,7 @@ deepDrains = and
   , let pulled = step w 0.05 noInput { inUse = True } g { gPlayer = (gPlayer g) { plX = lx, plY = leY l, plZ = lz, plYaw = atan2 (leX l - lx) (leZ l - lz) } }
   , let half = walks w 40 noInput pulled, let done = walks w 60 noInput half ]
 
-trapsPlaced, spikesWork, facesWork, trapsAndMonsters, trapsMapped, fallsHurt, blinkCatches :: Bool
+trapsPlaced, spikesWork, facesWork, trapsAndMonsters, fireAndMonsters, trapsMapped, fallsHurt, blinkCatches :: Bool
 trapsPlaced = and
   [ and [ maybe False (\c -> cRoom c < 0 && cStairs c == Nothing && cFloor c == tpY t) (M.lookup n cs) && M.findWithDefault 0 n dist >= 6 && length (nextTo cs n) == 2
           && M.findWithDefault 1 (nodeAt cs (tpX t, tpY t, tpZ t)) (M.fromListWith (+) [ (nodeAt cs (tpX u, tpY u, tpZ u), 1 :: Int) | u <- ts ]) == 1
@@ -1395,6 +1398,26 @@ trapsAndMonsters = and
   [ M.null (gTraps (walks w 60 noInput g')) && (tpMake t /= Spikes || any ((< 500) . mbHealth) (cryptMobs (walks w 12 noInput g' { gTraps = M.fromList [(i, 0)] })))
   | (w, g, i, t, o) <- traps, let far = beforeTrap 2.4 t o g
   , let g' = far { gMobs = M.fromList [(Crypt, [(mobOn (wCrypt w) LGhoul (tpX t) (tpZ t) 500 0 (Striking 999)) { mbY = tpY t }])] } ]
+
+-- | Somebody stands on a plate, with a monster halfway to the face.
+fireAndMonsters = length cases > 4 && and
+  [ and [ health (end l) < 500 && vigour (end l) == vigour g && null (gShots (end l)) && skill (end l) == skill g | l <- [LSkeleton, LGhoul, LWraith] ++ [ LRat | ground == tpY t ] ]
+    -- It goes on over the dead.
+    && vigour (after LGhoul Dead) < vigour g
+    && health (end LIronbound) == 500 && any mbCharged (cryptMobs (end LIronbound)) && vigour (end LIronbound) == vigour g
+    -- What a sorcerer throws still passes its own side.
+    && health tame == 500 && vigour tame < vigour g
+  | (w, g, _, t, _) <- traps, Spitter fx _ fz _ <- [tpMake t]
+  , let on = beforeTrap 0 t (0, 1) g
+  , let mx = (tpX t + fx) / 2, let mz = (tpZ t + fz) / 2, let ground = lvFloor (wCrypt w) mx (tpY t + 1) mz
+  , let among l st = on { gMobs = M.fromList [(Crypt, [(mobOn (wCrypt w) l mx mz 500 0 st) { mbY = ground }])] }
+  , let after l st = walks w 60 noInput (among l st), let end l = after l (Striking 999)
+  , let tame = walks w 52 noInput (noTrapFire (walks w 8 noInput (among LGhoul (Striking 999)))) ]
+  where
+    cases = [ () | (_, _, _, t, _) <- traps, tpMake t /= Spikes ]
+    health = sum . map mbHealth . cryptMobs
+    skill = plDestruction . gPlayer
+    noTrapFire g = g { gShots = [ s { shWild = False } | s <- gShots g ] }
 
 trapsMapped = and [ not (trapKnown g i) && trapKnown (walks w 5 noInput (beforeTrap 0 t o g)) i && trapKnown (walks w 200 noInput (walks w 5 noInput (beforeTrap 0 t o g)) { gPlayer = gPlayer g }) i
                     && trapKnown g { gPlayer = (gPlayer g) { plSight = True } } i | (w, g, i, t, o) <- take 6 traps ]
@@ -1503,7 +1526,7 @@ galleriesSee = and [ seen q n && any ((/= [Calm]) . map mbState . cryptMobs) (af
   where seen q n = sightline upstairs (standAt q start) (headAt (placeIn q)) (headAt (placeIn n))
 floorsStopBolts = and [ not (wounded (aimed dt q n)) | dt <- [0.016, 0.05], (q, n) <- [((7, 8, 0), (7, 8, 1)), ((7, 8, 1), (7, 8, 0)), ((7, 11, 1), (7, 11, 0)), ((6, 8, 1), (7, 8, 0))] ]
     && and [ not (wounded [ g | g <- take 40 (iterate (step world 0.05 noInput) (inPlaces (dY d) (dX d - 2 * ox, dZ d - 2 * oz) [(LGhoul, (dX d + ox, dZ d + oz), Frozen 99)])
-                                                                   { gShots = [Shot (dX d - s * ox) (dY d + 1.2) (dZ d - s * oz) (13 * ox) 0 (13 * oz) shotLife Firebolt True] }) ])
+                                                                   { gShots = [Shot (dX d - s * ox) (dY d + 1.2) (dZ d - s * oz) (13 * ox) 0 (13 * oz) shotLife False Firebolt True] }) ])
            | d <- V.toList (lvDoors (wCrypt world)), hinged d, let (ox, oz) = if dSpansX d then (0, 1) else (1, 0), s <- [0.5, 0.6 .. 1.1] ]
 
 -- The room at the north end of the upper storey is lit the same with or without
@@ -1518,7 +1541,7 @@ floorsStopLight = not (null lit) && and [ not (null (glow s trial)) && glow s tr
 
 -- | A bolt on its way from someone's head in the trial crypt to a creature.
 aimed :: Float -> Node -> Node -> [Game]
-aimed dt q n = take (ceiling (2 / dt)) (iterate (step upstairs dt noInput) (withOne q LGhoul n (Frozen 99)) { gShots = [Shot x y z (13 * dx / d) (13 * dy / d) (13 * dz / d) shotLife Firebolt True] })
+aimed dt q n = take (ceiling (2 / dt)) (iterate (step upstairs dt noInput) (withOne q LGhoul n (Frozen 99)) { gShots = [Shot x y z (13 * dx / d) (13 * dy / d) (13 * dz / d) shotLife False Firebolt True] })
   where (x, y, z) = headAt (placeIn q); (x', y', z') = placeIn n
         (dx, dy, dz) = (x' - x, y' + 1 - y, z' - z); d = sqrt (dx * dx + dy * dy + dz * dz)
 
