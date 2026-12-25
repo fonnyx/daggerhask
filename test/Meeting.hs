@@ -4,7 +4,7 @@
 -- and hears of the other.
 module Meeting (meetingTests, meetingChecks) where
 
-import Control.Concurrent (threadDelay)
+import Control.Concurrent (forkIO, killThread, threadDelay)
 import Control.Exception (bracket)
 import Control.Monad (foldM)
 import Data.Bits (complementBit)
@@ -12,12 +12,14 @@ import qualified Data.ByteString as B
 import qualified Data.IntSet as IS
 import qualified Data.Map.Strict as M
 import Data.Maybe (isJust, isNothing)
+import GHC.Clock (getMonotonicTimeNSec)
 import Network.Socket (Family (AF_INET), SockAddr (..), SocketType (Datagram), bind, defaultProtocol, socket, tupleToHostAddress)
 import qualified Network.Socket as N
 import Network.Socket.ByteString (recvFrom, sendTo)
 import System.Timeout (timeout)
 
 import Daggerhask.Bond (Report (..))
+import Daggerhask.Code (written)
 import Daggerhask.Cues (cuesBetween)
 import Daggerhask.Game
 import Daggerhask.Line
@@ -29,6 +31,7 @@ import Daggerhask.Rollback (Packet (..), checksum, played, settled)
 import qualified Daggerhask.Rollback as Rollback
 import Daggerhask.Sound (Cue (..), Sound (..))
 import Daggerhask.Sprites (SwingDir (..))
+import qualified Daggerhask.Stun as Stun
 
 meetingTests :: World -> [(String, Bool)]
 meetingTests world =
@@ -51,7 +54,7 @@ meetingTests world =
   , ("leaving: whoever stays has the game to themselves", let (w, g, _) = alone (fst (last' (talk 4 100 (wanderer 1)))); h = step w stepTime noInput g in party g == [0] && party h == [0])
   ]
   where
-    samples = [Hello 1 maxBound True, Welcome 2 3 False, Unlike 9, Bye 77, Got 4 9 IS.empty, Got 4 9 (IS.fromList [0, 1, 7, 8, 20]), Part 3 8 Mending 3 2 "some of it", Part 3 8 Joining 1 0 "", News 5 1 (Packet 0 [] 0 0 0 []), News 5 2 (Packet 12 (map odd' [0 .. 20]) 9 33 (-2.5) [(60, 1), (120, maxBound)]), News 6 3 (single every)]
+    samples = [Hello 1 maxBound True 7, Knock 5, Welcome 2 3 False, Unlike 9, Bye 77, Got 4 9 IS.empty, Got 4 9 (IS.fromList [0, 1, 7, 8, 20]), Part 3 8 Mending 3 2 "some of it", Part 3 8 Joining 1 0 "", News 5 1 (Packet 0 [] 0 0 0 []), News 5 2 (Packet 12 (map odd' [0 .. 20]) 9 33 (-2.5) [(60, 1), (120, maxBound)]), News 6 3 (single every)]
     single i = Packet 0 [i] 0 0 0 []
     every = Input (-1) 1 0.3 (-0.2) True True True True True True True True (Just SwingRight) True True True True True True (Just 9) True (Just (-1, 1))
     maxBound' = 2 ^ (31 :: Int) - 1
@@ -151,29 +154,29 @@ meetingChecks world =
       heard <- waitFor a (Heard p2 `elem`)
       pure (Met True `elem` ra && busy && Given Reloading game `elem` rb && not done && Heard p2 `elem` heard))
   , ("lines: a different version is turned away, and told so", hosted $ \host port -> stranger $ \s -> do
-      m <- ask host s port (Hello (version + 1) 5 False)
+      m <- ask host s port (Hello (version + 1) 5 False 0)
       quiet <- listen host
-      m2 <- ask host s port (Hello version 6 False)
+      m2 <- ask host s port (Hello version 6 False 0)
       pure (m == Just (Unlike 5) && null quiet && welcomes 6 m2))
   , ("lines: a lost answer is asked for again, also once the game goes on", hosted $ \host port -> stranger $ \s -> do
-      w1 <- ask host s port (Hello version 5 False)
-      w2 <- ask host s port (Hello version 5 False)
+      w1 <- ask host s port (Hello version 5 False 0)
+      w2 <- ask host s port (Hello version 5 False 0)
       case w1 of
         Just (Welcome 5 key False) -> do
           post s port (News key 0 p1)
           got <- waitFor host (Heard p1 `elem`)
-          w3 <- ask host s port (Hello version 5 False)
+          w3 <- ask host s port (Hello version 5 False 0)
           pure (w1 == w2 && w1 == w3 && Met True `elem` got)
         _ -> pure False)
   , ("lines: nobody else can break in, or do harm with noise", hosted $ \host port -> stranger $ \s -> stranger $ \t -> do
-      w <- ask host s port (Hello version 5 False)
+      w <- ask host s port (Hello version 5 False 0)
       case w of
         Just (Welcome 5 key False) -> do
           post s port (News key 0 p1)
           _ <- waitFor host (Heard p1 `elem`)
           post t port (Bye (key + 1)) >> post t port (News (key + 2) 0 p2) >> post t port (Part (key + 2) 9 Reloading 1 0 "a game") >> post s port (News (key + 1) 0 p2) >> post s port (Bye (key + 1))
           mapM_ (\n -> sendTo t (B.pack [ floor (256 * hash n i 0) | i <- [0 .. n * 7] ]) (at port)) [0 .. 200]
-          nobodyElse <- ask' t host port (Hello version 8 False)
+          nobodyElse <- ask' t host port (Hello version 8 False 0)
           post s port (News key 0 p1)
           got <- waitFor host (Heard p1 `elem`)
           pure (isNothing nobodyElse && got == [Heard p1])
@@ -182,6 +185,21 @@ meetingChecks world =
       again <- open (Host port)
       nobody' <- open (Join "no such machine" 1)
       pure (all (either (const True) (const False)) [again, nobody']))
+  , ("lines: two find each other by swapping codes, with a server's help", served $ \server -> online' server True $ \a -> online' server False $ \b -> do
+      ca <- coded a; cb <- coded b
+      own <- befriend a ca
+      junk <- befriend a "hello"
+      ok <- mapM (uncurry befriend) [(a, cb), (b, ca)]
+      (_, rb) <- until' (met . snd) a b
+      tell b p2
+      ra <- waitFor a (Heard p2 `elem`)
+      pure (isJust own && isJust junk && ok == [Nothing, Nothing] && Met False `elem` rb && Heard p2 `elem` ra))
+  , ("lines: closing one takes no time, and frees the port", hosted $ \host port -> do
+      threadDelay 20000
+      done <- timeout 500000 (close host)
+      again <- open (Host port)
+      either (const (pure ())) close again
+      pure (isJust done && either (const False) (const True) again))
   , ("lines: a whole game is played over one", pair $ \a b -> do
       _ <- until' (met . snd) a b
       (la, lb) <- foldM (\(x, y) n -> threadDelay 1500 >> ((,) <$> turn a 0 n x <*> turn b 1 n y)) (linkUp 0 world start, linkUp 1 world start) [0 .. 500 :: Int]
@@ -200,8 +218,16 @@ meetingChecks world =
     met rs = or [ True | Met _ <- rs ]
     welcomes n m = case m of Just (Welcome n' _ False) -> n == n'; _ -> False
 
+    -- A STUN server on this machine.
+    served act = stranger $ \s -> do
+      let serving = recvFrom s 2048 >>= \(bytes, from) -> sequence_ [ sendTo s (Stun.encode (Stun.Answer i from)) from | Just (Stun.Ask i) <- [Stun.decode bytes] ] >> serving
+      bracket (forkIO serving) killThread (\_ -> N.socketPort s >>= act . (,) "127.0.0.1" . fromIntegral)
+    online' server hosts' = bracket (open (Online hosts' [server]) >>= either fail pure) close
+    coded l = go (1000 :: Int) where go n = listen l >> code l >>= \c -> case c of { Just (c', _) -> pure (written c'); _ | n == 0 -> pure ""; _ -> threadDelay 5000 >> go (n - 1) }
+
     pair act = hosted $ \a port -> bracket (open (Join "127.0.0.1" port) >>= either fail pure) close (act a)
-    hosted act = bracket (free [41000, 41037 .. 60000]) (close . fst) (uncurry act)
+    -- Not where another run of these tests may be calling at the same time.
+    hosted act = bracket (getMonotonicTimeNSec >>= \t -> let p = 30000 + fromIntegral (t `div` 1000 `mod` 18000) in free [p, p + 37 .. p + 700]) (close . fst) (uncurry act)
     free ports = case ports of
       [] -> fail "no port is free"
       p : ps -> open (Host p) >>= either (const (free ps)) (\l -> pure (l, p))

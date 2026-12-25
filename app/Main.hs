@@ -3,27 +3,30 @@
 module Main (main) where
 
 import Control.Concurrent (forkIO, getNumCapabilities, newEmptyMVar, putMVar, takeMVar)
-import Control.Exception (evaluate, finally)
+import Control.Exception (IOException, evaluate, finally, try)
 import Control.Monad (foldM, forM, forM_, unless, void, when)
 import qualified Data.ByteString as B
 import qualified Data.ByteString.Char8 as BC
 import qualified Data.ByteString.Internal as BI
 import Data.Bits (shiftL, shiftR, (.|.))
 import Data.IORef
+import Data.List (nub)
 import Data.Maybe (isJust, listToMaybe, mapMaybe)
 import qualified Data.Vector.Storable.Mutable as SM
 import qualified Data.Vector.Unboxed as U
 import Data.Word (Word32, Word8)
-import Foreign.Ptr (castPtr)
+import Foreign.Ptr (castPtr, nullPtr)
 import Foreign.Storable (pokeElemOff)
 import SDL (($=))
 import GHC.Clock (getMonotonicTime)
 import Numeric (showFFloat)
 import qualified SDL
+import qualified SDL.Raw as Raw
 import System.Directory (XdgDirectory (XdgData), createDirectoryIfMissing, getXdgDirectory)
 import System.Environment (getArgs)
 import System.Exit (die)
 import System.FilePath ((</>))
+import System.IO (BufferMode (LineBuffering), hSetBuffering, stdout)
 import Text.Read (readMaybe)
 
 import Daggerhask.Cues
@@ -31,7 +34,8 @@ import Daggerhask.Game
 import Daggerhask.Hud
 import Daggerhask.Line (Line)
 import qualified Daggerhask.Line as Line
-import Daggerhask.Bond (Report (..))
+import Daggerhask.Bond (Amiss (..), Report (..), patience)
+import Daggerhask.Code (written)
 import Daggerhask.Linked (Linked)
 import qualified Daggerhask.Linked as Linked
 import Daggerhask.Pace (Pace, begin, glimpse, pace, putBack, stepTime)
@@ -42,6 +46,7 @@ import Daggerhask.Render
 import Daggerhask.Rollback (Packet, settled)
 import Daggerhask.Save
 import Daggerhask.Sound (Cue, isBed, wave)
+import Daggerhask.Stun (Outside (..))
 import Daggerhask.World (Level (..))
 import Audio
 import qualified Scenes
@@ -55,6 +60,7 @@ main = do
   case args of
     [] -> play defaultSeed Nothing
     ["--seed", s] | Just n <- readMaybe s -> play n Nothing
+    "--online" : role : more | role `elem` ["host", "join"], Just (seed, servers) <- online (role == "host") more -> play seed (Just (Line.Online (role == "host") (if null servers then Line.usualServers else servers)))
     "--host" : more | Just (port, seed) <- hosting more -> play seed (Just (Line.Host port))
     ["--join", at] | Just (host, port) <- Line.address at -> play defaultSeed (Just (Line.Join host port))
     "--screenshots" : dir : names -> screenshots dir names
@@ -62,8 +68,14 @@ main = do
     ["--sounds", dir] -> do
       createDirectoryIfMissing True dir
       forM_ [minBound .. maxBound] $ \s -> B.writeFile (dir </> (show s ++ ".wav")) (wav (wave s))
-    _ -> die "usage: daggerhask [--seed N | --host [PORT] [--seed N] | --join ADDRESS[:PORT] | --screenshots DIR [SCENE...] | --bench | --sounds DIR]"
+    _ -> die "usage: daggerhask [--seed N | --host [PORT] [--seed N] | --join ADDRESS[:PORT] | --online host [--seed N] [--stun HOST:PORT]... | --online join [--stun HOST:PORT]... | --screenshots DIR [SCENE...] | --bench | --sounds DIR]"
   where
+    -- A seed, and any STUN servers to ask instead of the usual ones.
+    online hosts more = case more of
+      [] -> Just (defaultSeed, [])
+      "--seed" : s : rest | hosts, Just n <- readMaybe s -> (\(_, vs) -> (n, vs)) <$> online hosts rest
+      "--stun" : at : rest | Just (host, port) <- Line.address at -> (\(n, vs) -> (n, (host, if ':' `elem` at then port else 3478) : vs)) <$> online hosts rest
+      _ -> Nothing
     hosting more = case more of
       "--seed" : s : rest | Just n <- readMaybe s -> (\p -> (p, n)) <$> onPort rest
       _ | (rest, ["--seed", s]) <- splitAt (length more - 2) more, Just n <- readMaybe s -> (\p -> (p, n)) <$> onPort rest
@@ -170,16 +182,23 @@ data Session = Session
   , ssCalling :: Maybe String         -- ^ for whoever joins and has no game yet, what there is to say meanwhile
   , ssTold :: Maybe (Double, String)  -- ^ seconds to go on showing something that is no part of the game
   , ssMended :: Double                -- ^ seconds since the two games last had to be made the same
+  , ssSwap :: Maybe Swap              -- ^ for finding the friend by swapping codes
   }
+
+-- | What was said about that so far, so as to say it in the terminal just once.
+data Swap = Swap
+  { swTyped :: IO [String]        -- ^ lines from the terminal since the last time
+  , swCode :: Maybe String        -- ^ this player's own
+  , swAmiss :: [Amiss] }
 
 -- | Start from some game.
 opened :: World -> Game -> Int -> Session
 opened w g volume = Session { ssWorld = w, ssGame = g, ssBefore = g, ssPace = begin, ssDrag = noDrag, ssVolume = volume
-  , ssLine = Nothing, ssLinked = Nothing, ssAway = Nothing, ssCalling = Nothing, ssTold = Nothing, ssMended = 0 }
+  , ssLine = Nothing, ssLinked = Nothing, ssAway = Nothing, ssCalling = Nothing, ssTold = Nothing, ssMended = 0, ssSwap = Nothing }
 
 -- | Go on from another game in the same session, alone.
 turnedTo :: World -> Game -> Session -> Session
-turnedTo w g s = (opened w g (ssVolume s)) { ssLine = ssLine s, ssAway = ssAway s }
+turnedTo w g s = (opened w g (ssVolume s)) { ssLine = ssLine s, ssAway = ssAway s, ssSwap = ssSwap s }
 
 -- | Go on from a game that both have, as whoever sees it like this.
 linkedIn :: World -> Game -> Session -> Session
@@ -189,6 +208,7 @@ play :: Int -> Maybe Line.Role -> IO ()
 play seed role = do
   -- Before there is a window, so that whatever is wrong can be read at once.
   line <- maybe (pure Nothing) (fmap Just . (either die pure =<<) . Line.open) role
+  swapping <- if maybe False Line.online line then Just <$> terminal else pure Nothing
   SDL.initialize [SDL.InitVideo]
   window <- SDL.createWindow "Daggerhask" SDL.defaultWindow { SDL.windowInitialSize = SDL.V2 1280 960, SDL.windowResizable = True }
   renderer <- SDL.createRenderer window (-1) SDL.defaultRenderer { SDL.rendererType = SDL.AcceleratedVSyncRenderer }
@@ -202,7 +222,8 @@ play seed role = do
   fr <- newFrame
   session <- newIORef (opened world0 (newGame world0 seed) 7)
     { ssLine = line
-    , ssCalling = case role of Just (Line.Join _ _) -> Just calling; _ -> Nothing
+    , ssSwap = swapping
+    , ssCalling = case role of Just (Line.Join _ _) -> Just calling; Just (Line.Online False _) -> Just swapKeys; _ -> Nothing
     , ssTold = case role of Just (Line.Host port) -> Just (20, "Your friend can join you on port " ++ show port ++ "."); _ -> Nothing }
   worn <- newIORef []
   -- SDL.time counts from boot, so it must stay a Double: after days of uptime
@@ -222,7 +243,7 @@ play seed role = do
         _ <- SDL.setMouseLocationMode (if gScreen g == Playing then SDL.RelativeLocation else SDL.AbsoluteLocation)
         renderView assets (ssWorld s) fr (realToFrac (now - start)) g
         maybe (drawHud (ssWorld s) fr g) (drawWaiting fr g) (ssCalling s)
-        when (lost > 0.7) $ drawNotice fr ("Waiting for your friend..." : [ "[Enter] Go on alone     [Esc] Quit" | lost > givenUp ])
+        when (lost > 0.7) $ drawNotice fr ("Waiting for your friend..." : [ l | lost > givenUp, l <- "[Enter] Go on alone     [Esc] Quit" : [ swapKeys | isJust (ssSwap s) ] ])
         pixels <- toRGBA fr (gHurt g) (blinkFlash g)
         _ <- SDL.updateTexture target Nothing pixels (fromIntegral (screenW * 4))
         size <- SDL.get (SDL.windowSize window)
@@ -288,6 +309,90 @@ handOver line why w g s = do
 calling :: String
 calling = "Calling your friend"
 
+-- | How to swap codes without leaving the game.
+swapKeys :: String
+swapKeys = "[C] Copy your code   [V] Paste your friend's"
+
+-- | Read the terminal in the background, in case the friend's code is pasted there.
+terminal :: IO Swap
+terminal = do
+  hSetBuffering stdout LineBuffering
+  typed <- newIORef []
+  let reading = (try getLine :: IO (Either IOException String)) >>= either (const (pure ())) (\l -> atomicModifyIORef' typed (\ls -> (l : ls, ())) >> reading)
+  _ <- forkIO reading
+  putStrLn "Finding out how your friend can reach you..."
+  pure (Swap (reverse <$> atomicModifyIORef' typed (\ls -> ([], ls))) Nothing [])
+
+-- | Swap codes with the friend, in the terminal or by the clipboard, and say what stands
+-- in the way of meeting.
+swapped :: Line -> [SDL.Scancode] -> Session -> IO Session
+swapped line pressed s = case ssSwap s of
+  Nothing -> pure s
+  Just sw -> do
+    own <- Line.code line
+    alone' <- maybe (pure True) (const ((> patience) <$> Line.silence line)) (ssLinked s)
+    typed <- filter (any (/= ' ')) <$> swTyped sw
+    clip <- if alone' && SDL.ScancodeV `elem` pressed then (: []) <$> fromClipboard else pure []
+    s1 <- case own of
+      Just (c, seen) | Just (written c) /= swCode sw -> do
+        putStrLn (unlines ([ "Your code has changed, so send it again." | isJust (swCode sw) ] ++ ["Your code, to send to your friend:", "", "  " ++ written c, ""] ++ about seen ++ ["Paste your friend's code here, or copy it and press V in the game."]))
+        pure (if not alone' then s else if isJust (swCode sw) then tell 60 "Your code has changed. [C] Copy it" s
+          -- Whoever joins sees that all the time.
+          else if isJust (ssCalling s) then s else tell 60 swapKeys s)
+      _ -> pure s
+    s2 <- foldM entered s1 (typed ++ clip)
+    s3 <- case own of
+      _ | not (alone' && SDL.ScancodeC `elem` pressed) -> pure s2
+      Nothing -> pure (tell 4 "Your code is not ready yet." s2)
+      Just (c, _) -> (\ok -> tell 6 (if ok then "Copied. Send it to your friend." else "It cannot be copied. See the terminal.") s2) <$> toClipboard (written c)
+    wrong <- Line.trouble line
+    -- Once is enough, and only if nothing plainer was found to be wrong.
+    s4 <- case wrong of
+      Just w | all (`elem` [Unanswered, OneWay]) (said s3), w `notElem` said s3 -> complain w s3
+      _ -> pure s3
+    pure s4 { ssSwap = (\w -> w { swCode = maybe (swCode w) (Just . written . fst) own }) <$> ssSwap s4 }
+  where
+    entered s' text = Line.befriend line text >>= \r -> case r of
+      Just why -> tell 6 why s' <$ putStrLn why
+      Nothing -> tell 6 "Looking for your friend..." s' { ssCalling = calling <$ ssCalling s', ssSwap = (\w -> w { swAmiss = [] }) <$> ssSwap s' } <$ putStrLn "Looking for your friend..."
+    about seen = case seen of
+      Steady -> []
+      Varying -> ["Your router shows every address another port (a \"symmetric NAT\"), so this may not work.", "If it does not, try another network, such as a phone's.", ""]
+      Unsure -> ["Only one STUN server has answered, so it is not certain that this code will work.", ""]
+      Unseen -> ["No STUN server has answered, so this code only works within your own network.", ""]
+
+said :: Session -> [Amiss]
+said = maybe [] swAmiss . ssSwap
+
+tell :: Double -> String -> Session -> Session
+tell t msg s = s { ssTold = Just (t, msg) }
+
+-- | Say what is wrong, and in the terminal how to put it right, but there only once.
+complain :: Amiss -> Session -> IO Session
+complain wrong s = do
+  unless (wrong `elem` said s) (putStrLn (unlines (short : more)))
+  pure (tell (if wrong `elem` [Unanswered, OneWay] then 20 else 4) short s) { ssSwap = (\w -> w { swAmiss = nub (wrong : swAmiss w) }) <$> ssSwap s }
+  where
+    (short, more) = case wrong of
+      OldPass -> ("Your friend has an old code of yours.", ["There is a new one each time you start. Send them the one above."])
+      BothHost -> ("You both host. One of you has to join.", ["One of you starts with --online host, and the other with --online join."])
+      BothJoin -> ("You both join. One of you has to host.", ["One of you starts with --online host, and the other with --online join."])
+      Unanswered -> ("No word from your friend yet.",
+        [ "Still trying. If it stays like this:"
+        , "- Your friend may not have pasted your code yet, or one of you has an old one."
+        , "- One of your routers may give every address another port. If so, it says so below the code."
+        , "- A firewall may block UDP on either side." ])
+      OneWay -> ("Your friend is heard, but does not hear you.",
+        [ "Still trying. If it stays like this:"
+        , "- You may have an old code of your friend's."
+        , "- A firewall or router on your friend's side may block what you send." ])
+
+toClipboard :: String -> IO Bool
+toClipboard text = (== 0) <$> BC.useAsCString (BC.pack text) Raw.setClipboardText
+
+fromClipboard :: IO String
+fromClipboard = Raw.getClipboardText >>= \p -> if p == nullPtr then pure "" else (BC.unpack <$> BC.packCString p) <* Raw.free (castPtr p)
+
 -- | Take in what came over the line. Gives the packets that are still of use.
 attend :: Line -> Session -> IO (Session, [Packet])
 attend line s0 = do
@@ -295,25 +400,26 @@ attend line s0 = do
   reports <- Line.listen line
   fmap reverse <$> foldM taken (s0, []) reports
   where
-    tell s msg = s { ssTold = Just (4, msg) }
+    say s msg = tell 4 msg s
     taken (s, ps) r = case r of
       Heard p -> pure (s, p : ps)
       -- Also when they had to start their program again, and are still in the game.
-      Met True -> (\s' -> (tell s' "Your friend is here.", [])) <$> handOver line Joining (ssWorld s) (if gScreen (ssGame s) == Title then Linked.setOut (ssWorld s) (gSeed (ssGame s)) else bringBack (ssAway s) (ssGame s)) s
+      Met True -> (\s' -> (say s' "Your friend is here.", [])) <$> handOver line Joining (ssWorld s) (if gScreen (ssGame s) == Title then Linked.setOut (ssWorld s) (gSeed (ssGame s)) else bringBack (ssAway s) (ssGame s)) s
       Met False -> pure (s { ssCalling = "Your friend is getting the game ready" <$ ssCalling s }, [])
       Given why bytes | Just g <- readSave (BC.unpack bytes), k : _ <- [ k | k <- party g, k /= gSelf g ] -> do
         let g' = seenBy k g
         w <- moveTo (ssWorld s) g'
-        pure (tell (linkedIn w g' s) (case why of
+        pure (say (linkedIn w g' s) (case why of
           Joining -> "Your friend is here."
           Reloading -> "Your friend has loaded a saved game."
           StartingOver -> "Your friend has started a new game."
           Mending -> "The two games had come apart, and are the same again."), [])
-      Given _ _ -> pure (tell s "Your friend's game cannot be read.", ps)
+      Given _ _ -> pure (say s "Your friend's game cannot be read.", ps)
       -- Whoever was called is gone, but whoever hosts can be called again.
-      HungUp | Just l <- ssLinked s -> pure (tell (parted l s) "Your friend has left.", [])
+      HungUp | Just l <- ssLinked s -> pure (say (parted l s) "Your friend has left.", [])
              | otherwise -> pure (s { ssCalling = calling <$ ssCalling s }, [])
-      Refused why -> pure (if ssCalling s /= Nothing then s { ssCalling = "Press Esc to quit" <$ ssCalling s, ssTold = Just (3600, why) } else tell s why, ps)
+      Refused why -> pure (if ssCalling s /= Nothing then s { ssCalling = "Press Esc to quit" <$ ssCalling s, ssTold = Just (3600, why) } else say s why, ps)
+      Wrong wrong -> (\s' -> (s', ps)) <$> complain wrong s
 
 -- | Alone again, for now.
 parted :: Linked -> Session -> Session
@@ -323,7 +429,7 @@ parted l s = (turnedTo w g s) { ssAway = away } where (w, g, away) = Linked.alon
 update :: IORef Session -> Double -> [SDL.EventPayload] -> [SDL.Scancode] -> IO (Bool, [Cue])
 update ref dt events pressed = do
   s <- readIORef ref
-  (s', ps) <- maybe (pure (s, [])) (`attend` s) (ssLine s)
+  (s', ps) <- maybe (pure (s, [])) (\line -> swapped line pressed s >>= attend line) (ssLine s)
   writeIORef ref s' { ssTold = ssTold s' >>= \(t, msg) -> if t > dt then Just (t - dt, msg) else Nothing, ssMended = ssMended s' + dt }
   if ssCalling s' /= Nothing then pure (SDL.ScancodeEscape `elem` pressed, []) else playing ref ps dt events pressed
 

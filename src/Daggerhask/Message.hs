@@ -19,9 +19,10 @@ import Daggerhask.Game
 import Daggerhask.Rollback (Packet (..))
 
 data Message
-  = Hello !Word64 !Word64 !Bool    -- ^ from whoever joins: their 'version', a number that they made up, and whether they have a game to go on with
+  = Hello !Word64 !Word64 !Bool !Word64  -- ^ from whoever joins: their 'version', a number that they made up, whether they have a game to go on with, and the host's pass
   | Welcome !Word64 !Word64 !Bool  -- ^ from the host: that number, one for this meeting, and whether it is up to the caller to give the game
   | Unlike !Word64                 -- ^ from the host: the caller's number, as their versions differ
+  | Knock !Word64                  -- ^ from the host, with the friend's pass, so that the host's own router lets the friend in
   -- From here on, all begin with the meeting's number.
   | News !Word64 !Int !Packet      -- ^ in some round
   | Part !Word64 !Int !Reason !Int !Int !B.ByteString  -- ^ of the game that a round starts from: why there is one, how many parts, and which this is
@@ -50,9 +51,10 @@ mostParts = 1000
 
 pack :: Message -> B.ByteString
 pack m = BL.toStrict . runPut $ putByteString "DGHK" >> case m of
-  Hello v n has -> putWord8 0 >> putWord64le v >> putWord64le n >> whether has
+  Hello v n has pass -> putWord8 0 >> putWord64le v >> putWord64le n >> whether has >> putWord64le pass
   Welcome n k lead -> putWord8 1 >> putWord64le n >> putWord64le k >> whether lead
   Unlike n -> putWord8 2 >> putWord64le n
+  Knock pass -> putWord8 7 >> putWord64le pass
   News k r p -> putWord8 3 >> putWord64le k >> count r >> putPacket p
   Part k r why n i bytes -> putWord8 5 >> putWord64le k >> count r >> putWord8 (fromIntegral (fromEnum why)) >> short n >> short i >> short (B.length bytes) >> putByteString bytes
   Got k r there -> putWord8 6 >> putWord64le k >> count r >> let n = maybe 0 ((+ 1) . fst) (IS.maxView there) in short n >> mapM_ (\i -> putWord8 (foldl setBit 0 [ b | b <- [0 .. 7], IS.member (8 * i + b) there ])) [0 .. (n + 7) `div` 8 - 1]
@@ -74,11 +76,12 @@ unpack bytes
       guard (magic == "DGHK")
       kind <- getWord8
       case kind of
-        0 -> Hello <$> getWord64le <*> getWord64le <*> whether
+        0 -> Hello <$> getWord64le <*> getWord64le <*> whether <*> getWord64le
         1 -> Welcome <$> getWord64le <*> getWord64le <*> whether
         2 -> Unlike <$> getWord64le
         3 -> News <$> getWord64le <*> number <*> getPacket
         4 -> Bye <$> getWord64le
+        7 -> Knock <$> getWord64le
         5 -> do
           k <- getWord64le; r <- number
           why <- getWord8 >>= \w -> guard (fromIntegral w <= fromEnum (maxBound :: Reason)) >> pure (toEnum (fromIntegral w))

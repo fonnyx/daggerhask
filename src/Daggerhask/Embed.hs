@@ -15,11 +15,12 @@ embedFile :: FilePath -> Q Exp
 embedFile path = addDependentFile path >> runIO (B.readFile path) >>= lift
 
 -- | A number that depends on every Haskell file in a directory, as a 'Word64'.
+-- Line ends do not count, as Git may write them differently on Windows.
 fingerprint :: FilePath -> Q Exp
 fingerprint dir = do
   files <- runIO (within dir)
   mapM_ addDependentFile files
-  contents <- runIO (mapM B.readFile files)
+  contents <- runIO (mapM (fmap (B.filter (/= 13)) . B.readFile) files)
   lift (foldl' (B.foldl' (\h c -> (h `xor` fromIntegral c) * 1099511628211)) 14695981039346656037 contents :: Word64)
   where
     within d = concat <$> (listDirectory d >>= mapM (\n -> let p = d </> n in doesDirectoryExist p >>= \deeper -> if deeper then within p else pure [ p | ".hs" `isSuffixOf` n ]) . sort)

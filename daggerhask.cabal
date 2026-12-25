@@ -34,6 +34,7 @@ library
                       Daggerhask.Route
                       Daggerhask.Game
                       Daggerhask.Bond
+                      Daggerhask.Code
                       Daggerhask.Line
                       Daggerhask.Linked
                       Daggerhask.Message
@@ -43,6 +44,7 @@ library
                       Daggerhask.Rollback
                       Daggerhask.Hud
                       Daggerhask.Sound
+                      Daggerhask.Stun
                       Daggerhask.Cues
     other-modules:    Daggerhask.Game.State
                       Daggerhask.Game.Creatures
@@ -58,7 +60,7 @@ library
                       Daggerhask.Game.Jobs
                       Daggerhask.Game.Use
                       Daggerhask.Game.Explore
-    build-depends:    binary, bytestring, containers, directory, filepath, network, template-haskell
+    build-depends:    binary, bytestring, containers, directory, entropy, filepath, network, template-haskell
 
 executable daggerhask
     import:           shared
@@ -73,7 +75,8 @@ test-suite spec
     type:             exitcode-stdio-1.0
     hs-source-dirs:   test
     main-is:          Spec.hs
-    other-modules:    Linked, Meeting, Party, Reunion, Trial, Wire
+    ghc-options:      -threaded
+    other-modules:    Linked, Meeting, Party, Reunion, Router, Trial, Wire
     build-depends:    daggerhask, bytestring, containers, directory, filepath, network, vector
 
 -- Bots that can die, for judging how hard the game is; see the README.

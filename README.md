@@ -18,7 +18,20 @@ as a WAV file.
 
 ### With a friend
 
-Two can play over the network, with no server in between. One of them hosts, and tells the other their address:
+Two can play over the network, with no server in between. Over the internet, one of them hosts and the other joins:
+
+```bash
+nix run . -- --online host
+```
+
+```bash
+nix run . -- --online join
+```
+
+Each gets a code, in the terminal or by pressing C in the game, and sends it to the other by chat or however they like. Each then pastes
+the other's into the terminal, or copies it and presses V in the game. Within a few seconds of both having done so, they are connected.
+
+In the same house, or wherever the host can be reached directly, the host's address is enough:
 
 ```bash
 nix run . -- --host
@@ -30,10 +43,15 @@ nix run . -- --join ADDRESS
 
 It makes no difference who starts first. Whoever hosts can play on alone meanwhile, and the friend can join at any time: they
 turn up beside the host, as able as the host is by then. `--host PORT` and `--join ADDRESS:PORT` use another port than 27272, and
-`--seed N` goes with `--host`.
+`--seed N` goes with whoever hosts.
 
-- The host must be reachable by UDP on that port, by IPv4. In the same house that just works. Over the internet, either forward the
-  port in the host's router, or put both machines on a private network such as Tailscale or WireGuard.
+- Codes work through most home routers. They fail if one router gives every address another port (a "symmetric NAT", as in some mobile
+  and office networks) and the other is strict, or if a firewall blocks UDP. The game says so if it can tell, and keeps trying. What still helps then is
+  another network, `--host` with UDP port 27272 forwarded in the host's router, or a private network such as Tailscale or WireGuard.
+- A code holds your public and local IP addresses, so only give it to friends. It is a new one each time you start.
+- To find out your address, `--online` asks two public STUN servers, by Google and Cloudflare. They learn your address, but nothing of the
+  game. `--stun HOST:PORT`, given once or more, asks others instead.
+- All of this is IPv4 only.
 - Both need the same version of the game, built from the same source. If not, whoever joins is told.
 - F5 saves the game with both of you in it, on your own machine only. It is kept apart from games that you play alone, as `together`
   beside `quicksave`. F9 loads it for both. To go on another day, whoever has it hosts, presses F9, and the other joins.
@@ -41,9 +59,11 @@ turn up beside the host, as able as the host is by then. `--host PORT` and `--jo
 - If the line breaks, both games stop, and go on by themselves when it is back. After five seconds you can also go on alone.
 - If either program ends or crashes, start it again in the same way as before. As long as the other is still running, the game goes on
   from there. Whoever was away is as they were when they left, and turns up beside the other.
-- If whoever joined goes on alone, they hang up, and have to start with `--join` again to come back. They then play the host's game, not their own.
-- What is sent is not encrypted. It is what the two of you press, and now and then the whole game. While nobody has joined, anyone who can reach the port
-  with the same version of the game can.
+- After `--online`, whoever started again sends their new code, and pastes the other's, which is still the same. If the line stays cut
+  because somebody's network has changed, send each other the codes that the game shows by then.
+- If whoever joined goes on alone, they hang up, and have to start again to come back. They then play the host's game, not their own.
+- What is sent is not encrypted. It is what the two of you press, and now and then the whole game. After `--host`, while nobody has joined, anyone who can reach the port
+  with the same version of the game can. After `--online`, only those with the code can.
 
 ## Develop
 
@@ -102,14 +122,17 @@ Around that core:
 - `Daggerhask.Bond` is how the two find each other, hang up and meet again. Whenever they need to start from the same game, one gives it
   to the other whole, as it would be saved, in about a dozen parts. That begins a new round, and packets of any other round are dropped. It serves for joining, loading, starting over,
   coming back and mending alike. If both give a game at once, the host's counts.
-- `Daggerhask.Line` carries that over UDP.
+  Over the internet, the host also knocks at every address in the friend's code while the friend calls every one in the host's. Most routers only let
+  in what comes from where something was sent to, so this opens both.
+- `Daggerhask.Stun` finds out how this machine is seen from outside, and `Daggerhask.Code` writes and reads the codes.
+- `Daggerhask.Line` carries all that over UDP, from a single socket, since a router gives each its own port.
 - `Daggerhask.Linked` ties it to a frame of the game. A friend who has to be put right glides to where they really are, and
   what they did a moment ago is heard once it is known. Nothing but input may change a linked game, so
   `app/Main.hs` keeps messages of its own, such as the volume, outside it.
 - Friends are painted in `Daggerhask.Sprites`, with their armour, weapon and what they are doing, seen from four sides.
 
-`test/Meeting.hs` checks these, partly with real sockets on this machine, and `test/Reunion.hs` lets the two lose, leave and find each
-other again over a pretend network.
+`test/Meeting.hs` checks these, partly with real sockets on this machine, `test/Reunion.hs` lets the two lose, leave and find each
+other again over a pretend network, and `test/Router.hs` puts pretend routers of all kinds between them.
 
 ## Balance
 
