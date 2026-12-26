@@ -2,7 +2,7 @@
 -- are, and the height and character of the ground at any point. The province is
 -- the same in every game, and is worked out piece by piece as it is needed.
 module Daggerhask.Province
-  ( Town (..), Kind (..), kindName, towns, home, townAt, townNear, halfExtent, townRadius
+  ( Town (..), hasEnchanter, Kind (..), kindName, towns, home, townAt, townNear, halfExtent, townRadius
   , Site (..), sites, siteAt, bearingName
   , Road (..), roads, roadDist, Seg (..), Sign (..), signs
   , Land (..), landAt, waterLevel, snowLine, groundAt, heightIx, cellM, tileM
@@ -62,11 +62,12 @@ data Town = Town
   , tnX, tnZ :: !Float
   , tnKind :: !Kind
   , tnName, tnTavern, tnStore, tnTemple :: String
+  , tnEnchanter :: String  -- ^ see 'hasEnchanter'
   }
 
 -- | Harrowmere, where every game begins.
 home :: Town
-home = Town 0 256 256 Village "Harrowmere" "The Drowned Lantern" "Oswin's Provisions" "Chapel of the Quiet Flame"
+home = Town 0 256 256 Village "Harrowmere" "The Drowned Lantern" "Oswin's Provisions" "Chapel of the Quiet Flame" ""
 
 townAt :: Int -> Town
 townAt i = townsV V.! max 0 (min (V.length townsV - 1) i)
@@ -95,6 +96,7 @@ towns = home : zipWith name [1 ..] places
     name i (x, z) = Town i x z (kindOf i) (townNames !! (i - 1)) (tavernNames !! (i - 1))
       (keepers !! ((i - 1) `mod` length keepers) ++ "'s " ++ pick 711 i ["Provisions", "Arms", "Sundries", "Outfitting", "Goods"])
       (pick 712 i ["Chapel of the ", "Shrine of the ", "Chapel of the ", "House of the "] ++ pick 713 i ["Quiet Flame", "Open Hand", "Last Light", "Patient Dead", "Hidden Spring", "Long Dawn"])
+      (keepers !! ((i + 10) `mod` length keepers) ++ "'s " ++ pick 718 i ["Charms", "Sigils", "Wards"])
     townNames = zipWith (\n p -> joined p (pick 714 n endings)) [0 ..]
       (shuffled 715 [ "Alder", "Bram", "Cold", "Dun", "Elm", "Fallow", "Gal", "Hart", "Iver", "Kes", "Lang", "Mal", "Nether", "Oak", "Pen", "Quarn", "Raven", "Stan", "Thorn", "Under"
                     , "Wester", "Yar", "Ash", "Brack", "Crow", "Dray", "Ember", "Frost", "Grey", "Holl", "Kings", "Low", "Mill", "Nor", "Over", "Red", "Swan", "Tarn", "Win", "Bar", "Carr", "Den", "Ever", "Gors", "Hazel", "Lin", "Moss", "Stone" ])
@@ -104,6 +106,10 @@ towns = home : zipWith name [1 ..] places
     tavernNames = shuffled 716 [ "The " ++ a ++ " " ++ n | (k, a) <- zip [0 :: Int ..] ["Crooked", "Gilded", "Sleeping", "Black", "Laughing", "Blind", "Silver", "Merry", "Broken", "Hanged", "Red", "Weary"]
                                , (j, n) <- zip [0 ..] ["Stag", "Kettle", "Pilgrim", "Crow", "Ox", "Anchor", "Bishop", "Hound", "Wheel", "Candle", "Mare", "Tankard"], (k + j) `mod` 3 == 0 ]
     keepers = shuffled 717 ["Aldith", "Bertram", "Cuthwin", "Dorrit", "Edric", "Frida", "Godwin", "Hild", "Isolde", "Jocelyn", "Kenelm", "Leofric", "Mildred", "Norbert", "Odile", "Percival", "Rosamund", "Sigrid", "Thurstan", "Ursula", "Wilfred", "Winifred"]
+
+-- | Only the larger places have an enchanter.
+hasEnchanter :: Town -> Bool
+hasEnchanter t = tnKind t >= Market
 
 -- | The nearest settlement and how far away its middle is.
 townNear :: Float -> Float -> (Town, Float)

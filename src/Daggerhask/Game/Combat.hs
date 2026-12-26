@@ -1,13 +1,14 @@
 -- | Swinging, blocking and being hurt.
 module Daggerhask.Game.Combat
   ( Drag (..), noDrag, strokes, steering, inDanger, swingTime, followPace, followWindow, committed, fight, damageMob
-  , guardRest, guardWindow, guardLets, Block (..), guardAgainst, jolt, takeOnGuard, hurtPlayer, harm
+  , guardRest, guardWindow, guardLets, Block (..), guardAgainst, jolt, turnedAside, takeOnGuard, hurtPlayer, harm
   ) where
 
 import Data.List (sortOn)
 import qualified Data.Map.Strict as M
 
 import Daggerhask.Dungeon (CryptSpec (..), Goal (..))
+import Daggerhask.Game.Charms
 import Daggerhask.Game.Creatures
 import Daggerhask.Game.Gear
 import Daggerhask.Game.Setting
@@ -131,20 +132,40 @@ swinging world dt inp g = case gSwing g of
     strike d h = case sortOn (\(_, m) -> distTo p (mobAt m)) (filter (inReach d) (zip [0 :: Int ..] (mobsHere h))) of
       [] -> h
       nearest : others ->
-        let (landed, h') = foldl (hit d) (False, h) ((nearest, True) : [ (o, False) | d `elem` [SwingLeft, SwingRight], o <- others ])
+        let (landed, h') = foldl (hit d) ([], h) ((nearest, True) : [ (o, False) | d `elem` [SwingLeft, SwingRight], o <- others ])
             learn = practiseWeapon (plWeapon p)
-        in if landed then learn 0.18 h' else say "You miss." (learn 0.04 h')
+            -- An enchantment is only spent on what it did.
+            worn = drain (case magic of
+              Just Flame -> length landed
+              Just Reaping -> fromEnum (False `elem` landed)
+              Just Riposte -> fromEnum (riposting && True `elem` landed)
+              Nothing -> 0)
+            spent = if riposting && True `elem` landed then \q -> q { gPoise = 0 } else id
+        in if null landed then say "You miss." (learn 0.04 h') else learn 0.18 (worn (spent h'))
+    magic = atWork p
+    riposting = magic == Just Riposte && gPoise g > 0
+    -- Also gives who was hit so far: whether each was the nearest.
     hit d (landed, h) ((i, m), first)
-      | r1 < chance = (True, damageMob i dmg (maybe id say (if first then feel else Nothing) h2))
+      | r1 < chance = (first : landed, damageMob i (dmg + fire) (drinkFire (maybe id say (if first then feel' else Nothing) h2)))
       | otherwise = (landed, rouse i h2)
       where
         (r1, h1) = roll h; (r2, h2) = roll h1
-        (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, if first then 1 else sweepShare)
+        (accuracy, power) = case d of SwingDown -> (-10, 1.35); SwingUp -> (12, 0.8); _ -> (0, if first || magic == Just Reaping then 1 else sweepShare)
         chance = (skill + 35 + accuracy - crArmour (creature (mbLook m))) / 100
         (bite, feel) = weaponBite (plWeapon p) m
         (least, spread) = baseDamage
-        dmg = (least + spread * r2) * power * weaponPower (plWeapon p) * (1 + skill / 150) * bite
+        dmg = (least + spread * r2) * power * (if riposting && first then riposteForce else 1) * weaponPower (plWeapon p) * (1 + skill / 150) * bite
         skill = weaponSkill (plWeapon p) p
+        burning = magic == Just Flame
+        -- Iron drinks this fire like any other, and it is the worse for it.
+        drinks = burning && warded m
+        fire = if burning && not drinks then flameHeat * swingTime (plWeapon p) / swingTime IronSword * (if first then 1 else sweepShare) else 0
+        feel' | drinks && not (mbCharged m) = Just "The ironbound drinks the fire from your weapon."
+              | burning && bite < 0.5 && crBody (creature (mbLook m)) == OfMist = Just "Your weapon finds nothing, but its fire catches."
+              | riposting = Just "You strike back hard."
+              | otherwise = feel
+        drinkFire q | drinks = setMobs [ if j == i then o { mbCharged = True } else o | (j, o) <- zip [0 ..] (mobsHere q) ] q
+                    | otherwise = q
     inReach d (_, m) = mbState m /= Dead && hostile (mbLook m) && distTo p (mobAt m) < reachOf d
       && angleOff p (mbX m) (mbZ m) < 0.65 && sightline world g (headAt (playerAt p)) (headAt (mobAt m))
     rouse i h = setMobs [ if j == i && mbState m == Calm then m { mbState = Hunting } else m | (j, m) <- zip [0 ..] (mobsHere h) ] h
@@ -200,13 +221,17 @@ guardAgainst x z g = case gdUp gd of
 jolt :: Float -> Game -> Game
 jolt k g = g { gGuard = (gGuard g) { gdJolt = k } }
 
+-- | After a perfectly timed block, a riposte can follow.
+turnedAside :: Game -> Game
+turnedAside g = (jolt 2 g) { gPoise = poiseTime }
+
 -- | Take a blow on a held weapon that lets some share through. That is
 -- tiring, and an exhausted player's guard gives way.
 takeOnGuard :: Float -> Float -> Game -> Game
 takeOnGuard lets raw g
   | plFatigue (gPlayer g) < cost = say "You are too tired to hold your guard." (hurtPlayer raw g { gGuard = (gGuard g) { gdUp = Nothing, gdRest = guardRest } })
   | otherwise = jolt 1 (hurtPlayer (raw * lets) (onPlayer (\p -> p { plFatigue = plFatigue p - cost }) g))
-  where cost = raw * 0.8
+  where cost = raw * (if wears Bulwark (gPlayer g) then 0.4 else 0.8)
 
 hurtPlayer :: Float -> Game -> Game
 hurtPlayer raw g = harm (raw * armourLets (plArmour (gPlayer g))) g

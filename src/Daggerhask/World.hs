@@ -36,10 +36,11 @@ climb = 0.65
 headroom = 1.5
 
 -- | What happens when a portal is used. Crypts are numbered by site.
-data Service = Tavern | Store | Temple | House | LeaveHouse | EnterCrypt !Int | LeaveCrypt
+data Service = Tavern | Store | Temple | Enchanter | House | LeaveHouse | EnterCrypt !Int | LeaveCrypt
   | JobOffer | JobTerms  -- ^ conversations with the innkeeper
   | Signpost !Int        -- ^ at a road out of a settlement
   | WeaponRack           -- ^ the weapons page of the store's menu
+  | EnchantMenu | RingCase  -- ^ pages of the enchanter's menu
   | MarkMenu             -- ^ what to do with a mark that Recall has set
   deriving (Eq, Show, Read)
 

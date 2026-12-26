@@ -87,7 +87,7 @@ head' xs = case xs of x : _ -> x; [] -> error "lag: nothing there"
 lag :: ([IO [Outing]] -> IO [[Outing]]) -> (String -> [String] -> [[String]] -> IO ()) -> Int -> IO ()
 lag spread table seeds = do
   let lines' = [ ("none", perfect), ("50 ms", Line 25 5 0.01 0 (0, 0) 1), ("100 ms", Line 50 10 0.01 0 (0, 0) 1), ("200 ms", Line 100 20 0.01 0 (0, 0) 1), ("300 ms", Line 150 20 0.02 0 (0, 0) 1), ("100 ms, bad", Line 40 60 0.15 0.05 (0, 0) 1) ]
-      teams = [ ([Bot b t, Bot c t], s) | s <- [1 .. seeds], (b, c) <- [(Swords, Mage), (Maces, AllRound)], t <- [minBound .. maxBound] ]
+      teams = [ ([Bot b t True, Bot c t True], s) | s <- [1 .. seeds], (b, c) <- [(Swords, Mage), (Maces, AllRound)], t <- [minBound .. maxBound] ]
   done <- spread [ do let o = outing line bots s
                       _ <- evaluate (ouLost o + sum (ouMe o) + sum (ouHealth o) + sum (ouFriend o) + sum (ouMobs o) + (if ouParted o then 1 else 0))
                       pure [o]
@@ -109,7 +109,7 @@ lag spread table seeds = do
 -- right what it guessed, when the friend changes their mind all the time.
 timing :: IO ()
 timing = do
-  let bots = [Bot Swords Expert, Bot Mage Expert]
+  let bots = [Bot Swords Expert True, Bot Mage Expert True]
       (w, g) = atGate bots 1
       input k n = noInput { inForward = 1, inTurn = if (n + 7 * k) `mod` 40 < 20 then 0.04 else -0.04, inStrafe = if (n `div` 5 + k) `mod` 2 == 0 then 1 else -1, inSwing = if n `mod` 45 == 9 * k then Just (toEnum 0) else Nothing }
       go :: Int -> Int -> Peer -> [Double] -> IO [Double]

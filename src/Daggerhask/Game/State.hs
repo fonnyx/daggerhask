@@ -1,6 +1,6 @@
 -- | What a game consists of, and the small things that every rule needs.
 module Daggerhask.Game.State
-  ( World (..), level, Armour (..), Spell (..), Player (..), MobState (..), Mob (..), Shot (..), nobody, Item (..)
+  ( World (..), level, Armour (..), Enchantment (..), Charm (..), Ring (..), Spell (..), Player (..), MobState (..), Mob (..), Shot (..), nobody, Item (..)
   , Guard (..), Flow (..), noFlow, DoorState (..), Screen (..), Mark (..), Quest (..), JobState (..), Job (..), Wish (..)
   , Game (..), Member (..), member, members, playerOf, party, seenBy, asEach, asIn, fellowsIn, living, livingIn, downed
   , Input (..), noInput, charLevel, isNight, nightAt, roll, withArticle, say, sayHere, sayAll, onPlayer, mobsHere, setMobs, shotsHere, dropShots
@@ -31,6 +31,18 @@ level w Indoors = wIndoors w
 data Armour = Clothes | Leather | Chain | Plate
   deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
+-- | What a weapon can be enchanted with. Flame adds fire to every hit, Reaping
+-- gives a sweep its full force on everyone, and Riposte doubles a blow that
+-- comes soon after a perfectly timed block.
+data Enchantment = Flame | Reaping | Riposte
+  deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
+-- | An enchantment on a weapon, and how many more times it will work.
+data Charm = Charm { chKind :: !Enchantment, chLeft :: !Int } deriving (Eq, Show, Read)
+
+data Ring = LongStep | Feather | Bulwark | LastBreath
+  deriving (Eq, Ord, Show, Read, Enum, Bounded)
+
 -- | What the casting hand can do. The bolts are thrown, and True Sight lasts
 -- until it is cast again. Recall sets a mark, and then goes back to it.
 -- Blinking needs no hand; see 'blink'.
@@ -44,6 +56,9 @@ data Player = Player
   , plHealing :: !Float    -- ^ health still to come from potions already drunk
   , plWeapon :: !Weapon    -- ^ the one in hand
   , plPack :: [Weapon]     -- ^ weapons owned, oldest first; see 'carried'
+  , plCharms :: M.Map Weapon Charm
+  , plRings, plWorn :: [Ring]  -- ^ rings owned, oldest first, and those on a finger
+  , plDim :: !Bool         -- ^ whether Last Breath has gone dark, until a chapel relights it
   , plArmour :: !Armour
   , plSpell :: !Spell      -- ^ the one that casting uses
   , plSight :: !Bool       -- ^ whether True Sight is on
@@ -103,7 +118,7 @@ noFlow = Flow Nothing 0 False Nothing
 -- | Openness (0..1) and whether it is heading open.
 data DoorState = DoorState !Float !Bool deriving (Eq, Show, Read)
 
-data Screen = Title | Playing | Sheet | Inventory
+data Screen = Title | Playing | Sheet | Inventory | Rings
   | Automap !Int  -- ^ of how many storeys above the player's
   | Travel !Int | Talk String String (Maybe Service) | Slain | Victory
   | Leaving  -- ^ asking whether to quit
@@ -154,6 +169,7 @@ data Game = Game
   , gClock :: !Double                  -- ^ minutes since midnight on day one; see 'timeOfDay'
   , gHurt :: !Float                    -- ^ red flash, fading
   , gBlink :: !Float                   -- ^ seconds until the player can blink again
+  , gPoise :: !Float                   -- ^ seconds left in which a riposte can follow a perfectly timed block
   , gMark :: Maybe Mark
   , gQuest :: Quest
   , gSeen :: S.Set (Int, Int, Int)     -- ^ explored crypt cells: x, z and storey
@@ -179,7 +195,7 @@ data Member = Member
   , meCast :: Maybe Float
   , meLog :: [(Float, String)]
   , meScreen :: Screen
-  , meHurt, meBlink :: !Float
+  , meHurt, meBlink, mePoise :: !Float
   , meMark :: Maybe Mark
   , meTown :: !Int
   , meHelping :: Maybe (Int, Float)
@@ -190,7 +206,7 @@ data Member = Member
 member :: Game -> Member
 member g = Member
   { meArea = gArea g, mePlayer = gPlayer g, meSwing = gSwing g, meFlow = gFlow g, meGuard = gGuard g, meCast = gCast g, meLog = gLog g
-  , meScreen = gScreen g, meHurt = gHurt g, meBlink = gBlink g, meMark = gMark g, meTown = gTown g, meHelping = gHelping g, meWish = gWish g }
+  , meScreen = gScreen g, meHurt = gHurt g, meBlink = gBlink g, mePoise = gPoise g, meMark = gMark g, meTown = gTown g, meHelping = gHelping g, meWish = gWish g }
 
 members :: Game -> M.Map Int Member
 members g = M.insert (gSelf g) (member g) (gFellows g)
@@ -213,7 +229,7 @@ seenBy k g
       Just m -> g
         { gSelf = k, gFellows = M.insert (gSelf g) (member g) (M.delete k (gFellows g))
         , gArea = meArea m, gPlayer = mePlayer m, gSwing = meSwing m, gFlow = meFlow m, gGuard = meGuard m, gCast = meCast m, gLog = meLog m
-        , gScreen = meScreen m, gHurt = meHurt m, gBlink = meBlink m, gMark = meMark m, gTown = meTown m, gHelping = meHelping m, gWish = meWish m }
+        , gScreen = meScreen m, gHurt = meHurt m, gBlink = meBlink m, gPoise = mePoise m, gMark = meMark m, gTown = meTown m, gHelping = meHelping m, gWish = meWish m }
 
 -- | Do something as each of some players in turn, and then turn back.
 asEach :: [Int] -> (Game -> Game) -> Game -> Game

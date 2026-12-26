@@ -1,10 +1,11 @@
 -- | Checks on several players in one game.
 module Party (partyTests) where
 
-import Data.List (nub, sort)
+import Data.List (isPrefixOf, nub, sort)
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 
+import Daggerhask.Cues
 import Daggerhask.Dungeon
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomBehind)
@@ -12,6 +13,7 @@ import Daggerhask.Noise (hash)
 import Daggerhask.Overworld (arrival, folkOf)
 import Daggerhask.Province
 import Daggerhask.Save
+import Daggerhask.Sound (Cue (..), Sound (..))
 import Daggerhask.Sprites (Look (..), SwingDir (..))
 import Daggerhask.World
 
@@ -46,6 +48,13 @@ partyTests world =
   , ("party: what is found and done is told to all", tidings)
   , ("party: settlements and rooms keep their people while anyone is there", places)
   , ("party: wolves come no more often for more people, and lose interest in none", packs)
+  , ("party: each one's enchantments and ripostes are their own", ownCharms)
+  , ("party: a ring of Feather spares only its wearer", feathered)
+  , ("party: Last Breath saves only its wearer, and is heard by the others", lastBreaths)
+  , ("party: an enchanter serves everyone out of their own purse", enchanting)
+  , ("party: time goes on for others while someone changes rings", ringing)
+  , ("party: there is music for as long as someone stands", music)
+  , ("party: games saved together before there were enchantments still load", oldTogether)
   , ("party: is saved and loaded whole", and [ readSave (show h) == Just h | (w, g0) <- outings, (_, _, h) <- take 1 (reverse (playedOut 200 w g0)) ])
   ]
   where
@@ -70,7 +79,8 @@ partyTests world =
     -- Three people at once: in one crypt, on a road at night, and in three places.
     outings = [ (w, three g) | n <- [1, 2], let (w, g) = delving (7 * n) n ]
            ++ [ (world, three (at (256, 345) start { gClock = 22 * 60 })), (fst (delving 5 1), away (join 2 fresh (at (300, 330) (join 1 fresh (snd (delving 5 1)))))) ]
-    three = join 5 fresh . join 1 fresh
+    three g = join 5 (decked [Feather, LastBreath] Reaping fresh) (join 1 (decked [LongStep, Bulwark] Flame fresh) g { gPlayer = decked [LastBreath, Bulwark] Riposte (gPlayer g) })
+    decked rs e p = p { plRings = rs, plWorn = rs, plCharms = M.singleton (plWeapon p) (Charm e (enchantCharge e)) }
 
     delving n k = (w, (inside w g) { gMobs = M.insert Crypt (mobsIn (wSpec w) (wCrypt w)) (gMobs g), gItems = M.insert Crypt [ Item l x y z | (l, (x, y, z)) <- lvLoot (wCrypt w) ] (gItems g) })
       where g = seasoned { gJob = Just (jobOnOffer seasoned) { jbSeed = 100 + n, jbSite = 1, jbTier = k, jbGoal = Fetch, jbState = Underway } }
@@ -83,11 +93,11 @@ partyTests world =
       where go k w g | k >= n = []
                      | otherwise = let is = M.fromList [ (j, antics (31 * j + 7) k (seenBy j g)) | j <- party g ]; h = stepAll w 0.04 is g in (is, g, h) : go (k + 1) (worldFor w h) h
     antics n k g
-      | gScreen g /= Playing = noInput { inUse = r 20 < 0.1, inChoice = if r 21 < 0.3 then Just (1 + floor (r 22 * 4)) else Nothing }
+      | gScreen g /= Playing = noInput { inUse = r 20 < 0.1, inSpell = r 23 < 0.2, inChoice = if r 21 < 0.3 then Just (1 + floor (r 22 * 4)) else Nothing }
       | otherwise = noInput { inForward = if q 1 < 0.8 then 1 else -1, inStrafe = q 2 * 2 - 1, inTurn = (q 3 - 0.5) * 0.2, inRun = q 4 < 0.5, inJump = q 5 < 0.2, inUse = r 6 < 0.1, inCast = r 7 < 0.08, inSpell = r 8 < 0.02
-                            , inBlink = r 9 < 0.05, inSwing = if q 10 < 0.3 then Just SwingLeft else Nothing, inGuard = q 11 < 0.3, inMap = r 12 < 0.01, inTravel = r 13 < 0.01 }
+                            , inBlink = r 9 < 0.05, inSwing = if q 10 < 0.3 then Just SwingLeft else Nothing, inGuard = q 11 < 0.3, inMap = r 12 < 0.01, inTravel = r 13 < 0.01, inInventory = r 14 < 0.01 }
       where r = hash n k; q = hash n (k `div` 12)
-    steady n g = (antics n (round (gClock g * 1000)) g) { inMap = False, inTravel = False, inUse = False }
+    steady n g = (antics n (round (gClock g * 1000)) g) { inMap = False, inTravel = False, inUse = False, inInventory = False }
 
     sound w g k = not (lvSolid lv (plX p) (plY p + 1) (plZ p)) && plY p >= lvFloor lv (plX p) (plY p) (plZ p) - 0.7
       where h = seenBy k g; p = gPlayer h; lv = level w (gArea h)
@@ -297,3 +307,80 @@ partyTests world =
         -- How many of many waits end with a pack after someone.
         count g = length [ () | n <- [0 .. 39], let h = stepAll world 0.05 M.empty g { gRolls = 7 * n, gClock = 1325 - 0.005 }, any ((== LWolf) . mbLook) (M.findWithDefault [] Wilds (gMobs h)) ] :: Int
         kept = any ((== LWolf) . mbLook) (M.findWithDefault [] Wilds (gMobs (run world 1 M.empty two { gMobs = M.fromList [(Wilds, [(mob LWolf 0 Hunting) { mbX = 565, mbZ = 420, mbY = groundOf (wWilds world) 565 420 }])] })))
+
+    poise k h = mePoise (members h M.! k)
+    charges k h = [ (chKind c, chLeft c) | c <- M.elems (plCharms (mePlayer (members h M.! k))) ]
+    ownCharms = fst' (charges 0 burnt) < fst' (charges 0 g) && charges 1 burnt == charges 1 g
+        && fst' (charges 1 struck) == fst' (charges 1 g) - 1 && poise 1 struck == 0 && charges 0 struck == charges 0 g
+        -- What one turns aside is no use to the other.
+        && fst' (charges 1 (swinging 1 g { gPoise = 3 })) == fst' (charges 1 g)
+        && [ (poise 0 h > 2, poise 1 h > 2) | h <- [turned, knocked] ] == [(False, True), (False, True)]
+        -- Nor does it last through being helped up.
+        && poise 1 (as 1 (\h -> h { gPoise = 3 }) (lying 1)) == 3 && poise 1 (run world 65 M.empty (aided (as 1 (\h -> h { gPoise = 3 }) (lying 1)))) == 0
+      where
+        fst' cs = snd (head' cs)
+        able e h = h { gPlayer = (decked [] e (gPlayer h)) { plSlashing = 100, plYaw = 0 } }
+        g = with [mob LGhoul 2 (Striking 999)] (as 1 (able Riposte) (able Flame (pair 0)))
+        swinging k = run world 14 (tell k noInput { inSwing = Just SwingDown })
+        burnt = swinging 0 g
+        struck = swinging 1 (as 1 (\h -> h { gPoise = 3 }) g)
+        ready' = as 1 (\h -> h { gGuard = Guard (Just 0) 0 0, gPlayer = (gPlayer h) { plYaw = 0 } }) (pair 1)
+        block = stepAll world 0.05 (tell 1 noInput { inGuard = True })
+        turned = block (with [(mob LGhoul 2.4 (Winding 0.01)) { mbPrey = 1 }] ready')
+        knocked = block (with [] ready') { gShots = [Shot (plX here') (plY here' + 1.2) (plZ here' + 1.9) 0 0 (-9) 2 False Firebolt nobody Crypt False] }
+
+    -- One stands on the plate, and then another steps on it as well.
+    feathered = not (null plates) && and [ clear i (stepAll w 0.05 M.empty (put 1 g)) && not (clear i (stepAll w 0.05 M.empty (put 0 g))) && [ hurts k (both g) (run w 14 M.empty (both g)) | k <- [0, 1] ] == [True, True]
+                                         | (w, g, i, put, both) <- take 3 plates ]
+      where
+        clear i h = M.notMember i (gTraps h)
+        plates = [ (w, with [] (as 1 (\h -> h { gPlayer = decked [Feather] Flame (gPlayer h) }) (join 1 fresh g0)), i, put, put 0 . put 1)
+                 | n <- [1 .. 12], let (w, g0) = delving n 9, (i, t) <- take 1 [ (i, t) | (i, t) <- zip [0 ..] (V.toList (lvTraps (wCrypt w))), Spikes <- [tpMake t] ]
+                 , let put k = as k (\g -> g { gPlayer = (gPlayer g) { plX = tpX t, plY = tpY t, plZ = tpZ t } }) ]
+
+    lastBreaths = living saved == [1] && plDim (at' 1 saved) && abs (plHealth (at' 1 saved) - 250) < 1 && [ mbState m == Hunting | m <- M.findWithDefault [] Crypt (gMobs saved) ] == [False, True]
+        && [ any (("Your ring throws" `isPrefixOf`) . snd) (meLog m) | m <- M.elems (members saved) ] == [False, True]
+        -- It does so once.
+        && null (living (stepAll world 0.05 M.empty (as 1 dying saved)))
+        && CastRecall `elem` map cuSound (cuesBetween world g saved) && FireBurst `elem` concat [ map cuSound (cuesBetween world a b) | (a, b) <- zip hits (drop 1 hits) ]
+      where
+        at' k h = mePlayer (members h M.! k)
+        dying h = h { gPlayer = (gPlayer h) { plHealth = 0 } }
+        g = with [mob LGhoul 3 Hunting, (mob LGhoul 12 Hunting) { mbId = 8 }] (as 1 (dying . (\h -> h { gPlayer = decked [LastBreath] Flame (gPlayer h) })) (dying (pair 1)))
+        saved = stepAll world 0.05 M.empty g
+        -- A friend's burning sword is heard as well.
+        hits = take 16 (iterate (stepAll world 0.05 (tell 1 noInput { inSwing = Just SwingDown })) (with [mob LGhoul 2 (Striking 999)] (as 1 (\h -> h { gPlayer = (decked [] Flame (gPlayer h)) { plSlashing = 100, plYaw = 0 } }) (pair 0))))
+
+    enchanting = [ gArea (seenBy k g) | k <- [0, 1] ] == [Indoors, Indoors] && length (filter ((== LEnchanter) . mbLook) (M.findWithDefault [] Indoors (gMobs g))) == 1
+        && purses bought == [5000 - ringPrice r, 5000 - enchantPrice e] && rings bought == [[r], []] && map (map fst . (`charges` bought)) [0, 1] == [[], [e]]
+        -- Nobody can buy with a friend's gold.
+        && purses poor == [0, 5000] && rings poor == [[], []]
+      where
+        city = head' [ t | t <- towns, tnKind t == City ]
+        door = head' [ (ptX q, ptZ q) | q <- lvPortals (wWilds world), ptService q == Enchanter, tnId (fst (townNear (ptX q) (ptZ q))) == tnId city ]
+        rich = fresh { plGold = 5000 }
+        g = as 1 (enter door) (enter door (join 1 rich start { gPlayer = rich }))
+        r = head' (ringsSold city); e = head' (enchantsSold city)
+        ordered = M.fromList [ (k, noInput { inChoice = Just 1 }) | k <- [0, 1] ]
+        bought = stepAll world 0.01 ordered (as 1 (menu EnchantMenu) (menu RingCase g))
+        broke h = h { gPlayer = (gPlayer h) { plGold = 0 } }
+        poor = pick 0 1 (menu RingCase (broke g))
+        purses h = [ plGold (mePlayer m) | m <- M.elems (members h) ]
+        rings h = [ plWorn (mePlayer m) | m <- M.elems (members h) ]
+
+    ringing = gClock changed > gClock g && plWorn (gPlayer changed) == [Bulwark] && gScreen changed == Rings && plWorn (gPlayer refused) == [Feather, Bulwark]
+      where
+        g = with [] (pair 1) { gScreen = Rings, gPlayer = decked [Feather, Bulwark] Flame (gPlayer (pair 1)) }
+        changed = pick 0 1 g
+        refused = pick 0 1 (with [mob LGhoul 3 Hunting] g)
+
+    music = musicFor world (lying 1) == musicFor world (seenBy 1 (lying 1)) && musicFor world (seenBy 1 (lying 1)) /= Nothing
+        && musicFor world (as 0 (\h -> h { gScreen = Slain }) (lying 1)) == Nothing
+        && embattled world (seenBy 1 (with [mob LGhoul 3 Hunting] (lying 1)))
+
+    oldTogether = and [ old /= show g && readSave old == Just g | (w, g0) <- take 2 outings, let g = unmagical (stepAll w 0.04 M.empty g0), let old = without "gPoise = 0.0, " (without "mePoise = 0.0, " (without "plCharms = fromList [], plRings = [], plWorn = [], plDim = False, " (show g))) ]
+      where
+        unmagical g = foldr (\k -> as k (\h -> h { gPlayer = (gPlayer h) { plRings = [], plWorn = [], plCharms = M.empty } })) g (party g)
+        without s t | s `isPrefixOf` t = without s (drop (length s) t)
+        without s (c : t) = c : without s t
+        without _ [] = []

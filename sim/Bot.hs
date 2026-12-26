@@ -28,7 +28,8 @@ data Build = Swords | Maces | Daggers | Mage | AllRound deriving (Eq, Ord, Show,
 -- as the steady do only when something lunges.
 data Talent = Steady | Expert | Dodger deriving (Eq, Ord, Show, Read, Enum, Bounded)
 
-data Bot = Bot { btBuild :: !Build, btTalent :: !Talent } deriving (Eq, Ord, Show)
+-- | The thrifty never go to an enchanter, for comparison.
+data Bot = Bot { btBuild :: !Build, btTalent :: !Talent, btThrifty :: !Bool } deriving (Eq, Ord, Show)
 
 -- | Somewhere in a crypt that a bot means to go.
 data Want
@@ -429,6 +430,8 @@ bestWeapon build p m = case filter allowed (carried p) of
     allowed v = case build of Swords -> kind v == Sword; Maces -> kind v == Mace; Daggers -> kind v == Dagger; _ -> True
     kind = fst . weaponMake
     worth v = weaponWorth v * weakness (damageType v) (mbLook m) * (if crBody (creature (mbLook m)) == OfMist && snd (weaponMake v) /= Silver then 0.3 else 1)
+      -- One that is enchanted, unless its fire would only be drunk.
+      * (case charmOn p v of Just c | chLeft c > 0 -> if chKind c == Flame && warded m then 0.8 else 1.25; _ -> 1)
 
 -- | Damage a second, from the numbers shown in menus.
 weaponWorth :: Weapon -> Float

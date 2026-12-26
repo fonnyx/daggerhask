@@ -66,8 +66,8 @@ buildingsOf t
     -- The services stand on the main street near the middle; elsewhere a
     -- few plots are empty.
     central (dx, dz, _, _, _) = abs dx < 15 && abs dz < 34
-    services = take (if k == Hamlet then 1 else 3) (sortOn (\(i, _) -> hash 753 i (tnId t)) [ q | q@(_, p) <- zip [0 :: Int ..] allPlots, central p ])
-    plots = [ (p, lookup i (zip (map fst services) [Tavern, Store, Temple])) | (i, p) <- zip [0 ..] allPlots
+    services = take (if k == Hamlet then 1 else if hasEnchanter t then 4 else 3) (sortOn (\(i, _) -> hash 753 i (tnId t)) [ q | q@(_, p) <- zip [0 :: Int ..] allPlots, central p ])
+    plots = [ (p, lookup i (zip (map fst services) [Tavern, Store, Temple, Enchanter])) | (i, p) <- zip [0 ..] allPlots
             , lookup i services /= Nothing || hash 754 i (tnId t) > (if k <= Village then 0.2 else 0.07) ]
     -- Highland folk build in stone, and poorer ones roof with thatch.
     stony = case landAt (tnX t) (tnZ t) of Highland -> 0.75; Heath -> 0.45; Fen -> 0.05; _ -> if k == City then 0.4 else 0.2
@@ -76,6 +76,7 @@ buildingsOf t
       Just Tavern -> (place p False False Tavern (tnTavern t)) { bStories = 2 }
       Just Store -> place p (hash 755 i (tnId t) < stony) False Store (tnStore t)
       Just Temple -> place p True False Temple (tnTemple t)
+      Just Enchanter -> place p True False Enchanter (tnEnchanter t)
       _ -> place p (hash 755 i (tnId t) < stony) (hash 756 (i :: Int) (tnId t) < thatched) House lockedHouse
     lockedHouse = "a locked house"
 

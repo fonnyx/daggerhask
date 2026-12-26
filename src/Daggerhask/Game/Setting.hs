@@ -41,7 +41,7 @@ newGame world seed = Game
   , gMobs = M.fromList [ (a, mobsIn (wSpec world) (level world a)) | a <- areas ]
   , gItems = M.fromList [ (a, itemsIn (level world a)) | a <- areas ]
   , gDoors = M.empty, gTraps = M.empty, gShots = [], gSwing = Nothing, gFlow = noFlow, gGuard = Guard Nothing 0 0
-  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
+  , gCast = Nothing, gLog = [], gScreen = Title, gClock = 9 * 60, gHurt = 0, gBlink = 0, gPoise = 0, gMark = Nothing, gQuest = Unasked, gSeen = S.empty
   , gJob = Nothing, gJobsDone = 0, gJobsOffered = 0, gTown = 0, gLayout = cryptLayout, gRolls = 0
   , gHelping = Nothing, gWish = Nothing, gSelf = 0, gFellows = M.empty
   }
@@ -52,7 +52,7 @@ newPlayer :: (Place, Float) -> Player
 newPlayer ((x, y, z), yaw) = Player
   { plX = x, plY = y, plZ = z, plYaw = yaw, plPitch = 0, plVelY = 0, plBob = 0
   , plHealth = 50, plMaxHealth = 50, plFatigue = 100, plMaxFatigue = 100, plMagicka = 40, plMaxMagicka = 40
-  , plGold = 20, plPotions = 1, plHealing = 0, plWeapon = IronSword, plPack = [IronSword], plArmour = Clothes, plSpell = Firebolt, plSight = False
+  , plGold = 20, plPotions = 1, plHealing = 0, plWeapon = IronSword, plPack = [IronSword], plCharms = M.empty, plRings = [], plWorn = [], plDim = False, plArmour = Clothes, plSpell = Firebolt, plSight = False
   , plSlashing = 32, plBludgeoning = 32, plStabbing = 32, plAthletics = 25, plMysticism = 28, plDestruction = 28 }
 
 -- | Let someone join the party, where the player is standing. Whoever has
@@ -66,7 +66,7 @@ join k p g
     new = Member
       { meArea = gArea g, mePlayer = p { plX = plX at, plY = plY at, plZ = plZ at, plYaw = plYaw at, plPitch = 0, plVelY = 0 }
       , meSwing = Nothing, meFlow = noFlow, meGuard = Guard Nothing 0 0, meCast = Nothing, meLog = [], meScreen = Playing
-      , meHurt = 0, meBlink = 0, meMark = Nothing, meTown = gTown g, meHelping = Nothing, meWish = Nothing }
+      , meHurt = 0, meBlink = 0, mePoise = 0, meMark = Nothing, meTown = gTown g, meHelping = Nothing, meWish = Nothing }
 
 -- | The game without whoever else is in it, for as long as they are away, and
 -- what they were like.

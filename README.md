@@ -3,7 +3,7 @@
 The beginnings of a Daggerfall-like first-person RPG in Haskell. A software
 renderer draws textured, fogged polygons and billboard sprites into a 320x200,
 256-colour framebuffer, shown at 4:3. SDL2 only opens the window, reads input
-and plays the mixed audio. Textures, sprites, sounds and maps are generated in code, all but the
+and plays the mixed audio. Textures, sprites, sounds, music and maps are generated in code, all but the
 skeleton warrior, the giant rat, the ghoul, the dead sorcerer, the wolf, the wraith, the gravecaller and the ironbound, which are [rendered in Blender](#creatures-from-blender); no Daggerfall assets are used.
 
 ## Run
@@ -13,8 +13,8 @@ nix run
 ```
 
 Options go after `--`: `--seed N` picks different crypts and jobs, `--screenshots DIR
-[SCENE...]` renders test scenes to BMP without a window, `--bench` times them, and `--sounds DIR` writes every sound
-as a WAV file.
+[SCENE...]` renders test scenes to BMP without a window, `--bench` times them, `--sounds DIR` writes every sound
+as a WAV file, and `--music DIR [PIECE...]` does the same for the [music](#music).
 
 ### With a friend
 
@@ -164,6 +164,8 @@ game as one player sees it. `seenBy` turns to another's view, `join` adds someon
   everyone is down.
 - Gold and potions that anyone finds, pay and rewards go to each player in full, near or far, so everyone gets
   on as fast as they would alone.
+- Everyone has a purse, weapons, enchantments and rings of their own. A block that you time well lets only you riposte, and Feather and
+  Last Breath do nothing for a friend. Time goes on for the others while you are at the enchanter's or changing rings.
 - For each player beyond the first who is in the same place and on their feet, monsters take twice
   the killing and hit half as hard again. Bots in pairs then lose as much health each as bots alone.
 
@@ -211,7 +213,8 @@ other again over a pretend network, and `test/Router.hs` puts pretend routers of
 `sim/` holds bots that can die. They see only what is in sight, explore crypts room by
 room, react about as slowly as people do, and buy, rest and travel between jobs. Nobody
 plays quite like them, so trust comparisons more than the figures themselves. Run them
-after changing any numbers, with `careers SEEDS JOBS FILE` or `duels N`:
+after changing any numbers, with `careers SEEDS JOBS FILE` or `duels N`. `thrifty` is the same as
+`careers`, but for bots that never go to an enchanter:
 
 ```bash
 cabal run balance -- careers 3 7 careers.txt
@@ -239,6 +242,7 @@ dodger steps back from blows instead, unless something lunges. All of them get o
 | Q, R | Cast the readied spell, change to the next one |
 | H | Drink a healing potion |
 | Tab, I, M | Character sheet, inventory, local map |
+| R | In the inventory: your rings, and back to your weapons |
 | W, S | On a crypt's map: look at the level above or below |
 | T | Travel map: W A S D or arrows to choose, E to set out |
 | F5, F9 | Quicksave, quickload |
@@ -271,11 +275,26 @@ be seen and heard: it makes no difference to fights or journeys.
 
 ## Indoors
 
-Every tavern, shop and chapel can be entered; other houses are locked. Go up to
-the innkeeper, shopkeeper or acolyte and press E for a bed, work, gear or
-healing. The rack on the shop's wall goes straight to the weapons. Taverns are
+Every tavern, shop, chapel and enchanter's can be entered; other houses are locked. Go up to
+the innkeeper, shopkeeper, acolyte or enchanter and press E for a bed, work, gear,
+healing or magic. The rack on the shop's wall goes straight to the weapons. Taverns are
 quiet by day and crowded in the evening, and the drinkers have rumours of their
 own. Leave by the door you came in. No monster follows you inside.
+
+## Music
+
+Each land has a theme, with its own arrangement for dawn, day, dusk and night: the tune stays the
+same, but the instruments change, and in all but the fens the scale darkens towards night. Each of
+the six kinds of crypt has a theme too. Taverns know one of four dances, which somebody picks out slowly by
+day and a band plays from five until the small hours. Other buildings let in a little of what is played outside.
+
+In a fight, drums, low strings and horns come in over whatever is playing, in the same key and in
+step with it, and die away a few seconds after the last enemy is dealt with. A wraith that is still stealing up on you
+does not set them off. After each performance the music rests, for a minute or two
+everywhere but in taverns, so that you can hear the land itself.
+
+Tunes are written out as text in `src/Daggerhask/Music.hs`, along with who plays what. They are performed
+in the background when first needed, which takes a few seconds.
 
 ## Jobs
 
@@ -352,6 +371,31 @@ using it, and more slowly the better you are.
 | Longsword | Slashing | Slashing | Balanced | Ghouls | Skeletons, mimics, ironbound |
 | Mace | Bludgeoning | Bludgeoning | Slow, heavy | Skeletons, gravecallers, dead sorcerers, ironbound | Ghouls |
 | Dagger | Stabbing | Piercing | Quick, light | Wolves, mimics | Skeletons, gravecallers, dead sorcerers, ironbound |
+
+## Enchantments and rings
+
+The six market towns and the city each have an enchanter; the travel map says so, and
+people in taverns know what the nearest ones sell. The city's knows every enchantment and the
+others two, and each sells two of the four rings.
+
+An enchanter works on the weapon in your hand, which holds one enchantment at a time. Each is
+spent only when it does something. Recharging costs half the price of the enchantment,
+or less if there is some left. The third mark beside the gauges shows the enchantment and how much is left.
+
+| Enchantment | Gold | Lasts | Effect |
+| --- | --- | --- | --- |
+| Flame | 1200 | 100 hits | Burns whatever you hit, wraiths too, whatever the weapon is made of. An ironbound with its visor shut drinks the fire, and puts it into its next blow |
+| Reaping | 1100 | 25 sweeps | Swings to the left or right hit everyone in reach in full, not just the nearest |
+| Riposte | 900 | 20 blows | Your next blow within three seconds of a perfectly timed block does twice the harm. The mark has a bright rim meanwhile |
+
+You can wear two rings, and change them when no enemies are about.
+
+| Ring | Gold | Effect |
+| --- | --- | --- |
+| Long Step | 900 | You blink 3 m further |
+| Feather | 700 | Falls do not hurt, and plates in the floor do not notice you |
+| Bulwark | 800 | Blows that you block tire you half as much |
+| Last Breath | 1500 | A blow that would kill you leaves you with half your health instead, and throws everyone near you back for two seconds. Then the ring goes dark. Any chapel will relight it for 250 gold |
 
 ## Swinging
 
@@ -465,7 +509,9 @@ you change how many frames a motion has, in `art/studio.py`, change `motionFrame
 | `Game.Travel`, `Game.Jobs` | Journeys by the map; the story and tavern work |
 | `Game.Use`, `Game.Explore` | Doors, levers, people and menus; walking, traps and loot |
 | `Save` | Writes a game to a file, and reads it back, even from older versions |
-| `Sound`, `Cues` | Synthesiser and mixer; which game events make which sounds |
+| `Synth`, `Sound` | Synthesiser; sound effects, ambience and the mixer |
+| `Instruments`, `Music` | The band and the hall it plays in; tunes, arrangements and when to change them |
+| `Cues` | Which game events make which sounds, and which music goes with a place |
 | `Render`, `Hud` | 3D view; overlays and menus |
 | `app/Main.hs` | Window, input, saves |
 | `sim/` | Bots that play whole careers, and reports on how they fare |

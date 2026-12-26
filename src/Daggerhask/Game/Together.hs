@@ -57,4 +57,4 @@ helpUp world dt inp g = case gHelping g of
 -- How well they are is for others to say.
 risen :: Game -> Game
 risen g = onPlayer (\p -> p { plHealing = 0, plVelY = 0 })
-  g { gScreen = Playing, gSwing = Nothing, gFlow = noFlow, gGuard = Guard Nothing 0 0, gCast = Nothing, gHurt = 0, gBlink = 0, gHelping = Nothing, gWish = Nothing }
+  g { gScreen = Playing, gSwing = Nothing, gFlow = noFlow, gGuard = Guard Nothing 0 0, gCast = Nothing, gHurt = 0, gBlink = 0, gPoise = 0, gHelping = Nothing, gWish = Nothing }

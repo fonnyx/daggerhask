@@ -1,13 +1,16 @@
 -- | Works out what should be heard by comparing the game before and after a
 -- step, so that the rules themselves know nothing about sound.
-module Daggerhask.Cues (cuesBetween, bedLevel) where
+module Daggerhask.Cues (cuesBetween, bedLevel, musicFor, musicLevel, embattled) where
 
 import qualified Data.Map.Strict as M
 import qualified Data.Vector as V
 
+import Daggerhask.Dungeon (CryptSpec (..))
 import Daggerhask.Game
 import Daggerhask.Interior (Room (..), roomAt)
+import Daggerhask.Music (Piece (..), hourAt)
 import Daggerhask.Noise (ffloor, hash)
+import Daggerhask.Province (landAt, tnId, townNear)
 import Daggerhask.Sound
 import Daggerhask.Sprites (Look (..))
 import Daggerhask.Weather
@@ -31,6 +34,32 @@ bedLevel g s = case s of
     weather = weatherAt (gClock g)
     rain = wtFall weather * (1 - snowAt (plX (gPlayer g)) (plZ (gPlayer g)))  -- snow makes no sound
     hushed = 1 - 0.8 * wtFall weather  -- birds and crickets mostly keep quiet meanwhile
+
+-- | The music that suits where the player is, unless all is lost. Someone who has
+-- fallen still hears it for as long as a friend can help them up.
+-- Taverns have their own, and from the hour when they fill up it is for dancing.
+-- Other buildings only let in what is played outside.
+musicFor :: World -> Game -> Maybe Piece
+musicFor world g
+  | null (living g) = Nothing
+  | gArea g == Crypt = Just (Below (csTheme (wSpec world)))
+  | roomUse g == Just Tavern = Just (AtInn (tnId (fst (townNear x z))) (hour >= 17 || hour < 1))
+  | otherwise = Just (Abroad (landAt x z) (hourAt (gClock g)))
+  where
+    x = plX (gPlayer g); z = plZ (gPlayer g)
+    hour = snd (timeOfDay (gClock g)) / 60
+
+-- | How loud that music should be now, and what goes over it in a fight.
+musicLevel :: Game -> (Float, Float)
+musicLevel g = case gArea g of
+  Indoors | roomUse g /= Just Tavern -> (0.25, 0)
+  _ -> (0.6, 0.75)
+
+-- | Is there a fight for the music to take up? It must not give away a wraith
+-- that is still stealing up on the player, as no other sound does.
+embattled :: World -> Game -> Bool
+embattled world g = not (null (living g)) && inDanger world g { gMobs = M.map (filter (not . stealing)) (gMobs g) }
+  where stealing m = mbLook m == LWraith && mbState m == Hunting
 
 -- | What the building the player is in is for, if they are in one.
 roomUse :: Game -> Maybe Service
@@ -103,7 +132,9 @@ cuesBetween world old new
               Firebolt -> hear CastFire 0.55 1; Frostbind -> hear CastFrost 0.55 1
               TrueSight -> hear CastSight 0.5 (if plSight v then 1 else 0.75); Recall -> hear CastRecall 0.45 1.5) else []
           , if meBlink b > meBlink a then hear CastBlink 0.55 1 else []
-          , if plPotions v < plPotions u then hear Drink 0.6 1 else [] ]
+          , if plPotions v < plPotions u then hear Drink 0.6 1 else []
+          , if plDim v && not (plDim u) then hear CastRecall 0.8 0.6 else []
+          , if flared u v then hear FireBurst 0.35 1 else [] ]
       where
         u = mePlayer a; v = mePlayer b
         hear = from v
@@ -113,11 +144,15 @@ cuesBetween world old new
       ++ when' (gScreen new == Victory && gScreen old /= Victory) (Cue Fanfare 0.7 0 1)
       ++ when' ((gQuest new == Recovered && gQuest old == Seeking) || jobIs Fulfilled) (Cue LevelUp 0.6 0 0.8)
     jobIs st = fmap jbState (gJob new) == Just st && fmap jbState (gJob old) /= Just st
-    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Automap _ -> True; Travel _ -> True; Leaving -> True; _ -> False
+    isMenu s = case s of Talk {} -> True; Sheet -> True; Inventory -> True; Rings -> True; Automap _ -> True; Travel _ -> True; Leaving -> True; _ -> False
     purse = when' (plGold p /= plGold q) (here Coins 0.45)
       ++ when' (plPotions q > plPotions p) (here Glass 0.45)
       ++ when' (plPotions q < plPotions p) (here Drink 0.6)
-      ++ when' (plWeapon p /= plWeapon q || plArmour p /= plArmour q) (here Equip 0.6)
+      ++ when' (plWeapon p /= plWeapon q || plArmour p /= plArmour q || plWorn p /= plWorn q) (here Equip 0.6)
+      ++ when' (plDim q && not (plDim p)) (Cue CastRecall 0.8 0 0.6)
+      ++ when' (flared p q) (here FireBurst 0.35)
+    -- Did a weapon with Flame on it hit something?
+    flared a b = or [ chKind c == Flame && chKind o == Flame && chLeft c < chLeft o | (c, o) <- M.elems (M.intersectionWith (,) (plCharms b) (plCharms a)) ]
 
     doors = concat
       [ at (headAt (dX d, dY d, dZ d)) s loud (vary i)

@@ -5,12 +5,13 @@ module Daggerhask.Game.Use
   ) where
 
 import Data.Char (toLower)
-import Data.List (minimumBy)
+import Data.List (intercalate, minimumBy, sortOn)
 import qualified Data.Map.Strict as M
 import Data.Ord (comparing)
 import qualified Data.Vector as V
 
 import Daggerhask.Dungeon (CryptSpec (..), Goal (..))
+import Daggerhask.Game.Charms
 import Daggerhask.Game.Creatures
 import Daggerhask.Game.Gear
 import Daggerhask.Game.Jobs
@@ -88,7 +89,7 @@ useThing world inp g
       LeaveCrypt -> say "You step out into the open air." (travel Wilds (outside (wWilds world)))
       LeaveHouse | Just r <- roomAt (plX (gPlayer g)) (plZ (gPlayer g)) -> travel Wilds (onto (wWilds world) (rmOutside r))
                  | otherwise -> g
-      s | s `elem` [Tavern, Store, Temple], Just r <- roomBehind (ptX q) (ptZ q) -> peopled (travel Indoors (onto (wIndoors world) (rmInside r)))
+      s | s `elem` [Tavern, Store, Temple, Enchanter], Just r <- roomBehind (ptX q) (ptZ q) -> peopled (travel Indoors (onto (wIndoors world) (rmInside r)))
       House | isNight g -> say "The door is barred for the night." g
             | otherwise -> say "The door is locked. Nobody answers." g
       Signpost i -> g { gScreen = Talk (ptName q) (signText (signs !! i)) Nothing }
@@ -113,6 +114,8 @@ greeting s = case s of
   Tavern -> "A low fire, a sour smell of ale. \"Bed's clean enough. Mostly.\""
   Store -> "Blades on the wall, mail on a stand, stoppered glass on the shelves. \"Going up to the crypt? Not dressed like that.\""
   Temple -> "The acolyte looks over your wounds. \"Sit where the flame can see you. The chapel asks a little for its upkeep.\""
+  Enchanter -> "Crystals hum on the shelves. \"Steel forgets. I can teach it to remember, for a while.\""
+  RingCase -> "A tray lined with velvet. \"Two to a person. More than that, and they quarrel.\""
   WeaponRack -> "Oiled and hung with care, each with its price on a tag."
   _ -> ""
 
@@ -135,7 +138,18 @@ choices s g = case s of
   WeaponRack -> [ (weaponName w ++ ", " ++ weaponStats w ++ " (" ++ show (weaponPrice w) ++ " gold)"
                   , \_ -> pay (weaponPrice w) (say ("You buckle on the " ++ map toLower (weaponName w) ++ ".") . wield w))
                 | w <- forSale ] ++ [leave]
-  Temple -> [("Be healed (" ++ show healCost ++ " gold)", \_ -> pay healCost (say "Warmth spreads through you." . onPlayer (\p -> p { plHealth = plMaxHealth p }))), leave]
+  Enchanter ->
+    [ ("Enchant your " ++ inHand, \_ h -> h { gScreen = Talk shop bargain (Just EnchantMenu) }) | not (null newCharms) ]
+    ++ [ ("Recharge your " ++ inHand ++ " (" ++ show (rechargePrice c) ++ " gold)", \_ -> pay (rechargePrice c) (say "The glow comes back into it." . recharge [plWeapon p0])) | Just c <- [charmOn p0 (plWeapon p0)], worn c ]
+    ++ [ ("Recharge all your weapons (" ++ show total ++ " gold)", \_ -> pay total (say "The glow comes back into them." . recharge (map fst wornOnes))) | any ((/= plWeapon p0) . fst) wornOnes, let total = sum (map (rechargePrice . snd) wornOnes) ]
+    ++ [ ("Look at the rings", \_ h -> h { gScreen = Talk shop (greeting RingCase) (Just RingCase) }) | not (null newRings) ]
+    ++ [leave]
+  EnchantMenu -> [ (enchantName e ++ ", " ++ enchantLine e ++ " (" ++ show (enchantPrice e) ++ " gold)"
+                   , \_ -> pay (enchantPrice e) (say ("Your " ++ inHand ++ " holds " ++ enchantName e ++ ".") . imbue e)) | e <- newCharms ] ++ [leave]
+  RingCase -> [ (ringName r ++ ", " ++ ringLine r ++ " (" ++ show (ringPrice r) ++ " gold)", \_ -> pay (ringPrice r) (gainRing r)) | r <- newRings ] ++ [leave]
+  Temple -> [("Be healed (" ++ show healCost ++ " gold)", \_ -> pay healCost (say "Warmth spreads through you." . onPlayer (\p -> p { plHealth = plMaxHealth p })))]
+    ++ [ ("Relight Last Breath (" ++ show relightPrice ++ " gold)", \_ -> pay relightPrice (say "The ring takes the flame, and glows again." . onPlayer (\p -> p { plDim = False }))) | plDim p0 ]
+    ++ [leave]
   _ -> [leave]
   where
     leave = ("Leave", const id)
@@ -151,6 +165,16 @@ choices s g = case s of
     -- Nothing worse than what the player has of the same kind.
     forSale = [ w | w <- [minBound .. maxBound], let (kind, material) = weaponMake w
                   , null [ () | o <- carried p0, let (k, m) = weaponMake o, k == kind, m >= material ] ]
+    -- Enchanters work on the weapon in hand.
+    inHand = map toLower (weaponName (plWeapon p0))
+    held = charmOn p0 (plWeapon p0)
+    newCharms = [ e | e <- enchantsSold (here g), fmap chKind held /= Just e ]
+    newRings = [ r | r <- ringsSold (here g), r `notElem` plRings p0 ]
+    worn c = chLeft c < enchantCharge (chKind c)
+    wornOnes = [ (w, c) | w <- carried p0, Just c <- [charmOn p0 w], worn c ]
+    bargain = case held of
+      Just c -> "\"There's " ++ enchantName (chKind c) ++ " in it now. It holds one at a time, and a new one drives out the old.\""
+      Nothing -> "\"I work on whatever is in your hand. It will hold one of these at a time.\""
     percent x = show (round (x * 100) :: Int) ++ "%"
     p0 = gPlayer g
     healCost = ceiling ((plMaxHealth p0 - plHealth p0) / 5) :: Int
@@ -182,6 +206,7 @@ talkTo LElder g = case gQuest g of
 talkTo LInnkeeper g = serve (tnTavern (here g)) Tavern g
 talkTo LMerchant g = serve (tnStore (here g)) Store g
 talkTo LAcolyte g = serve (tnTemple (here g)) Temple g
+talkTo LEnchanter g = serve (tnEnchanter (here g)) Enchanter g
 talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1) (floor (r * fromIntegral (length rumours)))) Nothing }
   where
     (r, g') = roll g
@@ -213,3 +238,5 @@ talkTo l g = g' { gScreen = Talk (nameOf l) (rumours !! min (length rumours - 1)
       , "\"Steel goes through a wraith like smoke. Fire doesn't, nor silver.\""
       , "\"There's armour walks some crypts with nobody in it. It drinks spells. Turn its blow aside and the visor drops, and then you can burn it.\""
       , "\"If a heap of gold winks at you, hit it.\"" ]
+      ++ [ "\"" ++ tnEnchanter t ++ " in " ++ tnName t ++ " sells rings of " ++ intercalate " and " (map ringName (ringsSold t)) ++ ", if you've gold to burn.\"" | t <- take 2 (sortOn (away (here g)) (filter hasEnchanter towns)) ]
+    away a b = (tnX a - tnX b) ^ (2 :: Int) + (tnZ a - tnZ b) ^ (2 :: Int)

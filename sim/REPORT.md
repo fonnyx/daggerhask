@@ -1,50 +1,39 @@
-# Balance report, 24 December 2026
+# Balance report, 25 December 2026
 
-From 120 careers of the story and twelve jobs: eight seeds, five builds and three talents.
+From 120 careers of the story and twelve jobs: eight seeds, five builds and three talents. Another 120 of the
+same bots never went to an enchanter, for comparison.
 
 ## What changed
 
-1. **Skills grow slowly.** Swords reach 40 in the story and 78 after twelve jobs. They used to be at 100 by the third.
-2. **Potions heal over time.** One gives 30 health over ten seconds, and another drunk meanwhile waits its turn.
-3. **Skeletons and ironbound lunge.** They rush up to 1.2 m forward in the last quarter of a second before a blow lands.
-   A step back no longer gets anyone clear. Dodgers now block those two, and step back from the rest.
-4. **The bots get out of crowds.** They used to stand among three or four foes, blocking until they
-   were too tired to, and died with a dozen potions left. Now they break out if there is a way, and while badly hurt with a potion at work.
+1. **Enchanters.** Six market towns and the city sell enchantments for weapons, which wear out and can be recharged, and rings.
+2. **The bots go there.** Once they have silver and plate they buy one enchantment and two rings, and recharge the weapon when it
+   is more than three fifths spent. They travel by the map, wolves and all.
 
-An earlier version of this report said that slow potions made one first try in twelve deadly from danger 4 up. Much of that was
-the bots standing still. The same game kills better bots about half as often.
-
-All of these are the present bots:
-
-|  | Potions at once, no lunges | Slow potions, no lunges | Slow potions and lunges |
-| --- | ---: | ---: | ---: |
-| Careers | 45 | 120 | 120 |
-| Deaths in the story, all tries | 5 of 50 | 13 of 133 | 13 of 133 |
-| Deaths at first tries, danger 1 to 3 | 0 of 134 | 1 of 353 | 1 of 354 |
-| Deaths at first tries, danger 4 to 7 | 0 of 171 | 16 of 471 | 9 of 470 |
-| Deaths at first tries, danger 8 to 10 | 0 of 100 | 18 of 256 | 12 of 256 |
-| Bars of health a job costs the steady | 1.13 | 1.14 | 1.13 |
-| Bars of health a job costs the expert | 0.63 | 0.71 | 0.69 |
-| Bars of health a job costs dodgers | 0.47 | 0.50 | 0.85 |
+|  | Without magic | With magic |
+| --- | ---: | ---: |
+| Gold in hand after twelve jobs, median | 8084 | 3181 |
+| Deaths at first tries, danger 1 to 3 | 1 of 354 | 1 of 354 |
+| Deaths at first tries, danger 4 to 7 | 8 of 471 | 6 of 477 |
+| Deaths at first tries, danger 8 to 10 | 11 of 255 | 2 of 249 |
+| Bars of health a job costs, danger 4 to 7 | 0.91 | 0.84 |
+| Bars of health a job costs, danger 8 to 10 | 1.26 | 1.14 |
 
 ## What it shows
 
-1. **Stepping back is no longer the cheapest way to fight.** It used to cost less health than even expert blocking. Now it
-   costs more than that, and less than steady blocking. Dodgers still die least at jobs: 2 of 360 first tries, against 7 for the steady and 13
-   for the expert.
-2. **Never blocking is costly.** New players who step back from lunges too lose about six to nine times the health to skeletons and
-   ironbound in duels. With the older bots, dodgers like that died in 11 of 25 tries at the story, over 3 seeds.
-3. **Jobs kill now and then.** From danger 4 up, about one first try in 35 does. With potions that healed at once, none of 271 did.
-4. **Crowds are what kills.** In nearly all of the deaths looked at closely, two to six foes were within 3 m, and there
-   were potions left. Those were of the older bots.
-5. **Lunges make jobs no deadlier.** There were fewer deaths with them than without, 22 against 35 of 1,080, which may be chance.
-6. **Gear still runs out early.** Everyone has silver and plate by the fourth job, and gold piles up after that.
+1. **Gold has a use for longer.** One-off purchases take most of it from the fourth job to the tenth.
+2. **Upkeep is a third of late income, not half.** Over jobs 10 to 12, recharging and relighting took about 300 of the 1,020 gold
+   gained at each: 400 for Flame, and 250 for Reaping or Riposte. So gold still piles up from the eleventh job, though at a slower rate.
+3. **Magic makes jobs about a tenth cheaper in health.** It does not make fights trivial.
+4. **Last Breath makes the hardest jobs much safer.** It saved its wearer 9 times of 11, and accounts for most of the difference in deaths from danger 8 up.
+   At first it only left them a quarter of their health, and 13 of 14 died all the same. Now it leaves half, and throws back whoever is near.
+5. **No enchantment stands out.** Deaths are too few to rank them by. Those with Riposte died most, 3.4% against 0.5%, but every build and
+   talent was given each in turn, whether or not it suited them.
 
 ## Two players
 
 Added on 25 December 2026, from `teams`: the story's crypt and ten jobs, alone and in pairs of the same talent. These are four
 seeds that were not used to choose the numbers. In pairs, one bot leads and the other follows, both fight, and they help each other up.
-Health and potions are for each player, and a try is lost when nobody is left standing.
+Health and potions are for each player, and a try is lost when nobody is left standing. None of them go to enchanters.
 
 | Danger | Players | First tries lost | Falls a try | Bars lost each | Potions each | Minutes |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -110,50 +99,51 @@ straight after casting it. The sound now plays once.
 - Maces cost too much for a new player's purse, so those bots play the story with a sword.
 - How bots handle crowds decides much of how often they die; see above. Changes to the bots move these figures as much
   as changes to the game, so only compare runs of the same bots.
+- They never buy Long Step unless they are mages, or Feather unless they are dodgers, and never enchant a second weapon. A player who does will spend more.
 
 ## Careers
 
-120 careers, 1611 attempts, 1118 of them at jobs with crypts and 133 at the story. 1 got lost, and 0 gave up. Bots had to be freed from walls 0 times.
+120 careers, 1585 attempts, 1094 of them at jobs with crypts and 131 at the story. 1 got lost, and 0 gave up. Bots had to be freed from walls 0 times. Last Breath went dark in 11 of 312 attempts by its wearers, who died all the same in 2.
 
 #### Deaths at jobs, by bot
 
 |  | Swords | Maces | Daggers | Mage | AllRound |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Steady | 0.0% of 72 | 8.9% of 79 | 5.3% of 76 | 0.0% of 72 | 2.7% of 74 |
-| Expert | 4.0% of 75 | 7.7% of 78 | 11.1% of 81 | 2.7% of 74 | 0.0% of 72 |
-| Dodger | 0.0% of 72 | 1.4% of 73 | 0.0% of 72 | 3.9% of 76 | 0.0% of 72 |
+| Steady | 1.4% of 73 | 0.0% of 72 | 5.3% of 76 | 0.0% of 73 | 2.7% of 74 |
+| Expert | 0.0% of 72 | 4.0% of 75 | 0.0% of 72 | 0.0% of 72 | 4.0% of 75 |
+| Dodger | 0.0% of 72 | 0.0% of 72 | 0.0% of 72 | 0.0% of 72 | 0.0% of 72 |
 
 #### Deaths in the story
 
 |  | Swords | Maces | Daggers | Mage | AllRound |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Steady | 42.9% of 14 | 0.0% of 8 | 11.1% of 9 | 0.0% of 8 | 20.0% of 10 |
+| Steady | 38.5% of 13 | 0.0% of 8 | 11.1% of 9 | 0.0% of 8 | 20.0% of 10 |
 | Expert | 0.0% of 8 | 11.1% of 9 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 |
-| Dodger | 27.3% of 11 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 |
+| Dodger | 20.0% of 10 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 | 0.0% of 8 |
 
 #### Health lost in each job, in full bars
 
 |  | Swords | Maces | Daggers | Mage | AllRound |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Steady | 1.32 | 1.54 | 1.20 | 0.68 | 0.86 |
-| Expert | 0.71 | 1.05 | 0.89 | 0.41 | 0.38 |
-| Dodger | 1.03 | 0.87 | 0.96 | 0.74 | 0.65 |
+| Steady | 1.13 | 1.58 | 1.08 | 0.73 | 0.91 |
+| Expert | 0.70 | 0.85 | 0.67 | 0.36 | 0.43 |
+| Dodger | 0.88 | 0.83 | 0.81 | 0.61 | 0.60 |
 
 #### Deaths by danger
 
 | Danger | Steady | Expert | Dodger | Bars lost | Minutes | Kills | Potions drunk |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 0 | 18.4% of 49 | 2.4% of 41 | 7.0% of 43 | 1.31 | 7.2 | 31 | 1.94 |
-| 1 | 0.0% of 37 | 0.0% of 38 | 0.0% of 37 | 0.58 | 5.8 | 31 | 0.99 |
-| 2 | 0.0% of 43 | 0.0% of 42 | 0.0% of 44 | 0.57 | 6.0 | 32 | 0.89 |
-| 3 | 0.0% of 38 | 2.6% of 39 | 0.0% of 37 | 0.51 | 5.9 | 32 | 0.79 |
-| 4 | 2.4% of 42 | 0.0% of 42 | 0.0% of 41 | 0.99 | 8.1 | 47 | 1.94 |
-| 5 | 0.0% of 35 | 5.3% of 38 | 0.0% of 36 | 0.85 | 7.4 | 43 | 1.69 |
-| 6 | 6.8% of 44 | 2.4% of 41 | 0.0% of 43 | 0.89 | 7.6 | 45 | 1.80 |
-| 7 | 7.1% of 42 | 7.1% of 42 | 0.0% of 38 | 0.89 | 7.4 | 44 | 1.83 |
-| 8 | 2.3% of 44 | 14.6% of 48 | 2.3% of 44 | 1.49 | 10.2 | 63 | 3.65 |
-| 9 | 22.7% of 22 | 21.7% of 23 | 0.0% of 16 | 1.26 | 10.1 | 56 | 3.08 |
-| 10 | 0.0% of 26 | 3.7% of 27 | 10.3% of 29 | 0.97 | 12.3 | 61 | 2.98 |
+| 0 | 16.7% of 48 | 2.4% of 41 | 4.8% of 42 | 1.30 | 7.3 | 32 | 1.95 |
+| 1 | 0.0% of 37 | 0.0% of 38 | 0.0% of 37 | 0.58 | 5.8 | 31 | 0.98 |
+| 2 | 0.0% of 42 | 0.0% of 42 | 0.0% of 45 | 0.56 | 6.0 | 32 | 0.89 |
+| 3 | 0.0% of 39 | 2.6% of 39 | 0.0% of 36 | 0.51 | 5.9 | 31 | 0.76 |
+| 4 | 2.4% of 42 | 2.4% of 42 | 0.0% of 41 | 0.93 | 8.0 | 47 | 1.79 |
+| 5 | 2.8% of 36 | 0.0% of 37 | 0.0% of 36 | 0.80 | 7.3 | 43 | 1.57 |
+| 6 | 10.6% of 47 | 4.7% of 43 | 0.0% of 43 | 0.80 | 7.4 | 45 | 1.56 |
+| 7 | 0.0% of 41 | 0.0% of 41 | 0.0% of 39 | 0.82 | 7.6 | 47 | 1.71 |
+| 8 | 0.0% of 40 | 0.0% of 38 | 0.0% of 41 | 1.23 | 10.4 | 67 | 2.97 |
+| 9 | 0.0% of 19 | 9.5% of 21 | 0.0% of 17 | 1.14 | 11.0 | 65 | 2.93 |
+| 10 | 0.0% of 25 | 0.0% of 25 | 0.0% of 25 | 0.99 | 13.2 | 68 | 3.15 |
 
 #### Careers, job by job (medians)
 
@@ -162,55 +152,82 @@ straight after casting it. The sound now plays once.
 | 0 | 1 | 0 | 490 | 0.0% | 40 | 32 | 44 | 25 | 31 | 35 |
 | 1 | 2 | 1 | 416 | 0.0% | 44 | 37 | 50 | 25 | 32 | 42 |
 | 2 | 2 | 2 | 625 | 51.7% | 48 | 41 | 55 | 25 | 33 | 45 |
-| 3 | 3 | 2 | 818 | 87.5% | 50 | 44 | 57 | 25 | 36 | 49 |
-| 4 | 3 | 3 | 1415 | 100.0% | 53 | 48 | 62 | 25 | 38 | 52 |
-| 5 | 4 | 4 | 1896 | 100.0% | 60 | 53 | 68 | 25 | 43 | 58 |
-| 6 | 4 | 5 | 2533 | 100.0% | 62 | 57 | 71 | 25 | 44 | 61 |
-| 7 | 5 | 5 | 3437 | 100.0% | 65 | 59 | 73 | 25 | 48 | 65 |
-| 8 | 5 | 6 | 4030 | 100.0% | 68 | 63 | 77 | 25 | 52 | 69 |
-| 9 | 5 | 7 | 5069 | 100.0% | 71 | 67 | 80 | 26 | 57 | 73 |
-| 10 | 6 | 7 | 6242 | 100.0% | 73 | 69 | 82 | 26 | 60 | 77 |
-| 11 | 6 | 8 | 7179 | 100.0% | 76 | 71 | 84 | 26 | 66 | 80 |
-| 12 | 6 | 9 | 8110 | 100.0% | 78 | 74 | 87 | 26 | 69 | 83 |
+| 3 | 3 | 2 | 807 | 87.5% | 50 | 44 | 57 | 25 | 36 | 49 |
+| 4 | 3 | 3 | 935 | 100.0% | 53 | 48 | 62 | 25 | 38 | 52 |
+| 5 | 4 | 4 | 1112 | 100.0% | 59 | 53 | 68 | 25 | 42 | 58 |
+| 6 | 4 | 5 | 1128 | 100.0% | 62 | 56 | 71 | 25 | 45 | 61 |
+| 7 | 5 | 5 | 1464 | 100.0% | 64 | 59 | 73 | 25 | 48 | 66 |
+| 8 | 5 | 6 | 1593 | 100.0% | 67 | 63 | 77 | 25 | 52 | 69 |
+| 9 | 5 | 7 | 1757 | 99.2% | 70 | 66 | 80 | 26 | 57 | 73 |
+| 10 | 5 | 7 | 1978 | 100.0% | 72 | 68 | 81 | 26 | 62 | 77 |
+| 11 | 6 | 8 | 2783 | 100.0% | 75 | 71 | 84 | 26 | 66 | 81 |
+| 12 | 6 | 9 | 3181 | 100.0% | 77 | 74 | 86 | 26 | 68 | 82 |
+
+#### Gold spent on magic before each job (means)
+
+| Job | Enchanting | Rings | Recharging | Relighting | Gained at the job |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | 0 | 0 | 0 | 0 | 306 |
+| 2 | 0 | 0 | 0 | 0 | 416 |
+| 3 | 0 | 12 | 0 | 0 | 411 |
+| 4 | 110 | 147 | 0 | 0 | 483 |
+| 5 | 353 | 88 | 5 | 0 | 555 |
+| 6 | 265 | 229 | 70 | 0 | 630 |
+| 7 | 281 | 218 | 105 | 0 | 885 |
+| 8 | 48 | 502 | 224 | 0 | 871 |
+| 9 | 10 | 396 | 239 | 2 | 860 |
+| 10 | 0 | 382 | 296 | 2 | 992 |
+| 11 | 0 | 119 | 272 | 0 | 1118 |
+| 12 | 0 | 138 | 330 | 10 | 959 |
+
+#### By enchantment, danger 4 and up
+
+|  | Deaths | Bars lost | Minutes |
+| --- | ---: | ---: | ---: |
+| None | 2.2% of 92 | 0.93 | 8.5 |
+| Flame | 0.5% of 202 | 0.90 | 9.0 |
+| Reaping | 0.5% of 213 | 1.01 | 9.0 |
+| Riposte | 3.4% of 232 | 0.90 | 8.7 |
 
 #### What hurts, at jobs
 
 |  | Share of harm | Killing blows |
 | --- | ---: | ---: |
-| skeletal warrior | 31.6% | 15 |
-| ironbound | 25.6% | 4 |
-| ghoul | 22.1% | 14 |
+| ironbound | 28.1% | 1 |
+| skeletal warrior | 26.9% | 3 |
+| ghoul | 23.8% | 8 |
+| giant rat | 4.4% | 0 |
 | spikes | 3.9% | 0 |
-| wraith | 3.8% | 1 |
+| wraith | 3.8% | 0 |
 | mimic | 3.0% | 1 |
-| giant rat | 3.0% | 0 |
-| Veldrane the Unburied | 2.6% | 2 |
-| a sorcerer's fire | 2.3% | 0 |
-| a fire trap | 1.5% | 0 |
-| a fall | 0.5% | 0 |
+| Veldrane the Unburied | 2.2% | 0 |
+| a sorcerer's fire | 2.1% | 0 |
+| a fire trap | 1.1% | 0 |
+| a fall | 0.6% | 0 |
 | something else | 0.1% | 0 |
 
 #### Jobs by land
 
 |  | Deaths | Bars lost | Minutes |
 | --- | ---: | ---: | ---: |
-| Barrow | 2.9% of 170 | 1.12 | 9.7 |
-| Mine | 3.6% of 359 | 0.90 | 7.9 |
-| Ossuary | 3.6% of 498 | 0.86 | 7.5 |
-| Rootbound | 1.1% of 91 | 0.58 | 6.6 |
+| Barrow | 0.5% of 194 | 0.93 | 8.2 |
+| Drowned | 0.0% of 21 | 0.82 | 7.8 |
+| Mine | 1.7% of 288 | 0.80 | 8.0 |
+| Ossuary | 1.5% of 328 | 0.74 | 7.1 |
+| Rootbound | 0.8% of 263 | 0.82 | 8.6 |
 
 #### Jobs by goal
 
 |  | Deaths | Bars lost | Minutes |
 | --- | ---: | ---: | ---: |
-| fetch | 3.5% of 374 | 0.82 | 7.1 |
-| rescue | 3.7% of 374 | 0.94 | 9.4 |
-| slay dead sorcerer | 8.3% of 36 | 1.16 | 6.9 |
-| slay ghoul | 0.0% of 60 | 0.72 | 7.4 |
-| slay gravecaller | 0.0% of 30 | 0.97 | 6.5 |
-| slay ironbound | 0.0% of 15 | 1.20 | 8.7 |
-| slay skeletal warrior | 3.6% of 140 | 0.97 | 7.8 |
-| slay wraith | 2.2% of 89 | 0.76 | 6.0 |
+| fetch | 0.3% of 362 | 0.77 | 7.2 |
+| rescue | 2.7% of 370 | 0.90 | 9.5 |
+| slay dead sorcerer | 0.0% of 33 | 0.87 | 6.6 |
+| slay ghoul | 0.0% of 60 | 0.65 | 6.9 |
+| slay gravecaller | 0.0% of 30 | 0.75 | 6.3 |
+| slay ironbound | 0.0% of 15 | 1.10 | 7.9 |
+| slay skeletal warrior | 0.0% of 135 | 0.84 | 8.0 |
+| slay wraith | 2.2% of 89 | 0.64 | 5.8 |
 
 ## Duels
 

@@ -3,7 +3,7 @@
 -- as a player with a saved game would, and a job that kills them too often is given up.
 module Career (Attempt (..), career, Duel (..), duel, shop, settle, menu, pick, knock) where
 
-import Data.List (isPrefixOf)
+import Data.List (isPrefixOf, sortOn)
 import qualified Data.Map.Strict as M
 import Data.Maybe (listToMaybe)
 
@@ -27,7 +27,11 @@ data Attempt = Attempt
   , atGame :: !Game                  -- ^ afterwards, before any going back
   , atTrips :: !Int                  -- ^ times it left the crypt to recover
   , atGold :: !Int                   -- ^ in hand on setting out, after shopping
+  , atSpent :: !Spending             -- ^ on magic since the last attempt
   }
+
+-- | Gold spent on enchantments, rings and upkeep.
+type Spending = M.Map String Int
 
 -- | How many deaths a job is worth.
 patience :: Int
@@ -42,30 +46,33 @@ career bot seed jobs = story 1
     luck job try = 1 + floor (hash (seed * 31 + job) (try + 100 * fromEnum (btBuild bot)) (90 + fromEnum (btTalent bot)) * 1e6 :: Float) :: Int
 
     story try
-      | atOutcome a == Done = a : working 1 1 (settle bot (rnGame r))
+      | atOutcome a == Done = a : between' 1 (rnGame r)
       -- Someone else sees to it, so that there is work to be had.
-      | try >= patience = a : working 1 1 fresh { gQuest = Rewarded }
+      | try >= patience = a : working 1 1 M.empty fresh { gQuest = Rewarded }
       | otherwise = a : story (try + 1)
       where
-        (a, r) = attempt bot seed 0 try 0 fresh (storyRun bot world (newRun (luck 0 try) fresh))
+        (a, r) = attempt bot seed 0 try 0 M.empty fresh (storyRun bot world (newRun (luck 0 try) fresh))
 
-    working n try g
+    -- Rest, shop, and see to anything magical before job n.
+    between' n g = let (g', spent) = charms bot world (luck n 77) (settle bot g) in working n 1 spent g'
+
+    working n try spent g
       | n > jobs = []
-      | atOutcome a == Done = a : working (n + 1) 1 (settle bot g')
-      | try >= patience = a : working (n + 1) 1 g { gJobsOffered = gJobsOffered g + 1 }
-      | otherwise = a : working n (try + 1) g
+      | atOutcome a == Done = a : between' (n + 1) g'
+      | try >= patience = a : working (n + 1) 1 M.empty g { gJobsOffered = gJobsOffered g + 1 }
+      | otherwise = a : working n (try + 1) M.empty g
       where
         w0 = worldFor world g
         taken = pick w0 "Take the job" (pick w0 "Ask about work" (menu Tavern g))
         w = worldFor world taken
-        (a, r) = attempt bot seed n try (maybe 0 jbTier (gJob taken)) taken (jobRun bot w (newRun (luck n try) taken))
+        (a, r) = attempt bot seed n try (maybe 0 jbTier (gJob taken)) spent taken (jobRun bot w (newRun (luck n try) taken))
         g' = rnGame r
 
-attempt :: Bot -> Int -> Int -> Int -> Int -> Game -> (Outcome, Int, Run) -> (Attempt, Run)
-attempt bot seed n try tier g (o, trips, r) = (a, r)
+attempt :: Bot -> Int -> Int -> Int -> Int -> Spending -> Game -> (Outcome, Int, Run) -> (Attempt, Run)
+attempt bot seed n try tier spent g (o, trips, r) = (a, r)
   where
     a = Attempt { atBot = bot, atSeed = seed, atJob = n, atTry = try, atTier = tier, atGoal = goal, atTheme = themeAt (maybe 0 jbSite (gJob g)), atLevel = charLevel (gPlayer g)
-                , atOutcome = o, atTally = rnTally r, atGame = rnGame r, atTrips = trips, atGold = plGold (gPlayer g) }
+                , atOutcome = o, atTally = rnTally r, atGame = rnGame r, atTrips = trips, atGold = plGold (gPlayer g), atSpent = spent }
     goal = case fmap jbGoal (gJob g) of
       Nothing -> "story"
       Just (Slay l) -> "slay " ++ (if l == LLich then "dead sorcerer" else crName (creature l))
@@ -206,6 +213,53 @@ shop bot g0 = case wanted of
     cheapest os = [ o | (c, o) <- take 1 (sorted os), c <= purse ]
     sorted os = [ o | o@(c, _) <- os, all ((>= c) . fst) os ]
     wanted = listToMaybe (first ++ maybe [] pure potion ++ cheapest gear)
+
+-- | See to a ring that has gone dark, and go to enchanters for whatever it
+-- wants and can afford, once it has the best of ordinary gear. It goes by the
+-- map, wolves and all, and looks for work wherever it ends up. The result also
+-- says what was spent on what.
+charms :: Bot -> World -> Int -> Game -> (Game, Spending)
+charms bot w luck g0 = if btThrifty bot then (g0, M.empty) else go (4 :: Int) (relit, M.fromList [ ("Relighting", paidFor g0 relit) | paidFor g0 relit > 0 ])
+  where
+    relit = (pick w "Relight Last Breath" (menu Temple g0)) { gScreen = Playing }
+    paidFor a b = plGold (gPlayer a) - plGold (gPlayer b)
+    go n (g, spent) = case wishes bot g of
+      (what, page, label, town) : _ | n > 0, slainOr r || paid <= 0 -> (g, spent)
+                                    | n > 0 -> go (n - 1) (bought, M.insertWith (+) what paid spent)
+        where
+          -- With a longsword or whatever it uses in hand, and not one it has only for some foes.
+          r = travel bot w town (newRun (luck + n) (inHand g))
+          bought = settle bot ((pick w label (menu page (rnGame r))) { gScreen = Playing })
+          paid = paidFor (rnGame r) ((pick w label (menu page (rnGame r))) { gScreen = Playing })
+      _ -> (g, spent)
+    slainOr r = slain r || gArea (rnGame r) /= Wilds
+    inHand g = case [ i | (i, v) <- zip [1 ..] (carried (gPlayer g)), v == mainWeapon bot (gPlayer g) ] of
+      i : _ -> (step w tick noInput { inChoice = Just i } g { gScreen = Inventory }) { gScreen = Playing }
+      [] -> g
+
+-- | The best that it carries of the kind it mostly uses.
+mainWeapon :: Bot -> Player -> Weapon
+mainWeapon bot p = case [ v | m <- [Silver, Steel, Iron], v <- carried p, weaponMake v == (kind, m) ] of
+  v : _ -> v
+  [] -> plWeapon p
+  where kind = case btBuild bot of Maces -> Mace; Daggers -> Dagger; _ -> Sword
+
+-- | What it would have from an enchanter next, if it can pay: what that counts
+-- as, the page and option to choose, and the nearest place for it.
+wishes :: Bot -> Game -> [(String, Service, String, Int)]
+wishes bot g = [ (what, page, label, town) | plArmour p == Plate, snd (weaponMake best) == Silver, (what, page, label, price, sold) <- list, price + 100 <= plGold p, town <- take 1 (nearest sold) ]
+  where
+    p = gPlayer g
+    best = mainWeapon bot p
+    nearest sold = [ i | (_, i) <- sortOn fst [ ((tnX t - plX p) ^ (2 :: Int) + (tnZ t - plZ p) ^ (2 :: Int), tnId t) | t <- towns, sold t ] ]
+    list = [ ("Recharging", Enchanter, "Recharge your", rechargePrice c, hasEnchanter) | Just c <- [charmOn p best], 5 * chLeft c < 2 * enchantCharge (chKind c) ]
+      ++ [ ("Enchanting", EnchantMenu, enchantName e, enchantPrice e, (e `elem`) . enchantsSold) | charmOn p best == Nothing ]
+      ++ [ ("Rings", RingCase, ringName r, ringPrice r, (r `elem`) . ringsSold) | r <- [LastBreath, second], r `notElem` plRings p ]
+    -- Every enchantment goes to as many of each build and talent.
+    e = toEnum ((fromEnum (btBuild bot) + fromEnum (btTalent bot)) `mod` 3)
+    second | btBuild bot == Mage = LongStep
+           | btTalent bot == Dodger = Feather
+           | otherwise = Bulwark
 
 -- Duels ---------------------------------------------------------------------------
 

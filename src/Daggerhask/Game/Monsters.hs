@@ -157,7 +157,7 @@ strike :: Turn -> Game
 strike t
   | tuAway t >= 2.4 || not (tuLevel t) = after (Striking 0.4)
   -- Timing comes before luck, so that no dodge wastes a good block.
-  | block == TimedBlock = say (if warded m then "You turn the blow aside, and its visor drops open." else "You turn the blow aside.") (jolt 2 (after (Reeling reelTime)))
+  | block == TimedBlock = say (if warded m then "You turn the blow aside, and its visor drops open." else "You turn the blow aside.") (turnedAside (after (Reeling reelTime)))
   | r1 < 0.78 - plAthletics p / 300 = touch (mbLook m) (meet (crDamage (tuKind t) * drunk * menace g * (0.5 + r2)) g2)
   | otherwise = say "You dodge the blow." g2
   where

@@ -96,7 +96,9 @@ linkedTests world =
     as k f g = seenBy (gSelf g) (f (seenBy k g))
     head' xs = case xs of x : _ -> x; [] -> error "linked: nothing there"
     start0 = (newGame world 11) { gScreen = Playing }
-    two = join 1 (gPlayer start0)
+    -- With everything that enchanters sell between them.
+    two g = join 1 (decked [LongStep, LastBreath] Flame (gPlayer start0)) g { gPlayer = decked [Feather, Bulwark] Riposte (gPlayer g) }
+    decked rs e p = p { plRings = rs, plWorn = rs, plCharms = M.singleton (plWeapon p) (Charm e (enchantCharge e)) }
     put x z g = g { gArea = Wilds, gPlayer = (gPlayer g) { plX = x, plZ = z, plY = groundOf (wWilds world) x z } }
     inside w g = g { gArea = Crypt, gPlayer = (gPlayer g) { plX = x, plY = y, plZ = z, plYaw = yaw, plHealth = 200, plMaxHealth = 200 } } where ((x, y, z), yaw) = lvStart (wCrypt w)
     village = as 1 (put 258 246) (put 256 244 (two start0))
@@ -111,7 +113,7 @@ linkedTests world =
     -- Somebody doing something at random at every step.
     antics k n s _ g = (s, i)
       where
-        i | gScreen g /= Playing = noInput { inUse = r 20 < 0.1, inChoice = if r 21 < 0.1 then Just (1 + floor (r 22 * 4)) else Nothing }
+        i | gScreen g /= Playing = noInput { inUse = r 20 < 0.1, inSpell = r 23 < 0.1, inChoice = if r 21 < 0.1 then Just (1 + floor (r 22 * 4)) else Nothing }
           | otherwise = noInput { inForward = if q 1 < 0.8 then 1 else -1, inStrafe = q 2 * 2 - 1, inTurn = (q 3 - 0.5) * 0.1, inRun = q 4 < 0.5, inJump = r 5 < 0.02, inUse = r 6 < 0.05, inCast = r 7 < 0.03, inSpell = r 8 < 0.01
-                                , inBlink = r 9 < 0.02, inSwing = if r 10 < 0.05 then Just SwingLeft else Nothing, inGuard = q 11 < 0.3, inMap = r 12 < 0.003 }
+                                , inBlink = r 9 < 0.02, inSwing = if r 10 < 0.05 then Just SwingLeft else Nothing, inGuard = q 11 < 0.3, inMap = r 12 < 0.003, inInventory = r 13 < 0.003 }
         r = hash (31 * k + 7) n; q = hash (31 * k + 7) (n `div` 20)

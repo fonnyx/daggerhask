@@ -45,7 +45,8 @@ import Daggerhask.Raster
 import Daggerhask.Render
 import Daggerhask.Rollback (Packet (..), played, settled)
 import Daggerhask.Save
-import Daggerhask.Sound (Cue, isBed, wave)
+import Daggerhask.Music
+import Daggerhask.Sound (Cue, Reel (..), isBed, wave)
 import Daggerhask.Stun (Outside (..))
 import Daggerhask.World (Level (..))
 import Audio
@@ -73,9 +74,15 @@ main = do
     ["--sounds", dir] -> do
       createDirectoryIfMissing True dir
       forM_ [minBound .. maxBound] $ \s -> B.writeFile (dir </> (show s ++ ".wav")) (wav (wave s))
+    "--music" : dir : names -> do
+      createDirectoryIfMissing True dir
+      forM_ [ p | p <- pieces, null names || pieceName p `elem` names ] $ \p -> do
+        let r = reel p
+        B.writeFile (dir </> (pieceName p ++ ".wav")) (wavStereo (rlTune r))
+        unless (U.null (rlFight r)) $ B.writeFile (dir </> (pieceName p ++ "-Fight.wav")) (wavStereo (rlFight r))
     _ -> usage
   where
-    usage = die "usage: daggerhask [--seed N | --host [PORT] [--seed N] | --join ADDRESS[:PORT] | --online host [--seed N] [--stun HOST:PORT]... | --online join [--stun HOST:PORT]... | --screenshots DIR [SCENE...] | --bench | --sounds DIR]\nWith --host, --join or --online, --headless tests the connection without a window."
+    usage = die "usage: daggerhask [--seed N | --host [PORT] [--seed N] | --join ADDRESS[:PORT] | --online host [--seed N] [--stun HOST:PORT]... | --online join [--stun HOST:PORT]... | --screenshots DIR [SCENE...] | --bench | --sounds DIR | --music DIR [PIECE...]]\nWith --host, --join or --online, --headless tests the connection without a window."
     -- A seed, and any STUN servers to ask instead of the usual ones.
     online hosts more = case more of
       [] -> Just (defaultSeed, [])
@@ -229,6 +236,7 @@ play seed role = do
   fr <- newFrame
   session <- newIORef (meeting role line swapping (opened world0 (newGame world0 seed) 7))
   worn <- newIORef []
+  conductor <- newIORef newConductor
   -- SDL.time counts from boot, so it must stay a Double: after days of uptime
   -- a Float can no longer resolve the length of a frame.
   start <- SDL.time :: IO Double
@@ -238,7 +246,11 @@ play seed role = do
         let pressed = mapMaybe keyDown events
         (quit, cues) <- update session (now - prev) events pressed
         s <- readIORef session
-        forM_ audio $ \a -> feed a ((fromIntegral (ssVolume s) / 10) ^ (2 :: Int) * 1.6) (bedLevel (ssGame s)) cues
+        let heard = ssGame s
+            (tune, fight) = musicLevel heard
+        modifyIORef' conductor (conduct (realToFrac (now - prev)) (musicFor (ssWorld s) heard) (embattled (ssWorld s) heard))
+        c <- readIORef conductor
+        forM_ audio $ \a -> feed a ((fromIntegral (ssVolume s) / 10) ^ (2 :: Int) * 1.6) (bedLevel heard) (cnPiece c, tune, if cnHeat c > 0 then fight else 0) cues
         lost <- outOfReach s
         let g = pictured s
         before <- readIORef worn
@@ -299,6 +311,7 @@ headless seed role = do
   session <- newIORef (meeting (Just role) (Just line) swapping (opened world (newGame world seed) 0))
   readIORef session >>= mapM_ (putStrLn . snd) . ssTold
   start <- getMonotonicTime
+  latest <- newIORef (start, "")
   let loop prev tally = do
         threadDelay 4000
         now <- getMonotonicTime
@@ -309,7 +322,11 @@ headless seed role = do
         when (ssCalling s2 == Nothing) $ void (playing session ps (now - prev) (walking (now - start), const False) [] [])
         s3 <- readIORef session
         -- What is amiss has been told by now, and at more length.
-        forM_ (snd <$> ssTold s3) $ \t -> unless (t `elem` map (fst . amissText) [OldPass, BothHost, BothJoin, Unanswered, OneWay]) (putStrLn t)
+        forM_ (snd <$> ssTold s3) $ \t -> unless (t `elem` map (fst . amissText) [OldPass, BothHost, BothJoin, Unanswered, OneWay]) $ do
+          -- Some of it comes again several times a second, for as long as it is so.
+          (at, before) <- readIORef latest
+          unless (t == before && now - at < 3) (putStrLn t)
+          writeIORef latest (now, t)
         quiet <- Line.silence line
         reported now quiet (fmap snd (ssTold s3) == Just mended) ps (ssLinked s3) tally >>= loop now
   loop start Nothing `finally` Line.close line

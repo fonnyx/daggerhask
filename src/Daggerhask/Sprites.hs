@@ -16,7 +16,7 @@ import Daggerhask.Sheet
 import Daggerhask.Texture
 
 data Look = LRat | LSkeleton | LGhoul | LLich | LWolf | LWraith | LMimic | LCaller | LIronbound | LElder | LVillager !Int
-  | LInnkeeper | LMerchant | LAcolyte
+  | LInnkeeper | LMerchant | LAcolyte | LEnchanter
   | LPatron !Int  -- ^ sitting on a stool with a drink, which is raised in 'FWindup'
   deriving (Eq, Ord, Show, Read)
 
@@ -58,7 +58,7 @@ allSprites =
   ++ [ f i | f <- [STorch, SFire, SFrost, SLure, SCandle, SCandles, SLamp, SHearth], i <- [0, 1] ]
   ++ [SLure 2, SLever False, SLever True, SFace False, SFace True]
   ++ [ SMob l f | l <- painted ++ [LElder] ++ map LVillager [0 .. 5], f <- [minBound .. maxBound] ]
-  ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
+  ++ [ SMob l FIdle | l <- [LInnkeeper, LMerchant, LAcolyte, LEnchanter] ] ++ [ SMob (LPatron n) f | n <- [0 .. 5], f <- [FIdle, FWindup] ]
   ++ [ SFellow n a w act side | n <- [0, 1], a <- [0 .. 3], w <- [minBound .. maxBound], act <- [minBound .. maxBound], side <- [minBound .. maxBound] ]
   ++ [ SFallen n a | n <- [0, 1], a <- [0 .. 3] ]
   ++ [ SIce (SMob l f) | l <- painted, f <- [FIdle, FWalkA, FWalkB] ]
@@ -272,6 +272,8 @@ figure l f = case l of
     ++ headOf Brown ++ [Ell Brown 5 32 26 5.6 2.2, Bar Bone 12 41 38 3 45 58 3.4]
   LMerchant -> robe Teal 6 ++ [Cap Red 5 32 44 8 32 62 7, Bar Gold 9 23 68 2 41 68 2, Ell Brown 5 42 74 4 5] ++ arms Teal 7 4.6 3.6 ++ headOf Grey ++ [Ell Grey 9 32 29 5 5.6, Cap Red 5 23 12 3.4 41 12 3.4, Ell Red 6 32 9 9 6]
   LAcolyte -> robe Bone 7 ++ arms Bone 8 5 4 ++ [Ell Bone 6 32 20 10.6 12.6] ++ headOf Brown ++ [Bar Gold 9 27 40 1.8 26 112 2.2, Bar Gold 9 37 40 1.8 38 112 2.2, Glow Fire 8 32 52 2.6 5]
+  LEnchanter -> robe Violet 5 ++ [Cap Violet 3 32 43 9 32 60 7, Bar Gold 9 23 69 1.6 41 69 1.6, Bar Gold 8 32 72 1.4 32 116 1.4] ++ arms Violet 6 4.8 3.8 ++ headOf Bone
+    ++ [Ell Violet 4 32 13 9.4 6, Bar Gold 9 24 16 1.2 40 16 1.2, Ell Bone 10 32 30 3.6 5, Glow Sky 9 48 66 4.4 5]
   LPatron n -> [Bar Brown 3 22 100 1.6 19 126 1.6, Bar Brown 3 42 100 1.6 45 126 1.6, Ell Brown 5 32 101 14 4.4]
     ++ [ Cap leg 5 x 98 5.4 (x + d) 101 5.2 | (x, d) <- [(27, -2), (37, 2)], let leg = if odd n then dress n else Brown ]
     ++ [ Cap (if odd n then dress n else Brown) 5 x 102 5 x 117 3.8 | x <- [24.5, 39.5] ] ++ [ Ell Brown 3 x 122 5 4 | x <- [23.5, 40.5] ]
